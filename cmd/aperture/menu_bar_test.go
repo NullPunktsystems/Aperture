@@ -34,7 +34,8 @@ func measureMenuAnchors(s *ideShell, size image.Point) []int {
 		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
 		Constraints: layout.Constraints{Max: image.Pt(size.X, menuBarHeightDp)},
 	}
-	curX := 0
+	// Account for 10dp left inset + 16dp AppIcon + 8dp gap before File.
+	curX := 10 + 16 + 8
 	for i, m := range menus {
 		anchors[i] = curX
 		d := components.MenuBarItem(gtx, s.th, nil, m.Label, false, nil)
@@ -104,8 +105,8 @@ func TestMenuBarSwitchingHoverAndDismiss(t *testing.T) {
 		t.Fatalf("expected 1-click switch to Geometry menu (3), got %d", wb.OpenMenu())
 	}
 
-	// 5. Clicking inside dropdown padding/top border below menu bar must NOT leak through to dismiss backdrop.
-	clickAt(&router, float32(anchors[3]+2), float32(menuBarHeightDp+2))
+	// 5. Clicking inside dropdown top padding below the 4dp menu gap must NOT leak through to dismiss backdrop.
+	clickAt(&router, float32(anchors[3]+20), float32(menuBarHeightDp+5))
 	renderMenuFrame(s, &router, size)
 	if wb.OpenMenu() != 3 {
 		t.Fatalf("expected click on dropdown padding not to leak through to dismiss backdrop, got OpenMenu()=%d", wb.OpenMenu())

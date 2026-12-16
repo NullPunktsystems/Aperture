@@ -380,11 +380,16 @@ func drawCanvasTagAvoidOverlap(
 		*occupied = append(*occupied, placed)
 	}
 	off := op.Offset(image.Pt(px, py)).Push(gtx.Ops)
-	rect := image.Rect(0, 0, w, h)
-	paint.FillShape(gtx.Ops, pal.plateBg, clip.Rect(rect).Op())
-	paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
-	paint.FillShape(gtx.Ops, pal.plateBorder, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-	call.Add(gtx.Ops)
+	tagGtx := gtx
+	tagGtx.Constraints = layout.Exact(image.Pt(w, h))
+	components.GlassSurface(tagGtx, th, components.GlassOpts{
+		Radius:   th.RadiusRow,
+		NoShadow: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(2, h)}.Op())
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(w, h)}
+	})
 	off.Pop()
 	return true
 }
@@ -394,6 +399,7 @@ func (p *ViewportPanel) layoutWingShapeModeBarPlate(
 	th *theme.Theme,
 	pal cadOverlayPalette,
 	maxW int,
+	offset image.Point,
 ) layout.Dimensions {
 	if p == nil || p.ctrl == nil {
 		return layout.Dimensions{}
@@ -414,7 +420,7 @@ func (p *ViewportPanel) layoutWingShapeModeBarPlate(
 	shapeOn := p.ctrl.WingHandlesVisible()
 	showHints := maxW >= gtx.Dp(unit.Dp(520))
 
-	return layoutIndustrialHUDPlate(gtx, th, func(gtx layout.Context) layout.Dimensions {
+	return p.layoutGlassHUDPlate(gtx, th, offset, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6), Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			if !shapeOn {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

@@ -115,10 +115,20 @@ type ViewportPanel struct {
 	vkTried     bool
 	vkImg       *image.RGBA
 	fb          *swrast.Framebuffer
-	cacheValid  bool
-	cacheKey    viewportCacheKey
-	cachedOp    paint.ImageOp
-	lastAspect  float64
+	cacheValid     bool
+	cacheKey       viewportCacheKey
+	cachedOp       paint.ImageOp
+	blurCache        swrast.BackdropBlurCache
+	blurSeq          uint64
+	cachedBlurOpSeq  uint64
+	cachedSharpImg   *image.RGBA
+	cachedBlurImg    *image.RGBA
+	cachedBlurOp     paint.ImageOp
+	cachedBlurSize   image.Point
+	floatingShell    bool
+	leftInsetPx      int
+	rightInsetPx     int
+	lastAspect       float64
 	lastW       int
 	lastH       int
 	lastFlyTime time.Time
@@ -210,7 +220,8 @@ type ViewportPanel struct {
 	hudAddPart      widget.Clickable
 	hudAddHardware  widget.Clickable
 	hudShadingClicks [3]widget.Clickable
-	hudXRay         widget.Clickable
+	hudXRay          widget.Clickable
+	hudConsole       widget.Clickable
 	focusUnfocus    widget.Clickable
 	measureClear    widget.Clickable
 	measureClose    widget.Clickable
@@ -585,6 +596,67 @@ func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
 
 func (p *ViewportPanel) Title() string { return "3D Viewport" }
 
+// CachedBackdrop returns the cached 1/4-res blurred viewport backdrop and its
+// full viewport pixel size for zero-cost Liquid Glass overlay compositing.
+func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
+	if p == nil {
+		return paint.ImageOp{}, image.Point{}
+	}
+	p.renderMu.Lock()
+	if p.cachedBlurImg != nil && p.cachedBlurOpSeq != p.blurSeq {
+		p.cachedBlurOp = paint.NewImageOp(p.cachedBlurImg)
+		p.cachedBlurOpSeq = p.blurSeq
+	}
+	blurOp := p.cachedBlurOp
+	blurSz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return blurOp, blurSz
+}
+
+// CachedBackdropRGBA returns the cached 1/4-res blurred RGBA image, its
+// monotonic render version, and full viewport pixel size for Snell's Law
+// Liquid Glass lens compositing with 0 ms idle CPU/GPU cost.
+func (p *ViewportPanel) CachedBackdropRGBA() (*image.RGBA, uint64, image.Point) {
+	if p == nil {
+		return nil, 0, image.Point{}
+	}
+	p.renderMu.Lock()
+	img := p.cachedBlurImg
+	ver := p.blurSeq
+	sz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return img, ver, sz
+}
+
+// CachedBackdropSources returns the direct zero-copy sharp rendered viewport
+// framebuffer, the cached lightly frosted backdrop, the monotonic render
+// version, and full viewport pixel size for V4 Snell's Law Liquid Glass optics
+// (0 ms idle CPU/GPU cost).
+func (p *ViewportPanel) CachedBackdropSources() (sharp, frosted *image.RGBA, version uint64, fullSize image.Point) {
+	if p == nil {
+		return nil, nil, 0, image.Point{}
+	}
+	p.renderMu.Lock()
+	sharp = p.cachedSharpImg
+	frosted = p.cachedBlurImg
+	version = p.blurSeq
+	fullSize = p.cachedBlurSize
+	p.renderMu.Unlock()
+	return sharp, frosted, version, fullSize
+}
+
+// SetFloatingShellOverlay configures whether the outer workbench shell hosts
+// floating Liquid Glass sidebars/pills over a full-bleed 3D viewport, along
+// with safe left/right pixel insets so viewport HUDs and ViewCube never collide.
+func (p *ViewportPanel) SetFloatingShellOverlay(active bool, leftInsetPx, rightInsetPx int) {
+	if p == nil {
+		return
+	}
+	p.floatingShell = active
+	p.leftInsetPx = max(0, leftInsetPx)
+	p.rightInsetPx = max(0, rightInsetPx)
+}
+
 func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.renderMu.Lock()
 	p.ensureVulkan()
@@ -595,7 +667,7 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	headerH := 0
-	if !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
+	if !p.floatingShell && !p.ctrl.LiveFlyActive && physW >= 320 && physH >= 180 {
 		headerH = p.layoutViewportHeaderBar(gtx, th, physW)
 	}
 	bodyH := max(8, physH-headerH)

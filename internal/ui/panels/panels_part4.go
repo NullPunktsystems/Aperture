@@ -470,23 +470,28 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 		hasSelected = true
 	}
 
-	twoCol := physW >= gtx.Dp(unit.Dp(580))
-	targetW := gtx.Dp(unit.Dp(660))
+	safeL := gtx.Dp(unit.Dp(12)) + p.leftInsetPx
+	safeR := max(safeL+gtx.Dp(unit.Dp(280)), physW-gtx.Dp(unit.Dp(12))-p.rightInsetPx)
+	availW := max(gtx.Dp(unit.Dp(280)), safeR-safeL)
+	twoCol := availW >= gtx.Dp(unit.Dp(580))
+	targetW := gtx.Dp(unit.Dp(680))
 	if !twoCol {
 		targetW = gtx.Dp(unit.Dp(420))
 	}
-	popW := min(targetW, max(gtx.Dp(unit.Dp(280)), physW-16))
-	popMaxH := min(gtx.Dp(unit.Dp(430)), max(gtx.Dp(unit.Dp(240)), centerY-gtx.Dp(unit.Dp(18))))
-	rightColW := min(gtx.Dp(unit.Dp(280)), popW*43/100)
-	leftColW := popW
+	popW := min(targetW, availW)
+	popMaxH := min(gtx.Dp(unit.Dp(448)), max(gtx.Dp(unit.Dp(240)), centerY-gtx.Dp(unit.Dp(18))))
+	colGap := gtx.Dp(unit.Dp(10))
+	innerW := max(120, popW-gtx.Dp(unit.Dp(20)))
+	rightColW := min(gtx.Dp(unit.Dp(284)), innerW*43/100)
+	leftColW := innerW
 	if twoCol {
-		leftColW = popW - rightColW - 1
+		leftColW = innerW - rightColW - colGap
 	}
 
 	popMacro := op.Record(gtx.Ops)
 	pgtx := gtx
-	pgtx.Constraints.Min = image.Pt(popW, popMaxH)
-	pgtx.Constraints.Max = image.Pt(popW, popMaxH)
+	pgtx.Constraints.Min = image.Pt(innerW, popMaxH-gtx.Dp(unit.Dp(20)))
+	pgtx.Constraints.Max = image.Pt(innerW, popMaxH-gtx.Dp(unit.Dp(20)))
 
 	oemUnlocked := evalgate.Allows(license.FeatureOEMCatalog)
 	countBadge := fmt.Sprintf("%d / %d", len(entries), totalCatalog)
@@ -498,9 +503,17 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 
 	popChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Hardware & Systems", func(gtx layout.Context) layout.Dimensions {
-				st := p.b3State()
+			st := p.b3State()
+			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						lbl := panelLabel(th, "Hardware & Systems")
+						lbl.TextSize = unit.Sp(14)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = th.Pal.TextPrimary
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx)
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						lbl := panelLabel(th, countBadge)
 						lbl.TextSize = unit.Sp(12)
@@ -509,9 +522,9 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 						lbl.MaxLines = 1
 						return lbl.Layout(gtx)
 					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.ToolButton(gtx, th, &st.hwPopoverClose, "Close", false, func() {
+						return components.Button(gtx, th, &st.hwPopoverClose, "Close", components.ButtonGhost, components.ButtonCompact, false, func() {
 							p.SetHardwareMenuOpen(false)
 							c.MarkDirty(app.DirtyLayout)
 						})
@@ -522,15 +535,17 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	}
 	if !oemUnlocked {
 		popChildren = append(popChildren, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layoutLicenseNoticeStrip(
-				gtx, th,
-				"Free Evaluation includes 12 starter hardware items. Activate .nplic for the full 123-item OEM catalog.",
-				&p.hwLicenseBtn,
-				func() {
-					p.SetHardwareMenuOpen(false)
-					c.RequestLicenseModal()
-				},
-			)
+			return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layoutLicenseNoticeStrip(
+					gtx, th,
+					"Free Evaluation includes 12 starter hardware items. Activate .nplic for the full 123-item OEM catalog.",
+					&p.hwLicenseBtn,
+					func() {
+						p.SetHardwareMenuOpen(false)
+						c.RequestLicenseModal()
+					},
+				)
+			})
 		}))
 	}
 	popChildren = append(popChildren,
@@ -541,21 +556,19 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 				lgtx.Constraints = layout.Exact(image.Pt(leftColW, bodyH))
 				return layout.Flex{Axis: layout.Vertical}.Layout(lgtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							boxH := gtx.Dp(unit.Dp(30))
+						return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							boxH := gtx.Dp(unit.Dp(32))
 							boxW := gtx.Constraints.Max.X
 							rect := image.Rect(0, 0, boxW, boxH)
-							rr := clip.UniformRRect(rect, gtx.Dp(unit.Dp(1)))
-							paint.FillShape(gtx.Ops, th.Pal.BgPanel, rr.Op(gtx.Ops))
-							borderCol := th.Pal.BorderSubtle
+							rr := clip.UniformRRect(rect, min(gtx.Dp(th.RadiusPill), boxH/2))
+							paint.FillShape(gtx.Ops, th.Pal.BgControl, rr.Op(gtx.Ops))
 							if components.TrackEditorFocus(gtx, &p.hwSearchEd) {
-								borderCol = th.Pal.AccentPrimary
+								paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1.5}.Op())
 							}
-							paint.FillShape(gtx.Ops, borderCol, clip.Stroke{Path: rr.Path(gtx.Ops), Width: 1}.Op())
 
 							sgtx := gtx
 							sgtx.Constraints = layout.Exact(rect.Max)
-							layout.Inset{Left: unit.Dp(8), Right: unit.Dp(6)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
+							layout.Inset{Left: unit.Dp(12), Right: unit.Dp(8)}.Layout(sgtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 										ed := panelEditor(th, &p.hwSearchEd, searchHint)
@@ -568,7 +581,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										if strings.TrimSpace(query) == "" {
 											return layout.Dimensions{}
 										}
-										return components.ToolButton(gtx, th, &p.hwSearchClear, "Clear", false, func() {
+										return components.Button(gtx, th, &p.hwSearchClear, "Clear", components.ButtonGhost, components.ButtonCompact, false, func() {
 											p.hwSearchEd.SetText("")
 											c.MarkDirty(app.DirtyLayout)
 										})
@@ -579,10 +592,10 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return components.SegmentedControl(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
+									return components.SegmentedControl(gtx, th, HardwarePickerTabs[:3], p.hwCatTab, p.hwCatClicks[:3], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(24)}, func(idx int) {
 										p.hwCatTab = idx
 										p.hwSearchEd.SetText("")
 										c.MarkDirty(app.DirtyLayout)
@@ -594,7 +607,7 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 										if p.hwCatTab >= 3 {
 											selRow2 = p.hwCatTab - 3
 										}
-										return components.SegmentedControl(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)}, func(idx int) {
+										return components.SegmentedControl(gtx, th, HardwarePickerTabs[3:], selRow2, p.hwCatClicks[3:], components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(24)}, func(idx int) {
 											p.hwCatTab = idx + 3
 											p.hwSearchEd.SetText("")
 											c.MarkDirty(app.DirtyLayout)
@@ -603,11 +616,6 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 								}),
 							)
 						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sz := image.Pt(leftColW, 1)
-						paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-						return layout.Dimensions{Size: sz}
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						if len(entries) == 0 {
@@ -638,15 +646,11 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 									p.hwLastClickTime = now
 								}
 							}
-							rowH := gtx.Dp(unit.Dp(44))
 							isSelected := ent.ID == p.hwSelectedID
-							if !isSelected && idx%2 == 1 {
-								paint.FillShape(gtx.Ops, th.Pal.BgRowAlt, clip.Rect{Max: image.Pt(leftColW, rowH)}.Op())
-							}
 							rowGtx := gtx
 							rowGtx.Constraints.Min.X = leftColW
 							rowGtx.Constraints.Max.X = leftColW
-							dims := components.SelectableListRow(rowGtx, th, clk, components.SelectableListRowOpts{
+							return components.SelectableListRow(rowGtx, th, clk, components.SelectableListRowOpts{
 								Selected: isSelected,
 								HeightDp: unit.Dp(44),
 								PadH:     unit.Dp(10),
@@ -708,19 +712,8 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 									)
 								})
 							})
-							if idx < len(entries)-1 {
-								paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, rowH-1), Max: image.Pt(leftColW, rowH)}.Op())
-							}
-							return dims
 						})
 						drawThinScrollbar(gtx, th, &p.hwMenuList, len(entries), listDims)
-						if p.hwMenuList.Position.First+p.hwMenuList.Position.Count < len(entries) && listDims.Size.Y > 24 {
-							fadeH := gtx.Dp(unit.Dp(14))
-							fadeCol := th.Pal.BgElevated
-							fadeCol.A = 190
-							fadeRect := image.Rect(0, listDims.Size.Y-fadeH, leftColW-gtx.Dp(unit.Dp(6)), listDims.Size.Y)
-							paint.FillShape(gtx.Ops, fadeCol, clip.Rect(fadeRect).Op())
-						}
 						return listDims
 					}),
 				)
@@ -731,16 +724,11 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(layoutLeftCol),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					sz := image.Pt(1, bodyH)
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-					return layout.Dimensions{Size: sz}
-				}),
+				layout.Rigid(layout.Spacer{Width: unit.Dp(10)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					rgtx := gtx
 					rgtx.Constraints = layout.Exact(image.Pt(rightColW, bodyH))
 					if !hasSelected {
-						paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: image.Pt(rightColW, bodyH)}.Op())
 						lbl := panelLabel(th, "Select an item to preview")
 						lbl.TextSize = unit.Sp(12)
 						lbl.Color = th.Pal.TextMuted
@@ -754,14 +742,31 @@ func (p *ViewportPanel) layoutHardwarePickerPopover(gtx layout.Context, th *them
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(pgtx, popChildren...)
 	popCall := popMacro.Stop()
 
-	box := image.Rect(0, 0, popW, dims.Size.Y)
-	popX := clampInt(centerX+gtx.Dp(unit.Dp(120)), 8, max(8, physW-popW-8))
-	popY := max(8, centerY-dims.Size.Y-gtx.Dp(unit.Dp(6)))
-	screenRect := image.Rect(popX, popY, popX+popW, popY+dims.Size.Y)
+	padPx := gtx.Dp(unit.Dp(20))
+	totalH := dims.Size.Y + padPx
+	box := image.Rect(0, 0, popW, totalH)
+	popX := clampInt(safeL+(availW-popW)/2, safeL, max(safeL, safeR-popW))
+	popY := max(8, centerY-totalH-gtx.Dp(unit.Dp(8)))
+	screenRect := image.Rect(popX, popY, popX+popW, popY+totalH)
 	pOff := op.Offset(image.Pt(popX, popY)).Push(gtx.Ops)
-	paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect(box).Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
-	p.absorbHardwarePopoverBackgroundInput(gtx, box, screenRect)
-	popCall.Add(gtx.Ops)
+	ggtx := gtx
+	ggtx.Constraints.Min = image.Point{}
+	ggtx.Constraints.Max = image.Pt(popW, totalH)
+	opts := p.glassBackdropOpts(th.RadiusDock, image.Pt(popX, popY), true)
+	opts.Padding = layout.UniformInset(unit.Dp(10))
+	components.GlassSurface(ggtx, th, opts, func(gtx layout.Context) layout.Dimensions {
+		p.absorbHardwarePopoverBackgroundInput(gtx, box, screenRect)
+		popCall.Add(gtx.Ops)
+		return dims
+	})
 	pOff.Pop()
+}
+
+// clipRoundedCard clips content to th.RadiusCard (12dp) without importing widget.Clickable.
+func clipRoundedCard(gtx layout.Context, th *theme.Theme, size image.Point, content layout.Widget) layout.Dimensions {
+	r := gtx.Dp(th.RadiusCard)
+	stack := clip.UniformRRect(image.Rectangle{Max: size}, r).Push(gtx.Ops)
+	dims := content(gtx)
+	stack.Pop()
+	return dims
 }

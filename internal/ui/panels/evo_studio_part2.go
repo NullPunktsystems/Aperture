@@ -58,12 +58,14 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 	components.SetSliderNorm(&p.slStaticMarg, st.MinStaticMarginPct, -5.0, 25.0)
 	components.SetSliderNorm(&p.slMaxRCS, st.MaxRCSdBsm, -40.0, 20.0)
 
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.PropCategoryHeader(gtx, th, nil, "Solver & Constraints", true, nil)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return components.TonalCard(gtx, th, layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(10)}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return components.PropCategoryHeader(gtx, th, nil, "Solver & Constraints", true, nil)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				inner := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return p.fieldLabel(gtx, th, "Search Algorithm")
@@ -80,27 +82,19 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 						return p.fieldLabel(gtx, th, "Optimization Goal")
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if panelW >= 540 {
-							labels := make([]string, len(evoObjectiveOptions))
-							for i, opt := range evoObjectiveOptions {
+						labels := make([]string, len(evoObjectiveOptions))
+						for i, opt := range evoObjectiveOptions {
+							if panelW < 540 {
+								labels[i] = compactEvoObjectiveLabel(opt)
+							} else {
 								labels[i] = opt.label
 							}
-							return components.SegmentedControl(gtx, th, labels, activeObj, p.objClicks[:len(evoObjectiveOptions)], components.SegmentedOpts{FullWidth: true}, func(idx int) {
-								if !st.Running && idx >= 0 && idx < len(evoObjectiveOptions) {
-									p.ctrl.SetEvoObjective(evoObjectiveOptions[idx].preset)
-								}
-							})
 						}
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return p.layoutObjectivePair(gtx, th, 0, 1, activeObj, st.Running)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return p.layoutObjectivePair(gtx, th, 2, 3, activeObj, st.Running)
-							}),
-						)
+						return components.SegmentedControl(gtx, th, labels, activeObj, p.objClicks[:len(evoObjectiveOptions)], components.SegmentedOpts{FullWidth: true}, func(idx int) {
+							if !st.Running && idx >= 0 && idx < len(evoObjectiveOptions) {
+								p.ctrl.SetEvoObjective(evoObjectiveOptions[idx].preset)
+							}
+						})
 					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 
@@ -315,11 +309,24 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 				)
 
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, inner...)
-			})
-		}),
-	}
+			}),
+		)
+	})
+}
 
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+func compactEvoObjectiveLabel(opt evoObjectiveOption) string {
+	switch opt.preset {
+	case evo.ObjectiveBalanced:
+		return "Balanced"
+	case evo.ObjectiveMaxRange:
+		return "Max Range"
+	case evo.ObjectiveMinRCS:
+		return "Min RCS"
+	case evo.ObjectiveLightWeight:
+		return "Lightest"
+	default:
+		return opt.label
+	}
 }
 
 func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot) layout.Dimensions {
@@ -345,8 +352,7 @@ func (p *EvoStudioPanel) layoutLiveTelemetryBar(gtx layout.Context, th *theme.Th
 
 	h := gtx.Dp(unit.Dp(28))
 	sz := image.Pt(gtx.Constraints.Max.X, h)
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: sz}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, h-1), Max: sz}.Op())
+	paint.FillShape(gtx.Ops, th.Pal.BgCardInset, clip.Rect{Max: sz}.Op())
 
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(sz)
@@ -370,36 +376,6 @@ func layoutTwoCol(gtx layout.Context, left, right layout.Widget) layout.Dimensio
 		}),
 		layout.Flexed(1, right),
 	)
-}
-
-func (p *EvoStudioPanel) layoutObjectivePair(gtx layout.Context, th *theme.Theme, a, b, activeObj int, disabled bool) layout.Dimensions {
-	if a >= len(evoObjectiveOptions) {
-		return layout.Dimensions{}
-	}
-	if b >= len(evoObjectiveOptions) {
-		return p.layoutObjectivePill(gtx, th, a, activeObj == a, disabled)
-	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return p.layoutObjectivePill(gtx, th, a, activeObj == a, disabled)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return p.layoutObjectivePill(gtx, th, b, activeObj == b, disabled)
-		}),
-	)
-}
-
-func (p *EvoStudioPanel) layoutObjectivePill(gtx layout.Context, th *theme.Theme, idx int, active, disabled bool) layout.Dimensions {
-	opt := evoObjectiveOptions[idx]
-	clk := &p.objClicks[idx]
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return components.Button(gtx, th, clk, opt.label, components.ButtonSecondary, components.ButtonStandard, active, func() {
-		if !disabled {
-			p.ctrl.SetEvoObjective(opt.preset)
-		}
-	})
 }
 
 func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot) layout.Dimensions {
@@ -461,17 +437,16 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			w := gtx.Constraints.Max.X
 			h := gtx.Dp(unit.Dp(8))
-			r := gtx.Dp(unit.Dp(1))
+			r := min(gtx.Dp(th.RadiusPill), h/2)
 			trackRect := image.Rect(0, 0, w, h)
 			track := clip.UniformRRect(trackRect, r)
-			paint.FillShape(gtx.Ops, th.Pal.BgHeader, track.Op(gtx.Ops))
+			paint.FillShape(gtx.Ops, th.Pal.BgControl, track.Op(gtx.Ops))
 			fillW := max(h, int(float64(w)*frac))
 			if fillW > w {
 				fillW = w
 			}
 			bar := clip.UniformRRect(image.Rect(0, 0, fillW, h), r)
 			paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, bar.Op(gtx.Ops))
-			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Stroke{Path: track.Path(gtx.Ops), Width: 1}.Op())
 			return layout.Dimensions{Size: image.Pt(w, h)}
 		}),
 	)

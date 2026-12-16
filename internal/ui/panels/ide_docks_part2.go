@@ -2,10 +2,7 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/font"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
@@ -290,7 +287,6 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 			switch p.activeTab {
 			case 1:
 				return p.layoutAirfoil(gtx, th, m)
@@ -692,30 +688,60 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		}
 	}
 
-	dims := p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-		r := rows[i]
-		return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if r.isCat {
-				ck := r.catK
-				exp := r.exp
-				hdr := func(gtx layout.Context) layout.Dimensions {
-					return components.CategoryHeader(gtx, th, p.click("cat_"+ck), r.title, exp, func() {
-						p.catExpanded[ck] = !exp
-						p.ctrl.MarkDirty(app.DirtyLayout)
-					})
-				}
-				if i > 0 {
-					return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, hdr)
-				}
-				return hdr(gtx)
+	type sectionGroup struct {
+		catK  string
+		title string
+		exp   bool
+		items []gridRow
+	}
+	var groups []sectionGroup
+	for _, r := range rows {
+		if r.isCat {
+			groups = append(groups, sectionGroup{catK: r.catK, title: r.title, exp: r.exp})
+		} else if len(groups) > 0 {
+			groups[len(groups)-1].items = append(groups[len(groups)-1].items, r)
+		} else {
+			groups = append(groups, sectionGroup{items: []gridRow{r}})
+		}
+	}
+
+	layoutCardBody := func(gtx layout.Context, g sectionGroup) layout.Dimensions {
+		total := len(g.items)
+		offset := 0
+		if g.title != "" {
+			total++
+			offset = 1
+		}
+		cardList := layout.List{Axis: layout.Vertical}
+		return cardList.Layout(gtx, total, func(gtx layout.Context, idx int) layout.Dimensions {
+			if offset == 1 && idx == 0 {
+				ck, exp := g.catK, g.exp
+				return components.CategoryHeader(gtx, th, p.click("cat_"+ck), g.title, exp, func() {
+					p.catExpanded[ck] = !exp
+					p.ctrl.MarkDirty(app.DirtyLayout)
+				})
 			}
-			if r.custom != nil {
-				return r.custom(gtx)
+			it := g.items[idx-offset]
+			if it.custom != nil {
+				return it.custom(gtx)
 			}
-			return p.layoutPropRow(gtx, th, m, fIdx, wIdx, r.def, r.even)
+			return p.layoutPropRow(gtx, th, m, fIdx, wIdx, it.def, it.even)
+		})
+	}
+
+	dims := p.list.Layout(gtx, len(groups), func(gtx layout.Context, i int) layout.Dimensions {
+		g := groups[i]
+		botDp := unit.Dp(8)
+		if i == len(groups)-1 {
+			botDp = unit.Dp(16)
+		}
+		return layout.Inset{Left: unit.Dp(12), Right: unit.Dp(12), Top: unit.Dp(2), Bottom: botDp}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return components.TonalCard(gtx, th, layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}, func(gtx layout.Context) layout.Dimensions {
+				return layoutCardBody(gtx, g)
+			})
 		})
 	})
-	drawThinScrollbar(gtx, th, &p.list, len(rows), dims)
+	drawThinScrollbar(gtx, th, &p.list, len(groups), dims)
 	return dims
 }
 
@@ -725,18 +751,13 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 func layoutInspectorSelectionMetaBar(gtx layout.Context, th *theme.Theme, info app.PartInspectInfo, titleHasPartName bool) layout.Dimensions {
 	barH := gtx.Dp(unit.Dp(22))
 	w := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(w, barH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, barH-1),
-		Max: image.Pt(w, barH),
-	}.Op())
 	meta := fmt.Sprintf("%s · %.1f kg · X=%.2fm", info.Material, info.MassKg, info.StationX)
 	if !titleHasPartName && strings.TrimSpace(info.Name) != "" {
 		meta = fmt.Sprintf("%s · %s · %.1f kg", info.Name, info.Material, info.MassKg)
 	}
 	mgtx := gtx
 	mgtx.Constraints = layout.Exact(image.Pt(w, barH))
-	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+	layout.Inset{Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
 		lbl := panelLabel(th, meta)
 		lbl.TextSize = unit.Sp(12)
 		lbl.Color = th.Pal.TextSecondary
@@ -746,8 +767,7 @@ func layoutInspectorSelectionMetaBar(gtx layout.Context, th *theme.Theme, info a
 	return layout.Dimensions{Size: image.Pt(w, barH)}
 }
 
-// layoutInspectorTabStrip renders clean underline tabs (2px Signal Orange bottom bar,
-// no clashing outer box) matching the Row 2 workspace tab language.
+// layoutInspectorTabStrip renders a sleek borderless pill segmented control for Inspector tabs.
 func layoutInspectorTabStrip(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -756,63 +776,10 @@ func layoutInspectorTabStrip(
 	clicks []widget.Clickable,
 	onSelect func(int),
 ) layout.Dimensions {
-	tabH := gtx.Dp(unit.Dp(28))
-	totalW := gtx.Constraints.Max.X
-	paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(totalW, tabH)}.Op())
-	paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{
-		Min: image.Pt(0, tabH-1),
-		Max: image.Pt(totalW, tabH),
-	}.Op())
-
-	n := min(len(labels), len(clicks))
-	children := make([]layout.FlexChild, n)
-	for i := 0; i < n; i++ {
-		idx := i
-		lblText := labels[idx]
-		clk := &clicks[idx]
-		isActive := idx == active
-		children[idx] = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			for clk.Clicked(gtx) {
-				if onSelect != nil {
-					onSelect(idx)
-				}
-			}
-			return clk.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				w := gtx.Constraints.Max.X
-				rect := image.Rect(0, 0, w, tabH)
-				hovered := clk.Hovered()
-				if !isActive && hovered {
-					hoverBg := th.Pal.BgHover
-					hoverBg.A = 140
-					paint.FillShape(gtx.Ops, hoverBg, clip.Rect(rect).Op())
-				}
-				if isActive {
-					paint.FillShape(gtx.Ops, th.Pal.AccentPrimary, clip.Rect{
-						Min: image.Pt(0, tabH-2),
-						Max: image.Pt(w, tabH),
-					}.Op())
-				}
-				lbl := panelLabel(th, lblText)
-				lbl.TextSize = unit.Sp(12)
-				lbl.MaxLines = 1
-				if isActive {
-					lbl.Color = th.Pal.TextPrimary
-					lbl.Font.Weight = font.SemiBold
-				} else {
-					lbl.Color = th.Pal.TextSecondary
-					if hovered {
-						lbl.Color = th.Pal.TextPrimary
-					}
-					lbl.Font.Weight = font.Medium
-				}
-				cgtx := gtx
-				cgtx.Constraints = layout.Exact(image.Pt(w, tabH))
-				panelCenteredLabel(cgtx, tabH, layout.Center, lbl)
-				return layout.Dimensions{Size: image.Pt(w, tabH)}
-			})
-		})
-	}
-	tgtx := gtx
-	tgtx.Constraints = layout.Exact(image.Pt(totalW, tabH))
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(tgtx, children...)
+	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return components.SegmentedControl(gtx, th, labels, active, clicks, components.SegmentedOpts{
+			FullWidth: true,
+			HeightDp:  unit.Dp(26),
+		}, onSelect)
+	})
 }

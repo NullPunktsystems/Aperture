@@ -432,9 +432,6 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 					HeightDp: unit.Dp(40),
 					PadH:     unit.Dp(8),
 				}, func(gtx layout.Context) layout.Dimensions {
-					rowH := gtx.Constraints.Max.Y
-					paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(-gtx.Dp(unit.Dp(8)), rowH-1), Max: image.Pt(gtx.Constraints.Max.X+gtx.Dp(unit.Dp(8)), rowH)}.Op())
-
 					title := strings.TrimSpace(sh.TitleBlock.DrawingTitle)
 					title = strings.TrimPrefix(title, "PART PLAN - ")
 					title = strings.TrimPrefix(title, "ISO PART BLUEPRINT - ")
@@ -456,7 +453,15 @@ func (p *BlueprintSheetPanel) layoutPartIndexSidebar(gtx layout.Context, th *the
 								lbl := material.Body2(th.Mat, sub)
 								lbl.TextSize = unit.Sp(12)
 								lbl.MaxLines = 1
-								lbl.Color = th.Pal.TextMuted
+								if active {
+									if th.Dark {
+										lbl.Color = th.Pal.TextPrimary
+									} else {
+										lbl.Color = th.Pal.TextSecondary
+									}
+								} else {
+									lbl.Color = th.Pal.TextSecondary
+								}
 								return lbl.Layout(gtx)
 							}),
 						)

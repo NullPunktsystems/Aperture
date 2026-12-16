@@ -42,6 +42,11 @@ type shellB3State struct {
 	prefsLoaded    bool
 	prefs          appbase.Preferences
 	lastSavedDocks [4]int // explorer, loop, right, bottom
+	savePending    bool
+	saveInFlight   bool
+	saveDone       chan struct{}
+	pendingPath    string
+	pendingPrefs   appbase.Preferences
 
 	// Stage-2 hook for B5's Undo History popover button.
 	undoHistoryOnClick func()
@@ -321,19 +326,85 @@ func (s *ideShell) applyLoadedPreferences(prefs appbase.Preferences) {
 // SavePreferencesNow atomically persists theme, unit system, dock widths,
 // workspace mode, and recent project files via appbase.SavePreferences.
 func (s *ideShell) SavePreferencesNow() error {
-	st := s.b3State()
-	if st == nil {
+	path, prefs, ok := s.snapshotPreferencesLocked()
+	if !ok {
 		return nil
 	}
+	return appbase.SavePreferences(path, prefs)
+}
+
+// SavePreferencesAsync snapshots the current preferences and persists them off
+// the UI goroutine, coalescing rapid toggles or dock drags so Light <-> Dark
+// switching never blocks on disk fsync.
+func (s *ideShell) SavePreferencesAsync() {
+	path, prefs, ok := s.snapshotPreferencesLocked()
+	if !ok {
+		return
+	}
+	st := s.b3State()
 	st.mu.Lock()
+	st.pendingPath = path
+	st.pendingPrefs = prefs
+	st.savePending = true
+	if st.saveInFlight {
+		st.mu.Unlock()
+		return
+	}
+	st.saveInFlight = true
+	done := make(chan struct{})
+	st.saveDone = done
+	st.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		for {
+			st.mu.Lock()
+			if !st.savePending {
+				st.saveInFlight = false
+				st.mu.Unlock()
+				return
+			}
+			p := st.pendingPath
+			pr := st.pendingPrefs
+			st.savePending = false
+			st.mu.Unlock()
+			_ = appbase.SavePreferences(p, pr)
+		}
+	}()
+}
+
+// FlushPreferencesAsync waits for any in-flight background preference write to complete.
+func (s *ideShell) FlushPreferencesAsync() {
+	st := s.b3State()
+	if st == nil {
+		return
+	}
+	for {
+		st.mu.Lock()
+		inFlight := st.saveInFlight
+		done := st.saveDone
+		st.mu.Unlock()
+		if !inFlight || done == nil {
+			return
+		}
+		<-done
+	}
+}
+
+func (s *ideShell) snapshotPreferencesLocked() (string, appbase.Preferences, bool) {
+	st := s.b3State()
+	if st == nil {
+		return "", appbase.Preferences{}, false
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	path := st.prefsPath
 	if path == "" {
 		path = defaultPreferencesPath()
 		st.prefsPath = path
 	}
 	if path == "" {
-		st.mu.Unlock()
-		return nil
+		return "", appbase.Preferences{}, false
 	}
 	prefs := st.prefs
 	if prefs.PanelWidths == nil {
@@ -366,8 +437,16 @@ func (s *ideShell) SavePreferencesNow() error {
 		st.lastSavedDocks = [4]int{s.explorerWidthDp, s.loopWidthDp, s.wb.RightWidthDp(), s.wb.BottomHeightDp()}
 	}
 	st.prefs = prefs
-	st.mu.Unlock()
-	return appbase.SavePreferences(path, prefs)
+	// Deep-copy map/slice fields for safe off-thread persistence.
+	snap := prefs
+	snap.PanelWidths = make(map[string]float32, len(prefs.PanelWidths))
+	for k, v := range prefs.PanelWidths {
+		snap.PanelWidths[k] = v
+	}
+	if len(prefs.RecentFiles) > 0 {
+		snap.RecentFiles = append([]string(nil), prefs.RecentFiles...)
+	}
+	return path, snap, true
 }
 
 func (s *ideShell) maybePersistDockWidths(wb *workbench.Shell) {
@@ -381,7 +460,7 @@ func (s *ideShell) maybePersistDockWidths(wb *workbench.Shell) {
 	changed := path != "" && st.prefsLoaded && cur != st.lastSavedDocks
 	st.mu.Unlock()
 	if changed {
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 	}
 }
 

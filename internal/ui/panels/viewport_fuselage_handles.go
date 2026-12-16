@@ -675,7 +675,7 @@ func (p *ViewportPanel) layoutFuselageShapeModeBar(
 	pgtx.Constraints.Min = image.Point{}
 	maxW := max(180, physW-24)
 	pgtx.Constraints.Max = image.Pt(maxW, gtx.Dp(unit.Dp(40)))
-	dims := p.layoutFuselageShapeModeBarPlate(pgtx, th, pal, maxW)
+	dims := p.layoutFuselageShapeModeBarPlate(pgtx, th, pal, maxW, image.Point{})
 	call := macro.Stop()
 	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
 		return

@@ -711,6 +711,12 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			outImg = p.fb.Image
 		}
 		p.cachedOp = paint.NewImageOp(outImg)
+		p.blurSeq++
+		p.cachedSharpImg = outImg
+		if frosted := p.blurCache.GetLightFrosted(outImg, p.blurSeq); frosted != nil {
+			p.cachedBlurImg = frosted
+			p.cachedBlurSize = image.Pt(physW, physH)
+		}
 		p.cacheKey = key
 		p.cacheValid = true
 	}
@@ -757,10 +763,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	flightHUDActive := liveFlying || p.ctrl.Viewport.ShowFlightHUD
 	bottomReserved := 0
 	if !liveFlying && p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
-		bottomReserved = gtx.Dp(unit.Dp(24))
+		bottomReserved = gtx.Dp(unit.Dp(48))
 	}
 	if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
-		bottomReserved += gtx.Dp(unit.Dp(28))
+		bottomReserved += gtx.Dp(unit.Dp(40))
 	}
 
 	// Draw on-canvas 3D workstation overlays (ViewCube, Transform Gizmo, CG/NP, Vectors, Pipes, Hover HUD).
@@ -778,7 +784,13 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	if !liveFlying {
 		toolTopY := physH
 		if p.ctrl.ActiveWorkspace() == app.WorkspaceModel && physW >= 420 && physH >= 240 {
-			toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+			if p.floatingShell {
+				toolTopY = max(0, physH-gtx.Dp(unit.Dp(58)))
+				popX := max(gtx.Dp(unit.Dp(12))+p.leftInsetPx, (physW+p.leftInsetPx-p.rightInsetPx-gtx.Dp(unit.Dp(420)))/2)
+				p.layoutFloatingHUDPopovers(gtx, th, physW, physH, popX, toolTopY)
+			} else {
+				toolTopY = p.layoutFloatingHUD(gtx, th, physW, physH)
+			}
 		}
 		if p.ctrl.Viewport.ShowSectionBar || p.ctrl.SliceActive {
 			p.layoutSectionCutBar(gtx, th, physW, toolTopY)

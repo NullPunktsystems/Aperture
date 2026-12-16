@@ -14,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"image"
 	"image/color"
@@ -722,8 +723,12 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 	drawFilledCircle(gtx.Ops, oPt, 5.4, color.NRGBA{R: 0xF5, G: 0xF7, B: 0xFA, A: 0xFF})
 	drawCircleStroke(gtx.Ops, oPt, 7.2, pal.signalOrange, 2.2)
 
-	// Compact direct-nudge & precision frame/snap bar docked bottom-left above the tool strip.
-	if physW >= 480 && physH >= 260 {
+	p.ov.gizmoPivotValid = true
+	p.ov.gizmoPivotOrigin = origin
+
+	// Compact direct-nudge & precision frame/snap bar docked bottom-left above the tool strip
+	// (when FloatingOverlay is active, workbench.Frame.BottomLeftSlot hosts this capsule).
+	if !p.floatingShell && physW >= 480 && physH >= 260 {
 		barH := gtx.Dp(unit.Dp(26))
 		yPos := max(44, physH-bottomReservedPx-barH-gtx.Dp(unit.Dp(8)))
 		xPos := gtx.Dp(unit.Dp(10))
@@ -777,6 +782,63 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 			nOff.Pop()
 		}
 	}
+}
+
+// LayoutFloatingBottomLeft renders the borderless inner content for the
+// workbench's floating BottomLeftSlot capsule (PIVOT + GLOBAL/LOCAL + SNAP + NODES)
+// when a part is selected with an active transform gizmo.
+func (p *ViewportPanel) LayoutFloatingBottomLeft(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p == nil || p.ctrl == nil || !p.ov.gizmoPivotValid || p.ctrl.LiveFlyActive || p.ctrl.Viewport.ShowFlightHUD {
+		return layout.Dimensions{}
+	}
+	origin := p.ov.gizmoPivotOrigin
+	frameLbl := "GLOBAL"
+	if p.ctrl.Viewport.LocalFrame {
+		frameLbl = "LOCAL"
+	}
+	snapLbl := p.gizmoSnapLabel()
+	fineActive := p.gizmoAxis >= 0 && p.isGizmoFineActive()
+	nodesLbl := "NODES"
+	if p.ctrl.Viewport.AttachSnapNodes {
+		nodesLbl = "NODES ON"
+	}
+	rowH := gtx.Dp(unit.Dp(26))
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			lbl := components.Label(th, p.gizmoReadoutLabel(origin))
+			lbl.TextSize = unit.Sp(12)
+			lbl.Font.Weight = font.SemiBold
+			lbl.Color = th.Pal.TextPrimary
+			lbl.MaxLines = 1
+			return layout.Inset{Left: unit.Dp(6), Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				cgtx := gtx
+				cgtx.Constraints.Min.Y = rowH
+				cgtx.Constraints.Max.Y = rowH
+				return layout.W.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+					return lbl.Layout(gtx, th)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.ov.frameClick, frameLbl, components.ButtonGhost, components.ButtonCompact, p.ctrl.Viewport.LocalFrame, func() {
+				p.ctrl.Viewport.LocalFrame = !p.ctrl.Viewport.LocalFrame
+				p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.ov.angleSnapClick, snapLbl, components.ButtonGhost, components.ButtonCompact, fineActive, func() {
+				p.ctrl.CycleAngleSnapDeg()
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.ov.attachSnapClick, nodesLbl, components.ButtonGhost, components.ButtonCompact, p.ctrl.Viewport.AttachSnapNodes, func() {
+				p.ctrl.Viewport.AttachSnapNodes = !p.ctrl.Viewport.AttachSnapNodes
+				p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCamera)
+			}, components.ButtonOpts{AccentTint: true})
+		}),
+	)
 }
 
 func (p *ViewportPanel) selectedRotationDeg() math3d.Vec3 {

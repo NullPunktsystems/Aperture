@@ -300,31 +300,33 @@ func (s *ideShell) layoutToastOverlay(gtx layout.Context) layout.Dimensions {
 					case appbase.ToastError:
 						accent = s.th.Pal.StatusCritical
 					}
-					macro := op.Record(tgtx.Ops)
-					dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(tgtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := components.Label(s.th, toast.Message)
-								lbl.Color = s.th.Pal.TextPrimary
-								lbl.MaxLines = 3
-								return lbl.Layout(gtx, s.th)
-							}),
-							layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, s.th, clk, "×", components.ButtonGhost, components.ButtonCompact, false, func() {
-									s.ctrl.DismissToast(toast.ID)
-								})
-							}),
-						)
+					return components.GlassSurface(tgtx, s.th, components.GlassOpts{
+						Radius:   s.th.RadiusCard,
+						Elevated: true,
+					}, func(gtx layout.Context) layout.Dimensions {
+						barW := max(gtx.Dp(unit.Dp(3)), 2)
+						macro := op.Record(gtx.Ops)
+						dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(6), Top: unit.Dp(7), Bottom: unit.Dp(7)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									lbl := components.Label(s.th, toast.Message)
+									lbl.Color = s.th.Pal.TextPrimary
+									lbl.MaxLines = 3
+									return lbl.Layout(gtx, s.th)
+								}),
+								layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.Button(gtx, s.th, clk, "×", components.ButtonGhost, components.ButtonCompact, false, func() {
+										s.ctrl.DismissToast(toast.ID)
+									})
+								}),
+							)
+						})
+						call := macro.Stop()
+						paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(barW, dims.Size.Y)}.Op())
+						call.Add(gtx.Ops)
+						return dims
 					})
-					call := macro.Stop()
-					rect := image.Rect(0, 0, dims.Size.X, dims.Size.Y)
-					paint.FillShape(tgtx.Ops, s.th.Pal.BgElevated, clip.Rect(rect).Op())
-					barW := max(tgtx.Dp(unit.Dp(3)), 2)
-					paint.FillShape(tgtx.Ops, accent, clip.Rect{Max: image.Pt(barW, dims.Size.Y)}.Op())
-					paint.FillShape(tgtx.Ops, s.th.Pal.BorderStrong, clip.Stroke{Path: clip.Rect(rect).Path(), Width: 1}.Op())
-					call.Add(tgtx.Ops)
-					return dims
 				})
 			})
 		})
