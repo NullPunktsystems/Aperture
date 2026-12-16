@@ -143,6 +143,9 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 	if c == nil {
 		return 0
 	}
+	c.mu.Lock()
+	c.resetUndoAndDirtyLocked()
+	c.mu.Unlock()
 	c.bgComputing.Store(true)
 	c.MarkDirty(DirtyLayout)
 	return c.startLaneWorker(AsyncLaneProjectLoad, func(ctx context.Context, gen uint64) {
