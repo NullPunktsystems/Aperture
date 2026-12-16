@@ -103,7 +103,7 @@ func extractApertureAeroState(m *model.AircraftModel, inspectMap map[string]any)
 	ldRatio := clCruise / cdTotal
 	staticMarginPct := 8.0
 	frontalRCS := -10.0
-	edgeScatter := 0.35
+	edgeScatter := 86.0
 	tsfcDry := 0.78
 	twRatio := 0.85
 	sparMarginSF := 1.5
@@ -119,7 +119,7 @@ func extractApertureAeroState(m *model.AircraftModel, inspectMap map[string]any)
 		if w := primaryMainWing(m); w != nil && len(w.Sections) >= 2 {
 			sweepDeg := math.Abs(w.Sections[0].SweepRad) * 180.0 / math.Pi
 			frontalRCS = -6.0 - 0.35*sweepDeg
-			edgeScatter = clamp01(0.75 - sweepDeg/65.0)
+			edgeScatter = clampFloat(45.0+1.15*sweepDeg, 30.0, 98.0)
 			if th := w.EffectiveSkinThicknessMM(); th > 0 {
 				sparMarginSF = math.Max(0.5, m.Structure.SafetyFactor*(th/4.0))
 			}
@@ -185,7 +185,7 @@ func extractApertureAeroState(m *model.AircraftModel, inspectMap map[string]any)
 		finiteOr(ldRatio, 14.0),
 		finiteOr(staticMarginPct, 8.0),
 		finiteOr(frontalRCS, -10.0),
-		finiteOr(edgeScatter, 0.35),
+		finiteOr(edgeScatter, 86.0),
 		finiteOr(tsfcDry, 0.78),
 		finiteOr(twRatio, 0.85),
 		finiteOr(sparMarginSF, 1.5),
@@ -737,10 +737,6 @@ func clampFloat(v, lo, hi float64) float64 {
 		return hi
 	}
 	return v
-}
-
-func clamp01(v float64) float64 {
-	return clampFloat(v, 0.0, 1.0)
 }
 
 func maxInt(a, b int) int {

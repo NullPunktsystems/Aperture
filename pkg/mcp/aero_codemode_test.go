@@ -258,6 +258,9 @@ func TestAeroPolicyToolsCallableAndFiniteState(t *testing.T) {
 			t.Fatalf("state[%d] is non-finite: %v", i, v)
 		}
 	}
+	if state[5] < 30.0 || state[5] > 99.0 {
+		t.Fatalf("edge_scatter_score (state[5])=%v, want within [30, 99]", state[5])
+	}
 }
 
 func TestJSFreePlanExecuteMultiStep(t *testing.T) {
@@ -454,7 +457,7 @@ func TestAeroAgentSyntheticPolicyAndGuards(t *testing.T) {
 	}
 	decideOut, err := reg.Call(ctx, codemode.CallOptions{ReadOnly: true}, "aero.decide", json.RawMessage(`{
 		"policy_id":"aperture:tool_policy",
-		"state":[0.45,0.032,14.0,8.0,-10.0,0.35,0.78,0.85,1.5,22.0,0.0,18.0],
+		"state":[0.45,0.032,14.0,8.0,-10.0,86.0,0.78,0.85,1.5,22.0,0.0,18.0],
 		"goal":[0,1,0,0,0,0]
 	}`))
 	if err != nil {
