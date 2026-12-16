@@ -170,6 +170,11 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		dx := math.Abs(r1.StationX - r0.StationX)
 		vol += (dx / 3.0) * (r0.Area + r1.Area + math.Sqrt(r0.Area*r1.Area))
 		nSeg := len(r0.Ring3D) - 1
+		if anyOpen && nArc < nSeg {
+			// OpenLoop shells store [outer[0..nArc], inner[nArc..0], outer[0]].
+			// Integrate aerodynamic wetted area strictly over the external outer skin.
+			nSeg = nArc
+		}
 		for j := 0; j < nSeg; j++ {
 			p00, p01 := r0.Ring3D[j], r0.Ring3D[j+1]
 			p10, p11 := r1.Ring3D[j], r1.Ring3D[j+1]

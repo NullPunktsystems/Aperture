@@ -61,6 +61,17 @@
           "FUEL",
           "PAINT"
         ]
+      },
+      {
+        "id": "part_nose_cone",
+        "label": "Nose Cone",
+        "command_id": "add_nosecone",
+        "role": "nosecone",
+        "meta": "VK/Ogive",
+        "tags": [
+          "CSE",
+          "PAINT"
+        ]
       }
     ]
   },

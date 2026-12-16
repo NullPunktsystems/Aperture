@@ -8,6 +8,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -116,6 +117,8 @@ func (p *IDEExplorerPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 					return components.Button(gtx, th, &p.btnDel, "Del", components.ButtonDanger, components.ButtonCompact, false, func() {
 						if p.ctrl.SelectedHardwareID != "" {
 							p.ctrl.RemoveHardware(p.ctrl.SelectedHardwareID)
+						} else if nIdx, ok := p.ctrl.ResolveNacelleIndex(p.ctrl.SelectedComp); ok {
+							p.ctrl.DeleteNacelle(nIdx)
 						} else {
 							p.ctrl.DeleteSelectedComponent()
 						}
@@ -182,7 +185,7 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 		add(explorerRow{
 			key: "geom", depth: 1, hasChildren: true, expanded: geomExp,
 			tag: "CAD", label: "Geometry",
-			meta: fmt.Sprintf("%d parts", len(m.Geometry.Fuselages)+len(m.Geometry.Wings)),
+			meta: fmt.Sprintf("%d parts", len(m.Geometry.Fuselages)+len(m.Geometry.Wings)+len(m.Geometry.Nacelles)),
 			onClick: func() {
 				p.expanded["geom"] = !geomExp
 				p.ctrl.MarkDirty(app.DirtyLayout)
@@ -280,6 +283,43 @@ func (p *IDEExplorerPanel) layoutProjectTree(gtx layout.Context, th *theme.Theme
 							p.ctrl.MarkDirty(app.DirtyLayout)
 						},
 					})
+				}
+			}
+
+			if len(m.Geometry.Nacelles) > 0 {
+				nacExp := p.isExpanded("nacelles", true)
+				add(explorerRow{
+					key: "nacelles", depth: 2, hasChildren: true, expanded: nacExp,
+					tag: "NAC", label: "Nacelles & Props", meta: fmt.Sprintf("%d", len(m.Geometry.Nacelles)),
+					onClick: func() {
+						p.expanded["nacelles"] = !nacExp
+						p.ctrl.MarkDirty(app.DirtyLayout)
+					},
+				})
+				if nacExp {
+					baseComp := uint32(len(m.Geometry.Fuselages) + len(m.Geometry.Wings) + 1)
+					for i, nac := range m.Geometry.Nacelles {
+						idx := i
+						nSpec := nac
+						compID := baseComp + uint32(idx)
+						tag := "NAC"
+						meta := "Single"
+						if nSpec.Symmetric {
+							meta = "Sym"
+						}
+						if pSpec, ok := component.PropellerSpecFromNacelle(nSpec); ok {
+							tag = "PRP"
+							meta = fmt.Sprintf("%dB %.2fm", pSpec.Blades, pSpec.DiameterM)
+						}
+						add(explorerRow{
+							key: fmt.Sprintf("nac_%d", idx), depth: 3,
+							selected: p.ctrl.SelectedComp == compID,
+							tag:      tag, label: shortComponentName(nSpec.Name), meta: meta,
+							onClick: func() {
+								p.ctrl.SelectNacelle(idx)
+							},
+						})
+					}
 				}
 			}
 		}
@@ -560,6 +600,8 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 		ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
 	case "add_fuselage":
 		ctrl.AddFuselagePrimitive()
+	case "add_nosecone":
+		ctrl.AddNoseconePrimitive("von_karman", 0.45, 0.12)
 	case "add_nacelle":
 		ctrl.AddNacellePrimitive()
 	case "add_propeller":

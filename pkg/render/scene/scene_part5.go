@@ -108,12 +108,27 @@ func appendWingWithControlsCore(
 				evalAirfoilProfileInto(a1.airfoil, a1.chord, us, zu1, zl1)
 				cachedBay = st.bayIdx
 			}
+			var sinTw, cosTw float64
+			hasTwist := st.twist != 0
+			if hasTwist {
+				sinTw, cosTw = math.Sincos(st.twist)
+			}
 			for j, u := range us {
 				zu := zu0[j] + st.bayV*(zu1[j]-zu0[j])
 				zl := zl0[j] + st.bayV*(zl1[j]-zl0[j])
-				px := st.xs + u*st.chord
-				uPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zu, Z: st.zs + st.nz*zu}
-				lPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zl, Z: st.zs + st.nz*zl}
+				xc := u * st.chord
+				if hasTwist {
+					xru := xc*cosTw + zu*sinTw
+					zru := -xc*sinTw + zu*cosTw
+					xrl := xc*cosTw + zl*sinTw
+					zrl := -xc*sinTw + zl*cosTw
+					uPts[j] = math3d.Vec3{X: st.xs + xru, Y: st.ys + st.ny*zru, Z: st.zs + st.nz*zru}
+					lPts[j] = math3d.Vec3{X: st.xs + xrl, Y: st.ys + st.ny*zrl, Z: st.zs + st.nz*zrl}
+				} else {
+					px := st.xs + xc
+					uPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zu, Z: st.zs + st.nz*zu}
+					lPts[j] = math3d.Vec3{X: px, Y: st.ys + st.ny*zl, Z: st.zs + st.nz*zl}
+				}
 			}
 		}
 
