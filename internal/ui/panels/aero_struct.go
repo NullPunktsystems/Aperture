@@ -68,6 +68,7 @@ type AeroDeckPanel struct {
 	perfOpen     bool
 	inited       bool
 	list         widget.List
+	exportSec    aeroExportSection
 }
 
 func (p *AeroDeckPanel) ID() dock.PanelID { return "aero_deck" }
@@ -192,6 +193,7 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			})
 		}
 	}
+	rows = append(rows, p.exportSec.layoutRows(th, p.ctrl)...)
 
 	p.list.Axis = layout.Vertical
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -233,6 +235,7 @@ type AeroPolarPanel struct {
 	tabClicks   [4]widget.Clickable
 	tabList     widget.List
 	chartStates [4]charts.State
+	overlay     polarOverlayState
 }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
@@ -257,9 +260,15 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return p.overlay.layoutToolbarControls(gtx, th, p.ctrl)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return toolbarLabel(gtx, th, fmt.Sprintf("M %.2f · e=%.3f", a.Mach, a.OswaldE))
 				}),
 			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return p.overlay.layoutDeltaStrip(gtx, th, a)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.ctrl.AeroChartKind {
@@ -295,34 +304,34 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				})
 			case 1:
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[1], plot.PlotSpec{
-					Kind:  plot.KindLine,
-					Title: fmt.Sprintf("Total Drag Polar CL vs CD (M=%.2f, CD0=%.4f)", a.Mach, a.CD0Total),
-					XAxis: plot.AxisSpec{Label: "CD"},
-					YAxis: plot.AxisSpec{Label: "CL"},
-					Series: []plot.SeriesData{
+					Kind:   plot.KindLine,
+					Title:  fmt.Sprintf("Total Drag Polar CL vs CD (M=%.2f, CD0=%.4f)", a.Mach, a.CD0Total),
+					XAxis:  plot.AxisSpec{Label: "CD"},
+					YAxis:  plot.AxisSpec{Label: "CL"},
+					Series: p.overlay.mergeSeries(1, []plot.SeriesData{
 						{Name: "CD_total", X: a.CDTotal, Y: a.CL},
 						{Name: "CDi (Trefftz)", X: a.CDi, Y: a.CL},
-					},
+					}),
 				})
 			case 2:
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[2], plot.PlotSpec{
-					Kind:  plot.KindLine,
-					Title: fmt.Sprintf("Spanwise Lift Distribution Cl(y) (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
-					XAxis: plot.AxisSpec{Label: "Spanwise Y", Unit: "m"},
-					YAxis: plot.AxisSpec{Label: "Section Cl"},
-					Series: []plot.SeriesData{
+					Kind:   plot.KindLine,
+					Title:  fmt.Sprintf("Spanwise Lift Distribution Cl(y) (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
+					XAxis:  plot.AxisSpec{Label: "Spanwise Y", Unit: "m"},
+					YAxis:  plot.AxisSpec{Label: "Section Cl"},
+					Series: p.overlay.mergeSeries(2, []plot.SeriesData{
 						{Name: "VLM Cl(y)", X: a.SpanY, Y: a.SpanCl},
-					},
+					}),
 				})
 			default:
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[0], plot.PlotSpec{
-					Kind:  plot.KindLine,
-					Title: fmt.Sprintf("L2 VLM CL vs Alpha (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
-					XAxis: plot.AxisSpec{Label: "Alpha", Unit: "deg"},
-					YAxis: plot.AxisSpec{Label: "CL"},
-					Series: []plot.SeriesData{
+					Kind:   plot.KindLine,
+					Title:  fmt.Sprintf("L2 VLM CL vs Alpha (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
+					XAxis:  plot.AxisSpec{Label: "Alpha", Unit: "deg"},
+					YAxis:  plot.AxisSpec{Label: "CL"},
+					Series: p.overlay.mergeSeries(0, []plot.SeriesData{
 						{Name: "L2 VLM", X: a.AlphaDeg, Y: a.CL},
-					},
+					}),
 				})
 			}
 		}),
