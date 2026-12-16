@@ -260,6 +260,7 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 			c.LiveMass = mass.InertiaState{}
 			c.LiveHWMass = hardware.BuiltUpMassReport{}
 			c.LiveHWDeltas = hardware.CoupledAeroPropDeltas{}
+			c.clearLiveMassRollup()
 		} else {
 			c.LiveHardware = hardware.DefaultLayoutForModel(cp)
 		}
@@ -446,14 +447,14 @@ func (c *Controller) SetFuselageAxisDimension(fIdx, axis int, targetM float64) b
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -509,14 +510,14 @@ func (c *Controller) ScaleFuselageUniform(fIdx int, factor float64) bool {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(next)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -543,14 +544,14 @@ func (c *Controller) SetFuselageOrigin(fIdx int, origin math3d.Vec3) bool {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx].OriginCAD = origin
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {
 			if fIdx < len(m.Geometry.Fuselages) {
 				m.Geometry.Fuselages[fIdx].OriginCAD = orig
 			}
-			RecomputeReferenceGeom(m)
+			recomputeRefGeomPreservingCG(m)
 			return nil
 		},
 	}
@@ -620,13 +621,15 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		cgShiftX = hwMass.CG.X - baseCGX
 	}
 
-	effM, usedBuiltUp := effectiveModelWithHardwareMass(m, hwSnap, hwMass)
+	rollup := c.buildLiveMassRollup(m, hwSnap, matID)
+	syncBuiltUpReportWithRollup(&hwMass, rollup)
+	effM, usedUnified := effectiveModelWithUnifiedMass(m, rollup)
 	aeroCGShiftX := cgShiftX
-	if usedBuiltUp {
+	if usedUnified {
 		aeroCGShiftX = 0
 	}
 
-	massSt := computeLiveMass(effM, hwSnap)
+	massSt := rollup.Inertia
 
 	// Phase B: run independent physics, structures, flight, blueprint, buildability, and observables in parallel.
 	var (
@@ -705,6 +708,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LiveHWMass = hwMass
 	c.LiveHWDeltas = hwDeltas
 	c.LiveMass = massSt
+	c.storeLiveMassRollup(rollup)
 	c.LiveAero = aeroRes
 	c.LiveProp = propRes
 	c.LiveStruct = structRep
@@ -724,15 +728,17 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 // LivePhysicsSnapshot is a race-free copy of live physics/telemetry/DFM fields
 // safe to read from IPC handlers while RefreshLivePhysics runs in the background.
 type LivePhysicsSnapshot struct {
-	LiveHWMass   hardware.BuiltUpMassReport
-	LiveMass     mass.InertiaState
-	LiveAero     LiveAeroState
-	LiveProp     LivePropState
-	LatestTelem  TelemetryFrame
-	PropAltM     float64
-	AeroMach     float64
-	DFMFindings  []DFMFinding
-	HardwareCopy []hardware.HardwareItem
+	LiveHWMass     hardware.BuiltUpMassReport
+	LiveMass       mass.InertiaState
+	LiveSAWE       mass.SAWEBreakdownTable
+	LiveCGEnvelope mass.CGEnvelopeReport
+	LiveAero       LiveAeroState
+	LiveProp       LivePropState
+	LatestTelem    TelemetryFrame
+	PropAltM       float64
+	AeroMach       float64
+	DFMFindings    []DFMFinding
+	HardwareCopy   []hardware.HardwareItem
 }
 
 // SnapshotLivePhysics returns a race-free snapshot of live physics and hardware data.
@@ -740,16 +746,19 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 	if c == nil {
 		return LivePhysicsSnapshot{}
 	}
+	rollup := c.LiveMassRollup()
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	snap := LivePhysicsSnapshot{
-		LiveHWMass:  c.LiveHWMass,
-		LiveMass:    c.LiveMass,
-		LiveAero:    c.LiveAero,
-		LiveProp:    c.LiveProp,
-		LatestTelem: c.LatestTelem,
-		PropAltM:    c.PropAltM,
-		AeroMach:    c.AeroMach,
+		LiveHWMass:     c.LiveHWMass,
+		LiveMass:       c.LiveMass,
+		LiveSAWE:       rollup.SAWE,
+		LiveCGEnvelope: rollup.CGEnvelope,
+		LiveAero:       c.LiveAero,
+		LiveProp:       c.LiveProp,
+		LatestTelem:    c.LatestTelem,
+		PropAltM:       c.PropAltM,
+		AeroMach:       c.AeroMach,
 	}
 	if len(c.DFMFindings) > 0 {
 		snap.DFMFindings = append([]DFMFinding(nil), c.DFMFindings...)

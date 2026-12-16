@@ -10,7 +10,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
-	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -86,51 +85,17 @@ func BuildLiveGeomMesh(m *model.AircraftModel) *scene.MeshBuffer {
 	return scene.BuildAircraftPreviewMesh(m)
 }
 
-// effectiveModelWithHardwareMass synthesizes a built-up mass item and MRC from
-// installed hardware whenever m has no explicit MassItems (blank/MCP aircraft),
-// keeping Inspector mass, static margin, 6-DOF flight, and Blueprints DFM aligned.
-func effectiveModelWithHardwareMass(
-	m *model.AircraftModel,
-	hw *hardware.HardwareLayout,
-	hwMass hardware.BuiltUpMassReport,
-) (*model.AircraftModel, bool) {
-	if m == nil || len(m.MassItems) > 0 || hw == nil || len(hw.Items) == 0 || hwMass.TotalMassKg <= 1.0 {
-		return m, false
-	}
-	mm := flightbridge.BuildMassModelWithHardware(m, hw)
-	st, err := mm.Compute()
-	if err != nil || st.MassKg <= 1.0 {
-		return m, false
-	}
-	cp, err := m.Clone()
-	if err != nil {
-		return m, false
-	}
-	cp.MassItems = []model.MassItem{{
-		ID:          "builtup_hardware",
-		Name:        "Built-Up Airframe + Hardware",
-		Category:    "structure",
-		MassKg:      st.MassKg,
-		CGCAD:       st.CGCAD,
-		InertiaKgM2: st.I,
-	}}
-	cp.Ref.MRCCAD = st.CGCAD
-	return cp, true
-}
-
 func computeLiveMass(m *model.AircraftModel, hw *hardware.HardwareLayout) mass.InertiaState {
 	if m == nil {
 		return mass.InertiaState{}
 	}
-	if len(m.MassItems) == 0 && (hw == nil || len(hw.Items) == 0) {
+	rollup := mass.BuildUnifiedMassRollup(m, hw, mass.RollupOptions{
+		FuelFraction: -1,
+	})
+	if !rollup.HasMass {
 		return mass.InertiaState{MassKg: 0, CGCAD: m.Ref.MRCCAD}
 	}
-	mm := flightbridge.BuildMassModelWithHardware(m, hw)
-	st, err := mm.Compute()
-	if err != nil || st.MassKg <= 0 {
-		return mass.InertiaState{MassKg: 0, CGCAD: m.Ref.MRCCAD}
-	}
-	return st
+	return rollup.Inertia
 }
 
 func finiteOrZero(v float64) float64 {

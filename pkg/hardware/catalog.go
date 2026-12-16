@@ -324,9 +324,22 @@ func AircraftToEnvelope(m *model.AircraftModel) *corehw.Envelope {
 		})
 	}
 	for _, mi := range m.MassItems {
+		if !mi.CGCAD.IsFinite() {
+			continue
+		}
+		mKg := 0.0
+		if isFinite(mi.MassKg) && mi.MassKg > 0 {
+			mKg += mi.MassKg
+		}
+		if isFinite(mi.FuelMassKg) && mi.FuelMassKg > 0 {
+			mKg += mi.FuelMassKg
+		}
+		if mKg <= 0 {
+			continue
+		}
 		env.MassItems = append(env.MassItems, corehw.MassItemSpec{
 			ID:     mi.ID,
-			MassKg: mi.MassKg,
+			MassKg: mKg,
 			CGCAD:  mi.CGCAD,
 		})
 	}

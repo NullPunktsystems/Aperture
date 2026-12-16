@@ -443,14 +443,15 @@ func TestBuildMassModelWithHardware(t *testing.T) {
 		},
 	}
 
-	// Backwards compatibility: nil hardware still falls back to 1000 kg at MRCCAD.
-	fallbackMM := BuildMassModelFromAircraft(m)
-	fbSt, err := fallbackMM.Compute()
-	if err != nil {
-		t.Fatalf("BuildMassModelFromAircraft.Compute: %v", err)
+	// Zero 1,000 kg fallback: unmassed model with nil hardware and no wall thickness
+	// must NOT fabricate a 1,000 kg dummy item.
+	emptyMM := BuildMassModelFromAircraft(m)
+	if len(emptyMM.Items) != 0 || len(emptyMM.Tanks) != 0 {
+		t.Fatalf("expected 0 mass items on unmassed model (zero 1000 kg fallback), got %d items / %d tanks",
+			len(emptyMM.Items), len(emptyMM.Tanks))
 	}
-	if math.Abs(fbSt.MassKg-1000.0) > 1e-6 {
-		t.Fatalf("fallback mass = %.2f, want 1000.0", fbSt.MassKg)
+	if _, err := emptyMM.Compute(); err == nil {
+		t.Fatalf("expected error computing inertia on zero-mass model")
 	}
 
 	// With installed hardware on a blank plane (empty MassItems), BuildMassModelWithHardware

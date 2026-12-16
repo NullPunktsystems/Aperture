@@ -138,97 +138,17 @@ func BuildMassModelFromAircraft(m *model.AircraftModel) *mass.MassModel {
 }
 
 // BuildMassModelWithHardware converts an AircraftModel and optional HardwareLayout
-// into a runnable mass.MassModel. When m.MassItems is empty and hw has installed
-// items with built-up total mass > 1 kg, it uses hardware.ComputeBuiltUpMass for
-// real total mass, CG, and inertia instead of the 1000 kg default fallback.
+// into a runnable mass.MassModel via the unified additive mass rollup (OML shell +
+// 3D stores + installed hardware + discrete MassItems + propulsion dry/wet mass)
+// with zero 1,000 kg fallback and zero silent hardware drop.
 func BuildMassModelWithHardware(m *model.AircraftModel, hw *hardware.HardwareLayout) *mass.MassModel {
 	if m == nil {
-		return &mass.MassModel{
-			MAC: 1.0,
-			Items: []mass.MassItem{{
-				ID: "default", MassKg: 1000,
-				LocalI: math3d.Mat3{1000, 0, 0, 0, 1500, 0, 0, 0, 2200}, Active: true,
-			}},
-		}
+		return &mass.MassModel{MAC: 1.0}
 	}
-	mm := &mass.MassModel{
-		MAC:       m.Ref.CRef,
-		LEMACXCAD: m.Ref.MRCCAD.X - 0.25*m.Ref.CRef,
-		GearPos:   0,
-	}
-	for _, it := range m.MassItems {
-		totalKg := it.MassKg
-		if it.FuelMassKg > 0 {
-			totalKg += it.FuelMassKg
-		}
-		mm.Items = append(mm.Items, mass.MassItem{
-			ID:       it.ID,
-			Category: it.Category,
-			MassKg:   totalKg,
-			PosCAD:   it.CGCAD,
-			LocalI:   it.InertiaKgM2,
-			Active:   true,
-		})
-	}
-	if len(mm.Items) == 0 && hw != nil && len(hw.Items) > 0 {
-		rep := hardware.ComputeBuiltUpMass(m, hw, "")
-		if !math.IsNaN(rep.TotalMassKg) && !math.IsInf(rep.TotalMassKg, 0) && rep.TotalMassKg > 1.0 &&
-			!math.IsNaN(rep.CG.X) && !math.IsInf(rep.CG.X, 0) &&
-			!math.IsNaN(rep.CG.Y) && !math.IsInf(rep.CG.Y, 0) &&
-			!math.IsNaN(rep.CG.Z) && !math.IsInf(rep.CG.Z, 0) {
-			localI := builtUpInertiaTensor(m, rep)
-			mm.Items = append(mm.Items, mass.MassItem{
-				ID:       "built_up_hardware",
-				Category: "built_up",
-				MassKg:   rep.TotalMassKg,
-				PosCAD:   rep.CG,
-				LocalI:   localI,
-				Active:   true,
-			})
-		}
-	}
-	if len(mm.Items) == 0 {
-		// Fallback unit inertia if model has no explicit mass items or installed hardware.
-		mm.Items = []mass.MassItem{{
-			ID: "default", MassKg: 1000, PosCAD: m.Ref.MRCCAD,
-			LocalI: math3d.Mat3{1000, 0, 0, 0, 1500, 0, 0, 0, 2200}, Active: true,
-		}}
-	}
-	return mm
-}
-
-func builtUpInertiaTensor(m *model.AircraftModel, rep hardware.BuiltUpMassReport) math3d.Mat3 {
-	if !math.IsNaN(rep.Ixx) && !math.IsInf(rep.Ixx, 0) && rep.Ixx > 1.0 &&
-		!math.IsNaN(rep.Iyy) && !math.IsInf(rep.Iyy, 0) && rep.Iyy > 1.0 &&
-		!math.IsNaN(rep.Izz) && !math.IsInf(rep.Izz, 0) && rep.Izz > 1.0 &&
-		!math.IsNaN(rep.Ixz) && !math.IsInf(rep.Ixz, 0) {
-		cand := math3d.Mat3{
-			rep.Ixx, 0, -rep.Ixz,
-			0, rep.Iyy, 0,
-			-rep.Ixz, 0, rep.Izz,
-		}
-		if _, err := cand.Inv(); err == nil {
-			return cand
-		}
-	}
-	span := math.Max(4.0, m.Ref.BRef)
-	length := math.Max(span, 3.0*math.Max(0.5, m.Ref.CRef))
-	for _, f := range m.Geometry.Fuselages {
-		if len(f.Sections) >= 2 {
-			fLen := math.Abs(f.Sections[len(f.Sections)-1].StationX - f.Sections[0].StationX)
-			if fLen > length {
-				length = fLen
-			}
-		}
-	}
-	ixx := rep.TotalMassKg * math.Pow(0.18*span, 2)
-	iyy := rep.TotalMassKg * math.Pow(0.25*length, 2)
-	izz := rep.TotalMassKg * math.Pow(0.30*span, 2)
-	return math3d.Mat3{
-		ixx, 0, 0,
-		0, iyy, 0,
-		0, 0, izz,
-	}
+	rollup := mass.BuildUnifiedMassRollup(m, hw, mass.RollupOptions{
+		FuelFraction: -1,
+	})
+	return rollup.MassModel
 }
 
 // NewCoupledAircraft wires all real Aperture physics engines for m into a CoupledAircraft.
