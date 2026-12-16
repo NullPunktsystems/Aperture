@@ -190,6 +190,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
 	c.LiveClashes = nil
 	c.LiveHardware = hardware.DefaultLayoutForModel(m)
+	c.setHardwareAutoDefault(true)
 	c.FuelFraction = 1.0
 	c.SelectedHardwareID = ""
 	c.baseHWCGValid = false
@@ -256,6 +257,7 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 		c.ActiveLivery = defaultLiveryForRef(nextID, cp)
 		if isUnpoweredModel(cp, c.ActiveRefID, nil) {
 			c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
+			c.setHardwareAutoDefault(false)
 			c.LiveProp = LivePropState{EngineName: "Unpowered", ArchLabel: "none"}
 			c.LiveMass = mass.InertiaState{}
 			c.LiveHWMass = hardware.BuiltUpMassReport{}
@@ -263,6 +265,7 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 			c.clearLiveMassRollup()
 		} else {
 			c.LiveHardware = hardware.DefaultLayoutForModel(cp)
+			c.setHardwareAutoDefault(true)
 		}
 	} else if c.ActiveLivery == nil || c.ActiveLivery.ID == "blank" || c.ActiveLivery.ID == "nasa_flight_test" {
 		c.ActiveLivery = defaultLiveryForRef("", cp)
@@ -307,6 +310,7 @@ func (c *Controller) SetHardwareLayout(hw *hardware.HardwareLayout) {
 	cloned := hw.Clone()
 	c.mu.Lock()
 	c.LiveHardware = cloned
+	c.setHardwareAutoDefault(false)
 	c.FuelFraction = cloned.FuelFraction
 	st := c.Store
 	c.mu.Unlock()
@@ -621,11 +625,13 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		cgShiftX = hwMass.CG.X - baseCGX
 	}
 
-	rollup := c.buildLiveMassRollup(m, hwSnap, matID)
-	syncBuiltUpReportWithRollup(&hwMass, rollup)
+	rollup, hwIncluded := c.buildLiveMassRollup(m, hwSnap, matID)
+	if len(m.MassItems) == 0 && rollup.HasMass {
+		syncBuiltUpReportWithRollup(&hwMass, rollup)
+	}
 	effM, usedUnified := effectiveModelWithUnifiedMass(m, rollup)
 	aeroCGShiftX := cgShiftX
-	if usedUnified {
+	if usedUnified && hwIncluded {
 		aeroCGShiftX = 0
 	}
 
