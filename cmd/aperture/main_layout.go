@@ -217,6 +217,7 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 		}
 	}
 
+	darkBefore := s.th.Dark
 	layout.Stack{}.Layout(gtx,
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			return wb.Layout(gtx, s.th, frame)
@@ -225,6 +226,9 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 			return s.layoutToastOverlay(gtx)
 		}),
 	)
+	if s.th.Dark != darkBefore {
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 func (s *ideShell) syncWorkbenchDocks(wb *workbench.Shell, winWidthDp float32, drawerExp bool) {

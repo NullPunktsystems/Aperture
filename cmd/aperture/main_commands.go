@@ -411,26 +411,26 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "theme_dark":
 		if !s.th.Dark {
 			s.th.ToggleTheme()
-			_ = s.SavePreferencesNow()
+			s.SavePreferencesAsync()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "theme_light":
 		if s.th.Dark {
 			s.th.ToggleTheme()
-			_ = s.SavePreferencesNow()
+			s.SavePreferencesAsync()
 			s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 		}
 	case "units_si":
 		s.th.Units = units.SystemSI
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_aviation":
 		s.th.Units = units.SystemAviation
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "units_imperial":
 		s.th.Units = units.SystemImperial
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme)
 	case "reload_schema":
 		if nextM, err := manifest.Load(s.opts.schemaPath); err != nil {
@@ -442,10 +442,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		}
 	case "workspace_standard":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceStandard)
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 	case "workspace_expert":
 		s.ctrl.SetWorkspaceMode(uiapp.WorkspaceExpert)
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 	case "toggle_local_frame":
 		s.ctrl.Viewport.LocalFrame = !s.ctrl.Viewport.LocalFrame
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -473,7 +473,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.onUserToggleRightDock()
 	case "toggle_theme":
 		s.th.ToggleTheme()
-		_ = s.SavePreferencesNow()
+		s.SavePreferencesAsync()
 		s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
 	case "add_wing":
 		s.ctrl.AddNeutralWingPrimitive()
