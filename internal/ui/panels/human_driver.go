@@ -34,8 +34,8 @@ func (b viewportPickBuffer) PickAt(x, y int) (uint32, uint32) {
 func (b viewportPickBuffer) PickRect(x0, y0, x1, y1 int) ([]uint32, int, int) {
 	b.p.renderMu.Lock()
 	defer b.p.renderMu.Unlock()
-	if b.p.vk != nil {
-		return b.p.vk.PickRect(x0, y0, x1, y1)
+	if backend := b.p.activeBackendLocked(); backend != nil {
+		return backend.PickRect(x0, y0, x1, y1)
 	}
 	if b.p.fb == nil || b.p.fb.Width <= 0 || b.p.fb.Height <= 0 {
 		return nil, 0, 0
@@ -123,7 +123,8 @@ func (p *ViewportPanel) RenderFrameWithParams(rp ViewportRenderParams) (*image.R
 
 	p.renderMu.Lock()
 	p.ensureVulkan()
-	useSSAA := p.vk == nil
+	activeBackend := p.activeBackendLocked()
+	useSSAA := activeBackend == nil || isBackendFallback(activeBackend)
 	opts := swrast.Options{
 		Width:        physW,
 		Height:       physH,
@@ -142,14 +143,14 @@ func (p *ViewportPanel) RenderFrameWithParams(rp ViewportRenderParams) (*image.R
 
 	t0 := time.Now()
 	var outImg *image.RGBA
-	if p.vk != nil {
-		if img, err := p.vk.Render(p.vkImg, sc, opts, sceneVer); err == nil {
+	if activeBackend != nil {
+		activeBackend.SetViewportShadingMode(p.ctrl.ViewportShading)
+		if img, err := activeBackend.Render(p.vkImg, sc, opts, sceneVer); err == nil {
 			p.vkImg = img
 			outImg = img
 		} else {
-			_ = p.vk.Close()
-			p.vk = nil
-			p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+			_ = p.closeBackendLocked()
+			p.ctrl.RenderBackendLabel = defaultSWRastLabel
 		}
 	}
 	if outImg == nil {
@@ -416,7 +417,8 @@ func (p *ViewportPanel) ProjectComponentScreenPos(compID uint32, physW, physH in
 
 func (p *ViewportPanel) ensurePickBuffer(physW, physH int) {
 	p.renderMu.Lock()
-	need := (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil) || p.lastW != physW || p.lastH != physH
+	backend := p.activeBackendLocked()
+	need := (backend == nil && p.fb == nil) || (backend != nil && p.vkImg == nil) || p.lastW != physW || p.lastH != physH
 	p.renderMu.Unlock()
 	if need {
 		_, _, _ = p.RenderFrame(physW, physH, true)

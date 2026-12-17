@@ -131,5 +131,9 @@
   { "id": "run_wave6_highlift_clearance", "category": "ANALYSIS", "title": "Run High-Lift Polar & 3D Hinge Clearance Check", "keywords": ["highlift", "fowler", "spoileron", "hinge", "clearance", "collision"] },
   { "id": "run_wave6_gear_intake_drag", "category": "ANALYSIS", "title": "Run 3D Landing Gear Ground-Handling & Intake Drag", "keywords": ["gear", "oleo", "ground", "handling", "intake", "sduct", "spillage"] },
   { "id": "run_wave6_tanks_composites", "category": "ANALYSIS", "title": "Run Volumetric Tank Slosh Burn & CLT Composite Sizing", "keywords": ["tanks", "slosh", "burn", "cg", "composites", "clt", "tsaiwu"] },
-  { "id": "run_wave6_ige_oei_fov_acoustics", "category": "ANALYSIS", "title": "Run Mirror-VLM Ground Effect, OEI V_MC, 3D FOV & Rotor Acoustics", "keywords": ["groundeffect", "ige", "oei", "vmc", "fov", "visibility", "acoustics", "dba"] }
+  { "id": "run_wave6_ige_oei_fov_acoustics", "category": "ANALYSIS", "title": "Run Mirror-VLM Ground Effect, OEI V_MC, 3D FOV & Rotor Acoustics", "keywords": ["groundeffect", "ige", "oei", "vmc", "fov", "visibility", "acoustics", "dba"] },
+  { "id": "toggle_intent_bar", "category": "TOOLS", "title": "Toggle Aero Intent Bar", "shortcut": "Ctrl+I", "keywords": ["aero", "intent", "bar", "ai", "prompt", "diff"] },
+  { "id": "open_enterprise_reviews", "category": "TOOLS", "title": "Enterprise: Collab Reviews & Audit Log...", "keywords": ["enterprise", "collab", "rbac", "reviews", "approval", "audit"] },
+  { "id": "open_enterprise_signoff", "category": "TOOLS", "title": "Enterprise: Cryptographic Design Sign-Off...", "keywords": ["enterprise", "signoff", "ed25519", "signature", "tdp", "verify"] },
+  { "id": "open_enterprise_library", "category": "TOOLS", "title": "Enterprise: Org Component & Airfoil Library...", "keywords": ["enterprise", "library", "org", "airfoil", "catalog", "components"] }
 ]

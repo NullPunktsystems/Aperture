@@ -264,17 +264,17 @@ func (p *ViewportPanel) pickQuadPaneAt(idx, x, y, pw, ph int) (uint32, uint32) {
 	defer p.renderMu.Unlock()
 
 	pane := &p.ws.quadPanes[idx]
-	if p.vk != nil {
+	if backend := p.activeBackendLocked(); backend != nil {
 		if p.ws.lastVKPickPane != idx || !pane.cache.valid || p.ws.lastVKPickKey != pane.cache.key {
 			opts := p.quadRenderOpts(cam, pw, ph, false)
-			p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
-			if img, err := p.vk.Render(pane.cache.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+			backend.SetViewportShadingMode(p.ctrl.ViewportShading)
+			if img, err := backend.Render(pane.cache.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
 				pane.cache.img = img
 				p.ws.lastVKPickPane = idx
 				p.ws.lastVKPickKey = pane.cache.key
 			}
 		}
-		return p.vk.PickAt(x, y)
+		return backend.PickAt(x, y)
 	}
 	if pane.cache.fb == nil || pane.cache.fb.Width != pw || pane.cache.fb.Height != ph {
 		pane.cache.fb = swrast.NewFramebuffer(pw, ph)
@@ -541,7 +541,7 @@ func (p *ViewportPanel) quadRenderOpts(cam camera.State, pw, ph int, darkTheme b
 		DarkTheme:    darkTheme,
 		HalfRes:      false,
 		SSAA2x:       false,
-		FXAA:         p.vk == nil,
+		FXAA:         isBackendFallback(p.activeBackendLocked()),
 	}
 }
 
@@ -581,15 +581,15 @@ func (p *ViewportPanel) renderQuadPane(
 	opts := p.quadRenderOpts(cam, pw, ph, darkTheme)
 
 	var outImg *image.RGBA
-	if p.vk != nil {
-		p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
-		if img, err := p.vk.Render(pane.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+	if backend := p.activeBackendLocked(); backend != nil {
+		backend.SetViewportShadingMode(p.ctrl.ViewportShading)
+		if img, err := backend.Render(pane.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
 			pane.img = img
 			outImg = img
 			p.ws.lastVKPickPane = idx
 			p.ws.lastVKPickKey = key
 		} else {
-			fmt.Fprintf(os.Stderr, "[aperture/gpuvk] quad pane fallback to CPU swrast: %v\n", err)
+			fmt.Fprintf(os.Stderr, "[aperture/render] quad pane fallback to CPU swrast: %v\n", err)
 		}
 	}
 	if outImg == nil {

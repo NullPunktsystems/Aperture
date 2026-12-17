@@ -538,18 +538,3 @@ func (p *BlueprintDFMPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, dfmChildren...)
 }
-
-// MCPReviewPanel renders Mode 6 AI/MCP live IPC status, tool namespaces diagnostics,
-// sweep-opt ghost preview generator, and proposal/activity tables.
-type MCPReviewPanel struct {
-	ctrl           *app.Controller
-	btnPreviewOpt  widget.Clickable
-	btnAutoApprove widget.Clickable
-	btnAccept      widget.Clickable
-	btnReject      widget.Clickable
-	list           widget.List
-}
-
-func (p *MCPReviewPanel) ID() dock.PanelID { return "mcp_review" }
-
-func (p *MCPReviewPanel) Title() string { return "AI / MCP Co-Engineer Review" }

@@ -466,8 +466,11 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			Mode: "evo",
 			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study", "diff_script_mc"}},
 		},
-		"blueprint":  dock.DefaultLayout("blueprint"),
-		"export_plm": dock.DefaultLayout("export_plm"),
+		"blueprint": dock.DefaultLayout("blueprint"),
+		"export_plm": {
+			Mode: "export_plm",
+			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements", "enterprise_reviews", "enterprise_signoff", "enterprise_library"}},
+		},
 	}
 	// Responsive vertical-stack layouts for narrow tiled center panes (< 680dp)
 	narrowLayoutCache := buildNarrowLayoutCache()
@@ -709,7 +712,7 @@ func buildNarrowLayoutCache() map[string]*dock.WorkspaceLayout {
 		},
 		"export_plm": {
 			Mode: "plm_narrow",
-			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements"}},
+			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements", "enterprise_reviews", "enterprise_signoff", "enterprise_library"}},
 		},
 	}
 }

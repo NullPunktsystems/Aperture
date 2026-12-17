@@ -50,7 +50,7 @@ func SetRegistrySchema(reg map[dock.PanelID]dock.Panel, sc *schema.UISchema) {
 // NewRegistry builds all workbench panels wired to ctrl.
 func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	defSchema, _ := schema.LoadDefault()
-	vp := newViewportPanel(ctrl)
+	vp := NewViewportPanel(ctrl)
 	studio := NewRenderStudioPanel(ctrl)
 	AttachSharedStudioVulkan(vp, studio)
 	reg := map[dock.PanelID]dock.Panel{
@@ -62,7 +62,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"aero_polars":      &AeroPolarPanel{ctrl: ctrl},
 		"airfoil_editor":   NewAirfoilEditorPanel(ctrl),
 		"mission_perf":     NewMissionPanel(ctrl),
-		"prop_schematic":   &PropSchematicPanel{ctrl: ctrl},
+		"prop_schematic":   NewPropSchematicPanel(ctrl),
 		"struct_vn":        &StructVnPanel{ctrl: ctrl},
 		"packaging_check":  NewPackagingCheckPanel(ctrl),
 		"flight_pfd":       &FlightPFDPanel{ctrl: ctrl},
@@ -77,9 +77,12 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"radar_rcs_polar":  &RadarRCSPolarPanel{ctrl: ctrl},
 		"radar_bvr_audit":  &RadarBVRAuditPanel{ctrl: ctrl},
 		"lidar_stealth":    NewLiDARStealthPanel(ctrl),
-		"evo_studio":       &EvoStudioPanel{ctrl: ctrl},
-		"trade_study":      NewTradeStudyPanel(ctrl),
-		"user_plugins":     NewUserPluginsPanel(ctrl),
+		"evo_studio":         &EvoStudioPanel{ctrl: ctrl},
+		"trade_study":        NewTradeStudyPanel(ctrl),
+		"user_plugins":       NewUserPluginsPanel(ctrl),
+		"enterprise_reviews": NewEnterpriseReviewsPanel(ctrl),
+		"enterprise_signoff": NewEnterpriseSignOffPanel(ctrl),
+		"enterprise_library": NewEnterpriseLibraryPanel(ctrl),
 	}
 	RegisterWave6Panels(reg, ctrl)
 	RegisterWave8Panels(reg, ctrl)
@@ -122,6 +125,8 @@ type ViewportPanel struct {
 	ctrl        *app.Controller
 	renderMu    sync.Mutex
 	vk          *gpuvk.Renderer
+	backend     ViewportBackend
+	backendID   string
 	vkTried     bool
 	vkImg       *image.RGBA
 	fb          *swrast.Framebuffer
@@ -561,12 +566,7 @@ func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
 func (p *ViewportPanel) Close() error {
 	p.renderMu.Lock()
 	defer p.renderMu.Unlock()
-	if p.vk != nil {
-		err := p.vk.Close()
-		p.vk = nil
-		return err
-	}
-	return nil
+	return p.closeBackendLocked()
 }
 
 func (p *ViewportPanel) ensureVulkan() {
@@ -574,15 +574,16 @@ func (p *ViewportPanel) ensureVulkan() {
 		return
 	}
 	p.vkTried = true
-	if r, err := gpuvk.New(); err == nil {
-		p.vk = r
-		if p.ctrl != nil {
-			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(r.StatusLabel())
+	res := newNativePlatformBackend()
+	p.backend = res.Renderer
+	p.vk = res.Vulkan
+	p.backendID = res.BackendID
+	if p.ctrl != nil {
+		if res.Renderer != nil {
+			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(res.StatusLabel)
+		} else if p.ctrl.RenderBackendLabel == "" {
+			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(res.StatusLabel)
 		}
-		return
-	}
-	if p.ctrl != nil && p.ctrl.RenderBackendLabel == "" {
-		p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel("CPU: swrast (SSAA)")
 	}
 }
 
@@ -593,8 +594,8 @@ func (p *ViewportPanel) pickAt(x, y int) (uint32, uint32) {
 }
 
 func (p *ViewportPanel) pickAtLocked(x, y int) (uint32, uint32) {
-	if p.vk != nil {
-		return p.vk.PickAt(x, y)
+	if backend := p.activeBackendLocked(); backend != nil {
+		return backend.PickAt(x, y)
 	}
 	if p.fb != nil {
 		return p.fb.PickAt(x, y)

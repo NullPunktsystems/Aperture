@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpu_d3d11"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpu_metal"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
@@ -22,8 +23,8 @@ const (
 	EnvRenderBackendOverride = "NULLPUNKT_RENDER_BACKEND"
 )
 
-// BackendCapabilityReport mirrors Contract A (Gongjang-core gpu_metal / gpu_d3d11 / gpuvk)
-// so Stage 2 binds gpu_metal.ProbeCapabilities and gpu_d3d11.ProbeCapabilities directly.
+// BackendCapabilityReport mirrors Gongjang-core's gpu_metal, gpu_d3d11, and
+// gpuvk capability reports for cross-platform viewport selection.
 type BackendCapabilityReport struct {
 	BackendID         string `json:"backend_id"`
 	OS                string `json:"os"`
@@ -37,8 +38,7 @@ type BackendCapabilityReport struct {
 }
 
 // BackendProbe queries hardware render capabilities for a candidate backend ID
-// ("vulkan", "metal", or "d3d11"). Ready to bind gpu_metal.ProbeCapabilities and
-// gpu_d3d11.ProbeCapabilities upon Gongjang-core v1.30.0 bump.
+// ("vulkan", "metal", or "d3d11") via Gongjang-core v1.30.0 capability probes.
 type BackendProbe interface {
 	ProbeCapabilities(backendID string) BackendCapabilityReport
 }
@@ -173,6 +173,17 @@ func DefaultPlatformBackendProbe() MultiBackendProbe {
 // hardware capability probes (gpuvk, gpu_metal, gpu_d3d11) with deterministic swrast fallback.
 func SelectDefaultRenderBackend() RenderBackendSelection {
 	return SelectHostRenderBackend(DefaultPlatformBackendProbe())
+}
+
+// InstantiateDefaultRenderBackend resolves and instantiates the active OS viewport
+// renderer (gpuvk on Linux, gpu_metal.NewWithFallback on macOS, gpu_d3d11.NewWithFallback
+// on Windows) via panels.ResolveViewportBackend.
+func InstantiateDefaultRenderBackend() panels.ViewportBackendResolution {
+	return panels.ResolveViewportBackend(
+		runtime.GOOS,
+		os.Getenv(EnvRenderBackendOverride),
+		panels.DefaultViewportBackendFactory(),
+	)
 }
 
 // SelectHostRenderBackend resolves the active host OS/Arch render backend using

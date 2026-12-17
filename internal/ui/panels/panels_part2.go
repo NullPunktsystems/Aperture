@@ -579,18 +579,20 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" || p.HasActiveFuselageModal() || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || viewCubeGliding || liveFlying
 	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
 	effectiveShading := p.ctrl.Shading
+	backend := p.activeBackendLocked()
 	if isPathTrace && interactive {
 		effectiveShading = swrast.ShadingMatte
-		if p.vk != nil {
-			p.vk.ResetPathTraceAccum()
+		if backend != nil {
+			backend.ResetPathTraceAccum()
 		}
 	}
 	renderCam := p.ctrl.Camera
 	if liveFlying {
 		renderCam = p.ctrl.ChaseCamera(p.ctrl.Camera)
 	}
-	useSSAA := p.vk == nil && !interactive
-	useFXAA := p.vk == nil && interactive
+	isCPUFallback := backend == nil || isBackendFallback(backend)
+	useSSAA := isCPUFallback && !interactive
+	useFXAA := isCPUFallback && interactive
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
 	var hideGizmo, hideLoops bool
 	if renderScene != nil {
@@ -677,15 +679,15 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 
 	usePathTracePass := effectiveShading == swrast.ShadingPathTrace
 	cyclesModalOpen := p.ctrl.IsCyclesOverlayOpen()
-	if usePathTracePass && p.vk != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
-		p.vk.ResetPathTraceAccum()
+	if usePathTracePass && backend != nil && (!p.cacheValid || p.cacheKey.shading != swrast.ShadingPathTrace) {
+		backend.ResetPathTraceAccum()
 	}
 	ptSamples := 0
-	if usePathTracePass && p.vk != nil {
-		ptSamples = p.vk.PathTraceSampleCount()
+	if usePathTracePass && backend != nil {
+		ptSamples = backend.PathTraceSampleCount()
 	}
-	needPTAccum := usePathTracePass && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
-	needRender := !p.cacheValid || p.cacheKey != key || sliceChanged || w56Changed || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	needPTAccum := usePathTracePass && backend != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
+	needRender := !p.cacheValid || p.cacheKey != key || sliceChanged || w56Changed || needPTAccum || (backend == nil && p.fb == nil) || (backend != nil && p.vkImg == nil)
 	if needRender {
 		panelB2Mu.Lock()
 		b2Slice.lastSliceAxis = sliceAxis
@@ -707,21 +709,21 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			FXAA:         useFXAA,
 		}
 		var outImg *image.RGBA
-		if p.vk != nil {
-			p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
-			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
+		if backend != nil {
+			backend.SetViewportShadingMode(p.ctrl.ViewportShading)
+			if img, err := backend.Render(p.vkImg, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
 				p.vkImg = img
 				outImg = img
 				if usePathTracePass {
-					ptSamples = p.vk.PathTraceSampleCount()
+					ptSamples = backend.PathTraceSampleCount()
 				}
 			} else {
 				// Graceful runtime fallback to software rasterizer
-				fmt.Fprintf(os.Stderr, "[aperture/gpuvk] runtime fallback to CPU swrast: %v\n", err)
-				_ = p.vk.Close()
-				p.vk = nil
+				fmt.Fprintf(os.Stderr, "[aperture/render] runtime fallback to CPU swrast: %v\n", err)
+				_ = p.closeBackendLocked()
+				backend = nil
 				ptSamples = 0
-				p.ctrl.RenderBackendLabel = "CPU: swrast (SSAA)"
+				p.ctrl.RenderBackendLabel = defaultSWRastLabel
 			}
 		}
 		if outImg == nil {
@@ -742,7 +744,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		p.cacheValid = true
 	}
 	cachedOp := p.cachedOp
-	liveRTHasGPU := p.vk != nil
+	liveRTHasGPU := backend != nil && !isBackendFallback(backend)
 	p.renderMu.Unlock()
 
 	if liveFlying || focusGliding || viewCubeGliding || (usePathTracePass && liveRTHasGPU && !cyclesModalOpen && ptSamples > 0 && ptSamples < LiveRTMaxSamples) {
