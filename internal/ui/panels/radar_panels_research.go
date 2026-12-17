@@ -225,18 +225,72 @@ func (p *RadarRCSPolarPanel) layoutISAR(gtx layout.Context, th *theme.Theme) lay
 	)
 }
 
-// RadarBVRAuditPanel renders Mode 7 Stealth, AESA, IR/IRST & BVR First-Look audit
-// using hairline property rows and a dense BVR engagement table.
+// RadarBVRAuditPanel renders Mode 7 Stealth, AESA, IR/IRST, BVR First-Look audit,
+// and the mounted LiDARStealthPanel (strictly under //go:build internal_research).
 type RadarBVRAuditPanel struct {
-	ctrl *app.Controller
-	list widget.List
+	ctrl      *app.Controller
+	list      widget.List
+	subTab    int
+	tabClicks [2]widget.Clickable
+	lidar     *LiDARStealthPanel
 }
 
 func (p *RadarBVRAuditPanel) ID() dock.PanelID { return "radar_bvr_audit" }
 
-func (p *RadarBVRAuditPanel) Title() string { return "Observables Audit, AESA & IR" }
+func (p *RadarBVRAuditPanel) Title() string { return "Observables Audit, AESA & LiDAR" }
+
+// SetSubTab switches between 0 (RCS / AESA / BVR) and 1 (LiDAR Stealth).
+func (p *RadarBVRAuditPanel) SetSubTab(idx int) {
+	if idx < 0 || idx > 1 {
+		idx = 0
+	}
+	p.subTab = idx
+}
+
+// LiDARPanel returns the mounted LiDARStealthPanel instance in stealth_radar.
+func (p *RadarBVRAuditPanel) LiDARPanel() *LiDARStealthPanel {
+	if p.lidar == nil {
+		p.lidar = NewLiDARStealthPanel(p.ctrl)
+	}
+	return p.lidar
+}
 
 func (p *RadarBVRAuditPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	if p.lidar == nil {
+		p.lidar = NewLiDARStealthPanel(p.ctrl)
+	}
+	panelW := float32(gtx.Constraints.Max.X) / max(gtx.Metric.PxPerDp, 1)
+	tabLabels := []string{"RCS / AESA / BVR", "LiDAR Stealth"}
+	if panelW < 360 {
+		tabLabels = []string{"RCS / BVR", "LiDAR"}
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return flatToolbar(gtx, th, 26,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return components.SegmentedControl(
+						gtx, th, tabLabels, p.subTab, p.tabClicks[:],
+						components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(22)},
+						func(idx int) {
+							p.subTab = idx
+							if p.ctrl != nil {
+								p.ctrl.MarkDirty(app.DirtyLayout)
+							}
+						},
+					)
+				}),
+			)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if p.subTab == 1 {
+				return p.lidar.LayoutSection(gtx, th)
+			}
+			return p.layoutBVRAudit(gtx, th)
+		}),
+	)
+}
+
+func (p *RadarBVRAuditPanel) layoutBVRAudit(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	rep := p.ctrl.LiveRadar
 	if rep == nil {
 		return textLinesPanel(gtx, th, []string{"Evaluating radar/stealth suite..."})

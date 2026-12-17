@@ -1,8 +1,15 @@
 package panels
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -16,8 +23,10 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/structures/composites"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -76,11 +85,16 @@ type CompositesPanel struct {
 	lastPitch   float64
 	burnCache   tanks.BurnCurveResult
 
-	lastPlyBook    composite.PlyBook
-	lastCutTable   composites.CutPatternTable
-	exportStatus   string
-	exportTone     components.Tone
-	initialized    bool
+	mu             sync.Mutex
+	ExportDir      string
+	SaveFileFn     func(title, defaultName, filterName, pattern string) (string, error)
+	LastExportPath string
+
+	lastPlyBook  composite.PlyBook
+	lastCutTable composites.CutPatternTable
+	exportStatus string
+	exportTone   components.Tone
+	initialized  bool
 }
 
 // NewCompositesPanel constructs a ready-to-render CompositesPanel with a
@@ -198,16 +212,48 @@ func (p *CompositesPanel) Laminate() composites.Laminate {
 	return p.snapshotLaminate()
 }
 
+func (p *CompositesPanel) setExportStatus(msg string, tone components.Tone) {
+	p.mu.Lock()
+	p.exportStatus = msg
+	p.exportTone = tone
+	p.mu.Unlock()
+	if p.ctrl != nil {
+		p.ctrl.MarkDirty(app.DirtyLayout)
+	}
+}
+
+func (p *CompositesPanel) exportStatusSnapshot() (string, components.Tone) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.exportStatus, p.exportTone
+}
+
 // ExportTDPPlyBook generates the ASME Y14.5 / ISO 128 TDP PlyBook and 2D flat
-// cut-pattern schedule, enforcing evalgate commercial export rules.
+// cut-pattern schedule, enforcing evalgate commercial export rules and writing
+// to disk via p.ExportDir or p.SaveFileFn when configured.
 func (p *CompositesPanel) ExportTDPPlyBook() (composite.PlyBook, composites.CutPatternTable, error) {
+	return p.exportTDPPlyBookWithSaver(p.SaveFileFn)
+}
+
+func (p *CompositesPanel) startExportTDPPlyBookDialog() {
+	saveFn := p.SaveFileFn
+	if saveFn == nil {
+		saveFn = pickSaveFile
+	}
+	go func() {
+		_, _, _ = p.exportTDPPlyBookWithSaver(saveFn)
+	}()
+}
+
+func (p *CompositesPanel) exportTDPPlyBookWithSaver(
+	saveFn func(title, defaultName, filterName, pattern string) (string, error),
+) (composite.PlyBook, composites.CutPatternTable, error) {
 	p.ensureInit()
 	if err := evalgate.CheckASMETDPExport(); err != nil {
 		if p.ctrl != nil {
 			p.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
 		}
-		p.exportStatus = "License required for ASME Y14.5 TDP Ply-Book export"
-		p.exportTone = components.ToneCaution
+		p.setExportStatus("License required for ASME Y14.5 TDP Ply-Book export", components.ToneCaution)
 		return composite.PlyBook{}, composites.CutPatternTable{}, err
 	}
 	areaM2 := 4.2
@@ -219,15 +265,75 @@ func (p *CompositesPanel) ExportTDPPlyBook() (composite.PlyBook, composites.CutP
 		}
 	}
 	pb, cut := composites.BuildTDPPlyBook(partID, p.Laminate(), areaM2)
+
+	payload := struct {
+		Standard string                     `json:"standard"`
+		PlyBook  composite.PlyBook          `json:"ply_book"`
+		CutTable composites.CutPatternTable `json:"cut_table"`
+	}{
+		Standard: "ASME Y14.5 / ISO 128",
+		PlyBook:  pb,
+		CutTable: cut,
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		p.setExportStatus(fmt.Sprintf("Marshal failed: %v", err), components.ToneCritical)
+		return composite.PlyBook{}, composites.CutPatternTable{}, err
+	}
+
+	defaultName := "aperture_composite_ply_book.json"
+	var outPath string
+	if p.ExportDir != "" {
+		outPath = filepath.Join(p.ExportDir, defaultName)
+	} else if saveFn != nil {
+		chosen, sErr := saveFn(
+			"Export ASME Y14.5 / ISO 128 Composite TDP Ply-Book (.json)",
+			defaultName,
+			"Composite Ply-Book JSON (*.json)",
+			"*.json",
+		)
+		if sErr != nil {
+			if errors.Is(sErr, filedialog.ErrCanceled) {
+				return pb, cut, sErr
+			}
+			p.setExportStatus(fmt.Sprintf("Save dialog failed: %v", sErr), components.ToneCritical)
+			return pb, cut, sErr
+		}
+		chosen = strings.TrimSpace(chosen)
+		if chosen == "" {
+			return pb, cut, filedialog.ErrCanceled
+		}
+		outPath = filedialog.EnforceSaveExtension(chosen, "*.json")
+	}
+
+	p.mu.Lock()
 	p.lastPlyBook = pb
 	p.lastCutTable = cut
-	p.exportStatus = fmt.Sprintf("Generated %s (%d plies, %.2f mm, %.2f kg)", pb.PartNumber, cut.TotalPlies, cut.TotalThicknessMM, cut.TotalMassKg)
-	p.exportTone = components.ToneAccent
+	p.mu.Unlock()
+
+	if outPath != "" {
+		if wErr := os.WriteFile(outPath, raw, 0o600); wErr != nil {
+			p.setExportStatus(fmt.Sprintf("Write failed: %v", wErr), components.ToneCritical)
+			return pb, cut, wErr
+		}
+		p.mu.Lock()
+		p.LastExportPath = outPath
+		p.mu.Unlock()
+		p.setExportStatus(fmt.Sprintf("Exported %s (%d plies, %.2f kg)", filepath.Base(outPath), cut.TotalPlies, cut.TotalMassKg), components.ToneNominal)
+		if p.ctrl != nil {
+			p.ctrl.LogConsole("EXPORT", "Exported ASME Y14.5 composite TDP ply-book to %s (%d bytes)", filepath.Base(outPath), len(raw))
+			p.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s", filepath.Base(outPath)), 4*time.Second)
+		}
+	} else {
+		p.setExportStatus(fmt.Sprintf("Generated %s (%d plies, %.2f mm, %.2f kg)", pb.PartNumber, cut.TotalPlies, cut.TotalThicknessMM, cut.TotalMassKg), components.ToneAccent)
+	}
 	return pb, cut, nil
 }
 
 // LastExportedPlyBook returns the most recently generated TDP PlyBook and CutPatternTable.
 func (p *CompositesPanel) LastExportedPlyBook() (composite.PlyBook, composites.CutPatternTable) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.lastPlyBook, p.lastCutTable
 }
 
@@ -695,19 +801,22 @@ func (p *CompositesPanel) layoutCLTKPIsCard(gtx layout.Context, th *theme.Theme)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.btnExport, "Export ASME Y14.5 TDP Ply-Book", components.ButtonPrimary, components.ButtonStandard, false, func() {
-							_, _, _ = p.ExportTDPPlyBook()
+							p.startExportTDPPlyBookDialog()
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if p.exportStatus == "" {
+						expStatus, expTone := p.exportStatusSnapshot()
+						if expStatus == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := panelLabel(th, p.exportStatus)
+							lbl := panelLabel(th, expStatus)
 							lbl.TextSize = unit.Sp(12)
 							lbl.Font.Weight = font.Medium
-							if p.exportTone == components.ToneCaution {
+							if expTone == components.ToneCaution {
 								lbl.Color = th.Pal.StatusCaution
+							} else if expTone == components.ToneCritical {
+								lbl.Color = th.Pal.StatusCritical
 							} else {
 								lbl.Color = th.Pal.TextSecondary
 							}

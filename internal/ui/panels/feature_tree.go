@@ -442,7 +442,7 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return quietFeatureToggle(gtx, th, visClk, "V", row.hidden, func() {
+					return quietFeatureToggle(gtx, th, visClk, "V", featureVisibilityActive(row.hidden), func() {
 						p.ctrl.ToggleFeatureHidden(row.key, row.label)
 					})
 				}),
@@ -504,6 +504,10 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 			return p.layoutInlineCommentInput(gtx, th, row)
 		}),
 	)
+}
+
+func featureVisibilityActive(hidden bool) bool {
+	return !hidden
 }
 
 func quietFeatureToggle(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label string, active bool, onClick func()) layout.Dimensions {

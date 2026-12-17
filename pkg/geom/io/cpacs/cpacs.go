@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
@@ -140,6 +141,9 @@ type WingSecXML struct {
 func ExportXML(m *model.AircraftModel) ([]byte, error) {
 	if m == nil {
 		return nil, errors.New("cpacs: nil aircraft model")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return nil, err
 	}
 	if !allFinite(m.Ref.SRef, m.Ref.CRef, m.Ref.BRef, m.Ref.MRCCAD.X, m.Ref.MRCCAD.Y, m.Ref.MRCCAD.Z) {
 		return nil, errors.New("cpacs: non-finite reference geometry")
@@ -444,6 +448,9 @@ func ImportFile(path string) (*model.AircraftModel, error) {
 
 // ExportFile writes an AircraftModel as CPACS v3.5 XML to a validated local path.
 func ExportFile(path string, m *model.AircraftModel) error {
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return err
+	}
 	if err := safeio.ValidateSafePath(path); err != nil {
 		return fmt.Errorf("cpacs: invalid path: %w", err)
 	}

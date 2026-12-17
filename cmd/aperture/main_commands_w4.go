@@ -14,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l3"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
@@ -83,6 +84,10 @@ func (s *ideShell) dispatchWave4Command(cmdID string) bool {
 }
 
 func (s *ideShell) startWave4ExportVSP3() {
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+		return
+	}
 	defaultName := fmt.Sprintf("aperture_%s.vsp3", time.Now().Format("20060102_150405"))
 	go func() {
 		path, err := pickSaveFile("Export OpenVSP (.vsp3)", defaultName, "OpenVSP (*.vsp3)", "*.vsp3")
@@ -109,6 +114,10 @@ func (s *ideShell) startWave4ExportVSP3() {
 }
 
 func (s *ideShell) startWave4ExportCPACS() {
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+		return
+	}
 	defaultName := fmt.Sprintf("aperture_%s.cpacs.xml", time.Now().Format("20060102_150405"))
 	go func() {
 		path, err := pickSaveFile("Export DLR CPACS (.xml)", defaultName, "CPACS XML (*.xml)", "*.xml")
@@ -161,6 +170,15 @@ func (s *ideShell) startWave4ImportCPACS() {
 }
 
 func (s *ideShell) startWave4ExportSTEPExtended() {
+	if err := s.ctrl.CheckExportLicense("step"); err != nil {
+		if errors.Is(err, evalgate.ErrLicenseRequired) {
+			s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+		} else {
+			s.ctrl.LogConsole("EXPORT", "NURBS STEP export unavailable: %v", err)
+			s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("STEP export failed: %v", err), 5*time.Second)
+		}
+		return
+	}
 	defaultName := fmt.Sprintf("aperture_nurbs_%s.step", time.Now().Format("20060102_150405"))
 	go func() {
 		path, err := pickSaveFile("Export NURBS STEP AP242 (.step)", defaultName, "STEP CAD (*.step;*.stp)", "*.step")

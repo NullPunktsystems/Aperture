@@ -8,6 +8,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	geomkin "github.com/NullPunktsystems/Aperture/pkg/geom/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop/ducted"
@@ -22,11 +23,15 @@ var kinematicsPresetLabels = []string{
 	geomkin.PresetDeployed,
 }
 
-// KinematicsPanel renders the interactive 3D joint presets, variable-sweep and
-// wing/propeller folding mass/inertia/VLM inspector, tilt-rotor and 2-axis TVC
-// force-moment vector readout, and EDF/coaxial propulsion inspector.
+// KinematicsPanel renders interactive 3D joint presets, variable-sweep and
+// wing/propeller folding mass/inertia/VLM inspection, tilt-rotor and 2-axis TVC
+// force-moment readouts, and EDF/coaxial propulsion metrics bound directly to
+// the live AircraftModel in ctrl.
 type KinematicsPanel struct {
-	inited bool
+	ctrl         *app.Controller
+	inited       bool
+	lastModelRev model.RevisionID
+	hasModel     bool
 
 	scrollList   widget.List
 	presetIdx    int
@@ -52,6 +57,8 @@ type KinematicsPanel struct {
 	GimbalPitchDeg float64
 	GimbalYawDeg   float64
 	ThrustN        float64
+	thrustTouched  bool
+	maxThrustN     float64
 	tiltSlider     widget.Float
 	pitchSlider    widget.Float
 	yawSlider      widget.Float
@@ -71,8 +78,20 @@ type KinematicsPanel struct {
 	coaxSpacingSlider widget.Float
 	balanceTorqueBtn  widget.Clickable
 
-	assembly geomkin.MechanismAssembly
-	dirty    bool
+	// Live AircraftModel bindings (zero hardcoded dummy structs)
+	hasWing        bool
+	hasPropulsion  bool
+	boundWingID    string
+	boundPropID    string
+	assembly       geomkin.MechanismAssembly
+	propulsors     []geomkin.VectoringPropulsor
+	liveShroud     ducted.ShroudGeometry
+	liveShaftW     float64
+	liveRPM        float64
+	liveCoaxDisk   ducted.RotorDiskSpec
+	liveBaseMassKg float64
+	liveBaseCGCAD  math3d.Vec3
+	dirty          bool
 
 	cachedMech      geomkin.MechanismState
 	cachedWrench    geomkin.PropulsorWrench
@@ -84,44 +103,135 @@ type KinematicsPanel struct {
 	evalErr         string
 }
 
-// NewKinematicsPanel constructs an initialized KinematicsPanel with default
-// variable-sweep, wing-fold, tilt/TVC, EDF, and coaxial configurations.
-func NewKinematicsPanel() *KinematicsPanel {
-	p := &KinematicsPanel{}
+// NewKinematicsPanel constructs a KinematicsPanel bound to live ctrl.Model().
+func NewKinematicsPanel(ctrl *app.Controller) *KinematicsPanel {
+	p := &KinematicsPanel{ctrl: ctrl}
 	p.ensureInit()
 	return p
 }
 
 func (p *KinematicsPanel) ensureInit() {
-	if p.inited {
+	if !p.inited {
+		p.scrollList.Axis = layout.Vertical
+		p.mechOpen = true
+		p.tvcOpen = true
+		p.edfOpen = true
+		p.presetIdx = 0
+
+		p.SweepNorm = 0.0
+		p.WingFoldNorm = 0.0
+		p.PropFoldNorm = 0.0
+
+		p.TiltDeg = 0.0
+		p.GimbalPitchDeg = 0.0
+		p.GimbalYawDeg = 0.0
+
+		p.AirspeedMS = 0.0
+		p.LipRadiusRatio = 0.08
+		p.DiffuserRatio = 1.10
+		p.TipClearanceRatio = 0.004
+		p.CoaxSpacingRatio = 0.18
+		p.AutoBalanceTorque = true
+
+		p.dirty = true
+		p.inited = true
+	}
+	p.syncFromModel()
+	if p.dirty {
+		p.recompute()
+	}
+}
+
+func (p *KinematicsPanel) syncFromModel() {
+	var m *model.AircraftModel
+	if p.ctrl != nil && p.ctrl.Store != nil {
+		m = p.ctrl.Store.Snapshot()
+	}
+	if m == nil {
+		if p.hasModel || p.hasWing || p.hasPropulsion {
+			p.hasModel = false
+			p.lastModelRev = ""
+			p.hasWing = false
+			p.hasPropulsion = false
+			p.boundWingID = ""
+			p.boundPropID = ""
+			p.assembly = geomkin.MechanismAssembly{}
+			p.propulsors = nil
+			p.cachedMech = geomkin.MechanismState{}
+			p.cachedWrench = geomkin.PropulsorWrench{}
+			p.cachedTrim = geomkin.TrimEquilibriumResult{}
+			p.cachedEDF = ducted.DuctedFanResult{}
+			p.cachedCoax = ducted.CoaxialResult{}
+			p.cachedCrossover = 0
+			p.cachedCoaxPitch = 0
+			p.dirty = true
+		}
 		return
 	}
-	p.scrollList.Axis = layout.Vertical
-	p.mechOpen = true
-	p.tvcOpen = true
-	p.edfOpen = true
-	p.presetIdx = 0
-
-	p.SweepNorm = 0.0
-	p.WingFoldNorm = 0.0
-	p.PropFoldNorm = 0.0
-
-	p.TiltDeg = 0.0
-	p.GimbalPitchDeg = 0.0
-	p.GimbalYawDeg = 0.0
-	p.ThrustN = 8500.0
-
-	p.AirspeedMS = 0.0
-	p.LipRadiusRatio = 0.08
-	p.DiffuserRatio = 1.10
-	p.TipClearanceRatio = 0.004
-	p.CoaxSpacingRatio = 0.18
-	p.AutoBalanceTorque = true
-
-	p.assembly = defaultPanelMechanismAssembly()
+	if p.hasModel && m.Revision == p.lastModelRev {
+		return
+	}
+	p.hasModel = true
+	p.lastModelRev = m.Revision
+	p.bindLiveModel(m)
 	p.dirty = true
-	p.inited = true
-	p.recompute()
+}
+
+func (p *KinematicsPanel) bindLiveModel(m *model.AircraftModel) {
+	p.hasWing = false
+	p.boundWingID = ""
+	p.assembly = geomkin.MechanismAssembly{}
+
+	p.liveBaseMassKg, p.liveBaseCGCAD = liveModelMassAndCG(m)
+
+	if wing := selectPrimaryWing(m.Geometry.Wings); wing != nil {
+		p.hasWing = true
+		p.boundWingID = wing.ID
+		p.assembly = buildMechanismAssemblyFromModel(m, wing)
+	}
+
+	p.hasPropulsion = false
+	p.boundPropID = ""
+	p.propulsors = nil
+	p.maxThrustN = 0
+
+	if len(m.Propulsion) > 0 {
+		p.hasPropulsion = true
+		primary := m.Propulsion[0]
+		p.boundPropID = primary.ID
+		p.propulsors = buildVectoringPropulsorsFromModel(m.Propulsion)
+		p.maxThrustN = derivePropulsionMaxThrustN(primary)
+		if !p.thrustTouched || p.ThrustN <= 0 || p.ThrustN > p.maxThrustN {
+			p.ThrustN = 0.80 * p.maxThrustN
+		}
+		p.liveShroud, p.liveShaftW, p.liveRPM, p.liveCoaxDisk = buildDuctedAndCoaxialFromPropulsion(
+			primary, p.LipRadiusRatio, p.DiffuserRatio, p.TipClearanceRatio,
+		)
+	}
+}
+
+// HasWing reports whether the bound live AircraftModel has a valid wing for kinematics.
+func (p *KinematicsPanel) HasWing() bool {
+	p.ensureInit()
+	return p.hasWing
+}
+
+// HasPropulsion reports whether the bound live AircraftModel has propulsion units.
+func (p *KinematicsPanel) HasPropulsion() bool {
+	p.ensureInit()
+	return p.hasPropulsion
+}
+
+// BoundWingID returns the ID of the live AircraftModel wing bound to this panel.
+func (p *KinematicsPanel) BoundWingID() string {
+	p.ensureInit()
+	return p.boundWingID
+}
+
+// BoundPropulsionID returns the ID of the live AircraftModel propulsion unit bound to this panel.
+func (p *KinematicsPanel) BoundPropulsionID() string {
+	p.ensureInit()
+	return p.boundPropID
 }
 
 // ApplyPreset sets the joint sliders to Retracted (0), Intermediate (0.5), or Deployed (1).
@@ -153,6 +263,15 @@ func (p *KinematicsPanel) MechanismSnapshot() geomkin.MechanismState {
 	return p.cachedMech
 }
 
+// WrenchSnapshot returns the latest evaluated primary propulsor force/moment wrench.
+func (p *KinematicsPanel) WrenchSnapshot() geomkin.PropulsorWrench {
+	p.ensureInit()
+	if p.dirty {
+		p.recompute()
+	}
+	return p.cachedWrench
+}
+
 // EDFSnapshot returns the latest evaluated shrouded EDF performance metrics.
 func (p *KinematicsPanel) EDFSnapshot() ducted.DuctedFanResult {
 	p.ensureInit()
@@ -174,34 +293,45 @@ func (p *KinematicsPanel) CoaxialSnapshot() ducted.CoaxialResult {
 func (p *KinematicsPanel) recompute() {
 	p.evalErr = ""
 
-	mech, err := geomkin.EvaluateMechanismState(p.assembly, geomkin.MechanismInputs{
-		SweepNorm:    p.SweepNorm,
-		WingFoldNorm: p.WingFoldNorm,
-		PropFoldNorm: p.PropFoldNorm,
-	})
-	if err != nil {
-		p.evalErr = err.Error()
+	cgCAD := p.liveBaseCGCAD
+	massKg := p.liveBaseMassKg
+
+	if p.hasWing {
+		mech, err := geomkin.EvaluateMechanismState(p.assembly, geomkin.MechanismInputs{
+			SweepNorm:    p.SweepNorm,
+			WingFoldNorm: p.WingFoldNorm,
+			PropFoldNorm: p.PropFoldNorm,
+		})
+		if err != nil {
+			p.evalErr = err.Error()
+			p.dirty = false
+			return
+		}
+		p.cachedMech = mech
+		cgCAD = mech.TotalCGCAD
+		massKg = mech.TotalMassKg
+	} else {
+		p.cachedMech = geomkin.MechanismState{}
+	}
+
+	if !p.hasPropulsion || len(p.propulsors) == 0 {
+		p.cachedWrench = geomkin.PropulsorWrench{}
+		p.cachedTrim = geomkin.TrimEquilibriumResult{}
+		p.cachedEDF = ducted.DuctedFanResult{}
+		p.cachedCoax = ducted.CoaxialResult{}
+		p.cachedCrossover = 0
+		p.cachedCoaxPitch = 0
 		p.dirty = false
 		return
 	}
-	p.cachedMech = mech
 
-	propulsor := geomkin.VectoringPropulsor{
-		ID:                "nacelle_tvc_main",
-		PivotCAD:          math3d.Vec3{X: 4.8, Y: 0.0, Z: 0.1},
-		NozzleOffsetCAD:   math3d.Vec3{X: 0.45, Y: 0.0, Z: 0.0},
-		MinTiltDeg:        -15.0,
-		MaxTiltDeg:        105.0,
-		MaxGimbalPitchDeg: 20.0,
-		MaxGimbalYawDeg:   20.0,
-	}
 	cmd := geomkin.PropulsorCommand{
 		ThrustN:        p.ThrustN,
 		TiltDeg:        p.TiltDeg,
 		GimbalPitchDeg: p.GimbalPitchDeg,
 		GimbalYawDeg:   p.GimbalYawDeg,
 	}
-	wr, err := geomkin.EvaluatePropulsorWrench(propulsor, cmd, mech.TotalCGCAD)
+	wr, err := geomkin.EvaluatePropulsorWrench(p.propulsors[0], cmd, cgCAD)
 	if err != nil {
 		p.evalErr = err.Error()
 		p.dirty = false
@@ -209,44 +339,37 @@ func (p *KinematicsPanel) recompute() {
 	}
 	p.cachedWrench = wr
 
-	// Evaluate balanced twin-nacelle trim residual around current CG:
-	halfT := 0.5 * p.ThrustN
-	twin := []geomkin.VectoringPropulsor{
-		{ID: "nac_fwd", PivotCAD: math3d.Vec3{X: mech.TotalCGCAD.X - 1.6, Y: 0, Z: 0.1}, MinTiltDeg: -15, MaxTiltDeg: 105, MaxGimbalPitchDeg: 20, MaxGimbalYawDeg: 20},
-		{ID: "nac_aft", PivotCAD: math3d.Vec3{X: mech.TotalCGCAD.X + 1.6, Y: 0, Z: 0.1}, MinTiltDeg: -15, MaxTiltDeg: 105, MaxGimbalPitchDeg: 20, MaxGimbalYawDeg: 20},
+	perUnitThrust := p.ThrustN / float64(len(p.propulsors))
+	cmds := make([]geomkin.PropulsorCommand, len(p.propulsors))
+	for i := range cmds {
+		cmds[i] = geomkin.PropulsorCommand{
+			ThrustN:        perUnitThrust,
+			TiltDeg:        p.TiltDeg,
+			GimbalPitchDeg: p.GimbalPitchDeg,
+			GimbalYawDeg:   p.GimbalYawDeg,
+		}
 	}
-	twinCmds := []geomkin.PropulsorCommand{
-		{ThrustN: halfT, TiltDeg: p.TiltDeg, GimbalPitchDeg: p.GimbalPitchDeg, GimbalYawDeg: p.GimbalYawDeg},
-		{ThrustN: halfT, TiltDeg: p.TiltDeg, GimbalPitchDeg: p.GimbalPitchDeg, GimbalYawDeg: p.GimbalYawDeg},
-	}
-	trimRes, err := geomkin.EvaluateTrimEquilibriumResidual(geomkin.TrimEquilibriumInput{
-		MassKg:     mech.TotalMassKg,
-		CGCAD:      mech.TotalCGCAD,
-		Propulsors: twin,
-		Commands:   twinCmds,
-	})
-	if err == nil {
-		p.cachedTrim = trimRes
+	if massKg > 0 {
+		if trimRes, err := geomkin.EvaluateTrimEquilibriumResidual(geomkin.TrimEquilibriumInput{
+			MassKg:     massKg,
+			CGCAD:      cgCAD,
+			Propulsors: p.propulsors,
+			Commands:   cmds,
+		}); err == nil {
+			p.cachedTrim = trimRes
+		}
 	}
 
-	shroud := ducted.ShroudGeometry{
-		RotorDiameterM:      0.34,
-		HubDiameterRatio:    0.24,
-		InletLipRadiusRatio: p.LipRadiusRatio,
-		DiffuserAreaRatio:   p.DiffuserRatio,
-		ChordToDiameter:     0.55,
-		TipClearanceRatio:   p.TipClearanceRatio,
-		ShroudCd0:           0.0085,
-		NumBlades:           7,
-		Solidity:            0.22,
-		BladeCd0:            0.014,
-		MotorEfficiency:     0.90,
-	}
+	shroud := p.liveShroud
+	shroud.InletLipRadiusRatio = p.LipRadiusRatio
+	shroud.DiffuserAreaRatio = p.DiffuserRatio
+	shroud.TipClearanceRatio = p.TipClearanceRatio
+
 	edfRes, err := ducted.EvaluateDuctedFan(shroud, ducted.DuctedOperatingPoint{
 		AirspeedMS:  p.AirspeedMS,
 		RhoKgM3:     1.225,
-		RPM:         13500,
-		ShaftPowerW: 5000,
+		RPM:         p.liveRPM,
+		ShaftPowerW: p.liveShaftW,
 	})
 	if err != nil {
 		p.evalErr = err.Error()
@@ -254,22 +377,13 @@ func (p *KinematicsPanel) recompute() {
 		return
 	}
 	p.cachedEDF = edfRes
-	if vCross, _, err := ducted.FindCruiseDragCrossoverSpeed(shroud, 1.225, 13500, 5000, 180); err == nil {
+	if vCross, _, err := ducted.FindCruiseDragCrossoverSpeed(shroud, 1.225, p.liveRPM, p.liveShaftW, 180); err == nil {
 		p.cachedCrossover = vCross
 	}
 
-	rotorDisk := ducted.RotorDiskSpec{
-		DiameterM:        1.20,
-		HubDiameterRatio: 0.15,
-		NumBlades:        3,
-		Solidity:         0.10,
-		PitchDeg:         14.0,
-		Cd0Blade:         0.012,
-		RPM:              2200,
-	}
 	coaxCfg := ducted.CoaxialConfig{
-		Upper:             rotorDisk,
-		Lower:             rotorDisk,
+		Upper:             p.liveCoaxDisk,
+		Lower:             p.liveCoaxDisk,
 		AxialSpacingRatio: p.CoaxSpacingRatio,
 		MotorEfficiency:   0.89,
 	}
@@ -294,9 +408,6 @@ func (p *KinematicsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		return layout.Dimensions{}
 	}
 	p.ensureInit()
-	if p.dirty {
-		p.recompute()
-	}
 
 	sections := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
@@ -351,6 +462,15 @@ func (p *KinematicsPanel) layoutPresetHeader(gtx layout.Context, th *theme.Theme
 	})
 }
 
+func (p *KinematicsPanel) layoutEmptyState(gtx layout.Context, th *theme.Theme, msg string) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(6), Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		lbl := panelLabel(th, msg)
+		lbl.TextSize = unit.Sp(12)
+		lbl.Color = th.Pal.TextSecondary
+		return lbl.Layout(gtx)
+	})
+}
+
 func (p *KinematicsPanel) layoutMechanismsSection(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	return components.Card(gtx, th, "", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -362,6 +482,9 @@ func (p *KinematicsPanel) layoutMechanismsSection(gtx layout.Context, th *theme.
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !p.mechOpen {
 					return layout.Dimensions{}
+				}
+				if !p.hasWing {
+					return p.layoutEmptyState(gtx, th, "No wing geometry in active AircraftModel. Add a main wing to inspect variable-sweep, wing-fold, and stowage kinematics.")
 				}
 				m := p.cachedMech
 				propDia := 0.0
@@ -391,6 +514,9 @@ func (p *KinematicsPanel) layoutMechanismsSection(gtx layout.Context, th *theme.
 					},
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Bound Wing", p.boundWingID, false)
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(
 							gtx, th,
@@ -461,6 +587,9 @@ func (p *KinematicsPanel) layoutTiltTVCSection(gtx layout.Context, th *theme.The
 				if !p.tvcOpen {
 					return layout.Dimensions{}
 				}
+				if !p.hasPropulsion {
+					return p.layoutEmptyState(gtx, th, "No propulsion units in active AircraftModel. Add an engine or propulsor to inspect tilt-rotor and 2-axis TVC wrench.")
+				}
 				w := p.cachedWrench
 				tr := p.cachedTrim
 				trimTone := components.ToneCaution
@@ -469,7 +598,11 @@ func (p *KinematicsPanel) layoutTiltTVCSection(gtx layout.Context, th *theme.The
 					trimTone = components.ToneNominal
 					trimLabel = "TRIM EQUILIBRIUM"
 				}
+				maxT := max(p.maxThrustN, 100.0)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return components.PropRowText(gtx, th, "Bound Propulsor", fmt.Sprintf("%s (%d unit)", p.boundPropID, len(p.propulsors)), false)
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(
 							gtx, th, "Nacelle Tilt", fmt.Sprintf("%.1f deg", p.TiltDeg),
@@ -506,10 +639,11 @@ func (p *KinematicsPanel) layoutTiltTVCSection(gtx layout.Context, th *theme.The
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						dims, ev := components.FlyoutSliderRowCoalesced(
 							gtx, th, "Propulsor Thrust", fmt.Sprintf("%.0f N", p.ThrustN),
-							&p.thrustSlider, p.ThrustN, 0.0, 20000.0,
+							&p.thrustSlider, p.ThrustN, 0.0, maxT,
 						)
 						if ev.Changed {
 							p.ThrustN = ev.Value
+							p.thrustTouched = true
 							p.dirty = true
 						}
 						return dims
@@ -561,6 +695,9 @@ func (p *KinematicsPanel) layoutEDFDuctedSection(gtx layout.Context, th *theme.T
 				if !p.edfOpen {
 					return layout.Dimensions{}
 				}
+				if !p.hasPropulsion {
+					return p.layoutEmptyState(gtx, th, "No propulsion units in active AircraftModel. Add a propulsor to inspect shrouded EDF and coaxial rotor metrics.")
+				}
 				e := p.cachedEDF
 				c := p.cachedCoax
 				lipSharePct := 0.0
@@ -573,13 +710,13 @@ func (p *KinematicsPanel) layoutEDFDuctedSection(gtx layout.Context, th *theme.T
 				}
 				rows := [][]components.TableCell{
 					{
-						{Text: "EDF Shroud"},
+						{Text: fmt.Sprintf("EDF (D %.2fm)", p.liveShroud.RotorDiameterM)},
 						{Text: fmt.Sprintf("%.1f N", e.NetThrustN)},
 						{Text: fmt.Sprintf("%.2fx (Lip %.0f%%)", e.NetThrustAugmentation, lipSharePct), IsBadge: true, Tone: augTone},
 						{Text: fmt.Sprintf("FM %.2f / V* %.0f m/s", e.FigureOfMerit, p.cachedCrossover)},
 					},
 					{
-						{Text: "Coaxial Pair"},
+						{Text: fmt.Sprintf("Coaxial (D %.2fm)", p.liveCoaxDisk.DiameterM)},
 						{Text: fmt.Sprintf("%.1f N", c.TotalThrustN)},
 						{Text: fmt.Sprintf("dQ %+.2f N*m", c.NetYawTorqueNm), IsBadge: true, Tone: coaxialTorqueTone(c.NetYawTorqueNm)},
 						{Text: fmt.Sprintf("k_int %.2f / A %.2f", c.InterferenceKappaInt, c.SlipstreamContractionRatio)},
@@ -678,100 +815,3 @@ func coaxialTorqueTone(netQ float64) components.Tone {
 	return components.ToneCaution
 }
 
-func defaultPanelMechanismAssembly() geomkin.MechanismAssembly {
-	deg := math.Pi / 180.0
-	wing := model.WingSpec{
-		ID:        "panel_main_wing",
-		Name:      "Variable-Sweep Folding Wing",
-		Role:      "main_wing",
-		Symmetric: true,
-		OriginCAD: math3d.Vec3{X: 2.1, Y: 0.0, Z: 0.15},
-		Sections: []model.WingSection{
-			{
-				SpanY:     0.0,
-				Chord:     2.1,
-				SweepRad:  18.0 * deg,
-				SweepFrac: 0.25,
-				Airfoil:   model.AirfoilSpec{Type: "naca4", Code: "2412"},
-			},
-			{
-				SpanY:     5.8,
-				Chord:     1.0,
-				SweepRad:  18.0 * deg,
-				SweepFrac: 0.25,
-				Airfoil:   model.AirfoilSpec{Type: "naca4", Code: "2412"},
-			},
-		},
-	}
-	return geomkin.MechanismAssembly{
-		Sweep: geomkin.VariableSweepConfig{
-			Enabled:       true,
-			Symmetric:     true,
-			SweepMinDeg:   18.0,
-			SweepMaxDeg:   62.0,
-			RestSweepDeg:  18.0,
-			PivotRightCAD: math3d.Vec3{X: 2.5, Y: 0.75, Z: 0.15},
-		},
-		WingFold: geomkin.WingFoldConfig{
-			Enabled:         true,
-			Symmetric:       true,
-			FoldSpanEta:     0.56,
-			MaxFoldAngleDeg: 90.0,
-		},
-		FoldingProps: []geomkin.FoldingPropConfig{
-			{
-				ID:             "prop_cruise_fold",
-				NumBlades:      3,
-				HubOriginCAD:   math3d.Vec3{X: 0.0, Y: 0.0, Z: 0.0},
-				FoldDirCAD:     math3d.Vec3{X: 1, Y: 0, Z: 0},
-				HubRadiusM:     0.08,
-				BladeLengthM:   0.62,
-				BladeWidthM:    0.08,
-				HubMassKg:      1.4,
-				PerBladeMassKg: 0.55,
-			},
-		},
-		MassBodies: []geomkin.RigidMassBody{
-			{
-				ID:           "hull_primary",
-				Binding:      geomkin.BindFixedAirframe,
-				MassKg:       580.0,
-				LocalCG:      math3d.Vec3{X: 2.9, Y: 0.0, Z: 0.08},
-				LocalInertia: geomkin.BoxLocalInertia(580.0, 7.0, 1.2, 1.1),
-				EnvelopePoints: geomkin.BoxCornerPoints(math3d.BBox3{
-					Min: math3d.Vec3{X: 0.0, Y: -0.6, Z: -0.45},
-					Max: math3d.Vec3{X: 7.0, Y: 0.6, Z: 0.65},
-				}),
-			},
-			{
-				ID:           "wing_in_r",
-				Binding:      geomkin.BindWingInboardRight,
-				MassKg:       72.0,
-				LocalCG:      math3d.Vec3{X: 2.8, Y: 1.85, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(72.0, 1.6, 2.2, 0.2),
-			},
-			{
-				ID:           "wing_in_l",
-				Binding:      geomkin.BindWingInboardLeft,
-				MassKg:       72.0,
-				LocalCG:      math3d.Vec3{X: 2.8, Y: -1.85, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(72.0, 1.6, 2.2, 0.2),
-			},
-			{
-				ID:           "wing_out_r",
-				Binding:      geomkin.BindWingOutboardRight,
-				MassKg:       44.0,
-				LocalCG:      math3d.Vec3{X: 3.35, Y: 4.45, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(44.0, 1.15, 2.5, 0.15),
-			},
-			{
-				ID:           "wing_out_l",
-				Binding:      geomkin.BindWingOutboardLeft,
-				MassKg:       44.0,
-				LocalCG:      math3d.Vec3{X: 3.35, Y: -4.45, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(44.0, 1.15, 2.5, 0.15),
-			},
-		},
-		WingSpec: &wing,
-	}
-}

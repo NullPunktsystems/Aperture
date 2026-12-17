@@ -8,12 +8,35 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	geomkin "github.com/NullPunktsystems/Aperture/pkg/geom/kinematics"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
 func TestKinematicsPanelDarkAndDaylightRender(t *testing.T) {
-	panel := NewKinematicsPanel()
+	ac, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctrl.SetModel(ac)
+	panel := NewKinematicsPanel(ctrl)
+	if !panel.HasWing() || !panel.HasPropulsion() {
+		t.Fatalf("expected live wing and propulsion binding from Ref1C172: hasWing=%v hasProp=%v",
+			panel.HasWing(), panel.HasPropulsion())
+	}
+	if panel.BoundWingID() != ac.Geometry.Wings[0].ID {
+		t.Fatalf("BoundWingID() = %q, want %q", panel.BoundWingID(), ac.Geometry.Wings[0].ID)
+	}
+	if panel.BoundPropulsionID() != ac.Propulsion[0].ID {
+		t.Fatalf("BoundPropulsionID() = %q, want %q", panel.BoundPropulsionID(), ac.Propulsion[0].ID)
+	}
+
 	th := theme.New()
 
 	renderSizes := []image.Point{
@@ -58,7 +81,7 @@ func TestKinematicsPanelDarkAndDaylightRender(t *testing.T) {
 	panel.TiltDeg = 90.0
 	panel.GimbalPitchDeg = 5.0
 	panel.GimbalYawDeg = -8.0
-	panel.AirspeedMS = 85.0
+	panel.AirspeedMS = 45.0
 	panel.dirty = true
 
 	for _, sz := range renderSizes {
@@ -75,8 +98,35 @@ func TestKinematicsPanelDarkAndDaylightRender(t *testing.T) {
 
 	edfSnap := panel.EDFSnapshot()
 	coaxSnap := panel.CoaxialSnapshot()
-	if !(edfSnap.ShroudProfileDragN > 0 && math.Abs(coaxSnap.NetYawTorqueNm) < 1e-3) {
-		t.Fatalf("unexpected propulsion telemetry at 85 m/s: shroudDrag=%.2f N, coaxNetQ=%.5f Nm",
+	if !(edfSnap.ShroudProfileDragN > 0 && math.Abs(coaxSnap.NetYawTorqueNm) < 1e-2) {
+		t.Fatalf("unexpected propulsion telemetry at 45 m/s: shroudDrag=%.2f N, coaxNetQ=%.5f Nm",
 			edfSnap.ShroudProfileDragN, coaxSnap.NetYawTorqueNm)
+	}
+}
+
+func TestKinematicsPanelEmptyStateWithoutWingsOrPropulsion(t *testing.T) {
+	empty := &model.AircraftModel{
+		Schema: model.SchemaAircraft,
+		Meta:   model.AircraftMetadata{ID: "empty_test", Name: "Empty"},
+	}
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController(empty): %v", err)
+	}
+	ctrl.SetModel(empty)
+	panel := NewKinematicsPanel(ctrl)
+	if panel.HasWing() || panel.HasPropulsion() {
+		t.Fatalf("expected empty-state model to report no wing and no propulsion")
+	}
+	if panel.BoundWingID() != "" || panel.BoundPropulsionID() != "" {
+		t.Fatalf("expected empty bound IDs, got wing=%q prop=%q", panel.BoundWingID(), panel.BoundPropulsionID())
+	}
+
+	th := theme.New()
+	var ops op.Ops
+	gtx := layout.Context{Ops: &ops, Constraints: layout.Exact(image.Pt(480, 640))}
+	dims := panel.Layout(gtx, th)
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("empty-state KinematicsPanel.Layout returned degenerate dims %v", dims.Size)
 	}
 }

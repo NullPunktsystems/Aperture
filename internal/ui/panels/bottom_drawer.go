@@ -35,8 +35,13 @@ const (
 // by delegating drawer chrome, tabs, resizing, and severity filtering to
 // Gongjang-core/pkg/ui/ide.BottomDrawer.
 type BottomDrawer struct {
-	ctrl *app.Controller
-	core *coreide.BottomDrawer
+	ctrl        *app.Controller
+	core        *coreide.BottomDrawer
+	copilotCard *CopilotBugsCard
+
+	copilotTabActive bool
+	lastCtrlTab      app.BottomDrawerTab
+	hasCtrlTab       bool
 
 	pinCmtClick   widget.Clickable
 	commentList   widget.List
@@ -57,9 +62,26 @@ func NewBottomDrawer(ctrl *app.Controller) *BottomDrawer {
 	return &BottomDrawer{
 		ctrl:          ctrl,
 		core:          cd,
+		copilotCard:   NewCopilotBugsCard(ctrl),
 		commentList:   widget.List{List: layout.List{Axis: layout.Vertical}},
 		commentClicks: make(map[string]*widget.Clickable),
 		resolveClicks: make(map[string]*widget.Clickable),
+	}
+}
+
+// CopilotBugsCard returns the mounted CopilotBugsCard inside BottomDrawer.
+func (d *BottomDrawer) CopilotBugsCard() *CopilotBugsCard {
+	if d.copilotCard == nil {
+		d.copilotCard = NewCopilotBugsCard(d.ctrl)
+	}
+	return d.copilotCard
+}
+
+// SetCopilotBugsTabActive selects or deselects the mounted CopilotBugsCard tab.
+func (d *BottomDrawer) SetCopilotBugsTabActive(active bool) {
+	d.copilotTabActive = active
+	if active && d.ctrl != nil {
+		d.ctrl.SetBottomDrawerExpanded(true)
 	}
 }
 
@@ -97,6 +119,9 @@ func (d *BottomDrawer) RefreshNow() {
 	d.lastRev = cur.Revision
 	d.lastUnlocked = unlocked
 	d.hasCached = true
+	if d.copilotCard != nil {
+		d.copilotCard.RefreshNow()
+	}
 }
 
 func (d *BottomDrawer) ensureFresh() {
@@ -118,10 +143,23 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	if d.ctrl == nil || d.core == nil {
 		return layout.Dimensions{}
 	}
+	if d.copilotCard == nil {
+		d.copilotCard = NewCopilotBugsCard(d.ctrl)
+	}
 	d.ensureFresh()
 
 	expanded, activeTab := d.ctrl.BottomDrawerState()
+	if !d.hasCtrlTab {
+		d.lastCtrlTab = activeTab
+		d.hasCtrlTab = true
+	} else if activeTab != d.lastCtrlTab {
+		d.copilotTabActive = false
+		d.lastCtrlTab = activeTab
+	}
 	prevTabIdx := drawerTabToIndex(activeTab)
+	if d.copilotTabActive {
+		prevTabIdx = 4
+	}
 	d.core.Open = expanded
 	d.core.ActiveTab = prevTabIdx
 	if d.core.HeightDp <= 0 {
@@ -166,6 +204,12 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 					return d.layoutCommentsTab(gtx, th, cmts)
 				},
 			},
+			{
+				Title: BottomDrawerCopilotBugsTabTitle(widthDp, d.copilotCard.BugCount()),
+				Layout: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+					return d.copilotCard.Layout(gtx, th)
+				},
+			},
 		},
 		OnSelectProblem: func(pr coreide.ProblemItem) {
 			d.focusProblemPart(pr.Code, pr.Target, anchors[pr.ID])
@@ -186,13 +230,32 @@ func (d *BottomDrawer) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	dims := d.core.Layout(dgtx, th, data)
 
 	if d.core.ActiveTab != prevTabIdx {
-		d.ctrl.SelectOrToggleBottomDrawerTab(indexToDrawerTab(d.core.ActiveTab))
-		d.ctrl.SetBottomDrawerExpanded(d.core.Open)
+		if d.core.ActiveTab == 4 {
+			d.copilotTabActive = true
+			d.ctrl.SetBottomDrawerExpanded(d.core.Open)
+		} else {
+			d.copilotTabActive = false
+			nextTab := indexToDrawerTab(d.core.ActiveTab)
+			d.lastCtrlTab = nextTab
+			d.ctrl.SelectOrToggleBottomDrawerTab(nextTab)
+			d.ctrl.SetBottomDrawerExpanded(d.core.Open)
+		}
 	} else if d.core.Open != expanded {
 		d.ctrl.SetBottomDrawerExpanded(d.core.Open)
 	}
 	_ = dims
 	return layout.Dimensions{Size: image.Pt(w, totalH)}
+}
+
+// BottomDrawerCopilotBugsTabTitle returns a responsive tab label for the mounted
+// CopilotBugsCard tab so narrow viewports never clip.
+func BottomDrawerCopilotBugsTabTitle(widthDp, bugCount int) string {
+	return appbase.CompactLabel(
+		fmt.Sprintf("AI Bug-Finder (%d)", bugCount),
+		fmt.Sprintf("Bugs (%d)", bugCount),
+		float32(widthDp),
+		580,
+	)
 }
 
 // BottomDrawerGitTabTitle returns a responsive tab label for the Hardware Git / Comments

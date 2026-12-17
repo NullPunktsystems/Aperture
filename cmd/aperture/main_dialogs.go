@@ -7,6 +7,7 @@ import (
 	"image"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/io/system"
@@ -29,7 +30,69 @@ import (
 var (
 	pickOpenFile = filedialog.PickOpenFile
 	pickSaveFile = filedialog.PickSaveFile
+
+	fallbackFileBrowserMu  sync.Mutex
+	fallbackFileBrowser    *filedialog.Browser
+	fallbackBrowserInvalid func()
 )
+
+func init() {
+	registerFallbackFileBrowser(nil)
+}
+
+func invokeFallbackFileBrowserInvalidate() {
+	fallbackFileBrowserMu.Lock()
+	fn := fallbackBrowserInvalid
+	fallbackFileBrowserMu.Unlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// registerFallbackFileBrowser instantiates (once) and registers the native Gio
+// filedialog.Browser fallback via Gongjang-core filedialog.RegisterFallbackPicker (#115).
+func registerFallbackFileBrowser(onInvalidate func()) *filedialog.Browser {
+	fallbackFileBrowserMu.Lock()
+	if onInvalidate != nil {
+		fallbackBrowserInvalid = onInvalidate
+	}
+	if fallbackFileBrowser == nil {
+		fallbackFileBrowser = filedialog.NewBrowser(invokeFallbackFileBrowserInvalidate)
+	}
+	b := fallbackFileBrowser
+	fallbackFileBrowserMu.Unlock()
+	filedialog.RegisterFallbackPicker(b.Pick)
+	return b
+}
+
+func activeFallbackFileBrowser() *filedialog.Browser {
+	fallbackFileBrowserMu.Lock()
+	b := fallbackFileBrowser
+	fallbackFileBrowserMu.Unlock()
+	return b
+}
+
+func (s *ideShell) initFallbackFileBrowser() *filedialog.Browser {
+	return registerFallbackFileBrowser(func() {
+		if s == nil {
+			return
+		}
+		if s.ctrl != nil {
+			s.ctrl.MarkDirty(uiapp.DirtyLayout)
+		}
+		if s.w != nil {
+			s.w.Invalidate()
+		}
+	})
+}
+
+func (s *ideShell) layoutFallbackFileDialog(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+	b := activeFallbackFileBrowser()
+	if b == nil || !b.IsOpen() || th == nil {
+		return layout.Dimensions{}
+	}
+	return b.Layout(gtx, th)
+}
 
 type pendingConfirmAction struct {
 	title        string
@@ -91,6 +154,7 @@ func (s *ideShell) applyPendingUnlockTarget() {
 }
 
 func (s *ideShell) startOpenProjectDialog() {
+	s.initFallbackFileBrowser()
 	go func() {
 		path, err := pickOpenFile("Open Aperture Project", "Aperture Project (*.aperture)", "*.aperture")
 		if err != nil {
@@ -129,6 +193,7 @@ func (s *ideShell) startOpenProjectDialog() {
 }
 
 func (s *ideShell) startSaveProjectAsDialog() {
+	s.initFallbackFileBrowser()
 	defaultName := s.ctrl.DefaultProjectSaveName()
 	go func() {
 		path, err := pickSaveFile("Save Aperture Project As", defaultName, "Aperture Project (*.aperture)", "*.aperture")
@@ -154,6 +219,7 @@ func (s *ideShell) startSaveProjectAsDialog() {
 }
 
 func (s *ideShell) startExportDialog(fmtID string) {
+	s.initFallbackFileBrowser()
 	id := strings.ToLower(strings.TrimSpace(fmtID))
 	if err := s.ctrl.CheckExportLicense(id); err != nil {
 		if errors.Is(err, evalgate.ErrLicenseRequired) {
@@ -211,7 +277,7 @@ func (s *ideShell) startExportDialog(fmtID string) {
 func (s *ideShell) layoutConfirmModal(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p := s.pendingConfirm
 	if p == nil {
-		return layout.Dimensions{}
+		return s.layoutFallbackFileDialog(gtx, th)
 	}
 	dims, action := s.confirmModal.Layout(gtx, th, components.ConfirmModalOpts{
 		HeaderTitle:  "CONFIRMATION",

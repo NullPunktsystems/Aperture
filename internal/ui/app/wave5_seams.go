@@ -92,8 +92,13 @@ type Wave5StateSnapshot struct {
 type wave5AppState struct {
 	mu              sync.RWMutex
 	eqGraph         *equations.Graph
+	eqSpec          Wave5EquationsBundle
 	diffBaseline    *model.AircraftModel
 	coupledInFlight bool
+	mission         Wave5MissionBundle
+	stagingCfg      *staging.RocketConfig
+	simCfg          Wave5SimulationBundle
+	traceBridge     Wave5TraceBridgeBundle
 	snap            Wave5StateSnapshot
 }
 

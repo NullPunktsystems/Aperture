@@ -64,6 +64,7 @@ type AeroDeckPanel struct {
 	perfOpen     bool
 	inited       bool
 	list         widget.List
+	w7           aeroDeckW7State
 	exportSec    aeroExportSection
 }
 
@@ -189,6 +190,7 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 			})
 		}
 	}
+	rows = append(rows, p.w7.layoutRows(th, p.ctrl)...)
 	rows = append(rows, p.exportSec.layoutRows(th, p.ctrl)...)
 
 	p.list.Axis = layout.Vertical
@@ -227,13 +229,15 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	)
 }
 
-// AeroPolarPanel renders synchronized 2D CL-alpha, Drag Polar, Spanload Cl(y), and Airfoil Lab charts.
+// AeroPolarPanel renders synchronized 2D CL-alpha, Drag Polar, Spanload Cl(y), Airfoil Lab,
+// Cm vs Alpha (#95), local viscous Cl_max(Re) stall onset (#97), and Rocket curves (#99).
 type AeroPolarPanel struct {
 	ctrl        *app.Controller
-	tabClicks   [4]widget.Clickable
+	tabClicks   [7]widget.Clickable
 	tabList     widget.List
-	chartStates [4]charts.State
+	chartStates [7]charts.State
 	overlay     polarOverlayState
+	w7          aeroPolarW7State
 }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
@@ -241,7 +245,10 @@ func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	a := p.ctrl.LiveAero
-	tabs := [4]string{"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab"}
+	tabs := [7]string{
+		"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab",
+		"Cm vs Alpha", "Stall Cl_max(Re)", "Rocket CN/CD/Xcp",
+	}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -312,15 +319,31 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					}),
 				})
 			case 2:
+				spanSeries := []plot.SeriesData{
+					{Name: "VLM Cl(y)", X: a.SpanY, Y: a.SpanCl},
+				}
+				if sw := p.ctrl.LastAeroSweepSnapshot(); sw != nil &&
+					len(sw.Stall.SpanY) >= 2 && len(sw.Stall.LocalClMax2D) == len(sw.Stall.SpanY) {
+					spanSeries = append(spanSeries, plot.SeriesData{
+						Name:   "Local Cl_max(Re)",
+						X:      sw.Stall.SpanY,
+						Y:      sw.Stall.LocalClMax2D,
+						Dashed: true,
+					})
+				}
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[2], plot.PlotSpec{
 					Kind:   plot.KindLine,
 					Title:  fmt.Sprintf("Spanwise Lift Distribution Cl(y) (M=%.2f, e=%.3f)", a.Mach, a.OswaldE),
 					XAxis:  plot.AxisSpec{Label: "Spanwise Y", Unit: "m"},
 					YAxis:  plot.AxisSpec{Label: "Section Cl"},
-					Series: p.overlay.mergeSeries(2, []plot.SeriesData{
-						{Name: "VLM Cl(y)", X: a.SpanY, Y: a.SpanCl},
-					}),
+					Series: p.overlay.mergeSeries(2, spanSeries),
 				})
+			case AeroPolarChartCmAlpha:
+				return p.layoutCmAlphaTab(gtx, th)
+			case AeroPolarChartStallRe:
+				return p.layoutStallOnsetTab(gtx, th)
+			case AeroPolarChartRocket:
+				return p.layoutRocketTab(gtx, th)
 			default:
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[0], plot.PlotSpec{
 					Kind:   plot.KindLine,
@@ -517,16 +540,18 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 }
 
 // StructVnPanel renders a flat desktop engineering view strip for V-n Envelope,
-// Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, Constraint Sizing, and 300+ Materials.
+// Wingbox & Allowables, Aeroelastic FSI, Thermal Soak, Constraint Sizing, Materials,
+// SAWE Mass & CG Envelope (#77/#78/#110), and Model Health Checklist (#109).
 type StructVnPanel struct {
 	ctrl        *app.Controller
-	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials
-	tabClicks   [6]widget.Clickable
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health
+	tabClicks   [8]widget.Clickable
 	tabList     widget.List
 	list        widget.List
 	chartVn     charts.State
 	chartSizing charts.State
 	materials   MaterialsLibrarySection
+	w7          structW7State
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -534,7 +559,7 @@ func (p *StructVnPanel) Title() string    { return "Structures & FSI" }
 
 func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	vn := p.ctrl.LiveVn
-	st := p.ctrl.LiveStruct
+	st := p.ctrl.LiveStructSnapshot()
 
 	mosVal, massVal, vfVal, qdVal := "+1.20", "—", "—", "—"
 	mosCol := th.Pal.TextPrimary
@@ -548,7 +573,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
 	}
 
-	tabs := [6]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials"}
+	tabs := [8]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health"}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -602,6 +627,10 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				return p.layoutSizing(gtx, th)
 			case 5:
 				return p.materials.LayoutWithController(gtx, th, p.ctrl)
+			case StructVnTabMassCG:
+				return p.layoutMassCG(gtx, th)
+			case StructVnTabHealth:
+				return p.layoutModelHealth(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {
@@ -641,9 +670,16 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 }
 
 func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	st := p.ctrl.LiveStruct
+	st := p.ctrl.LiveStructSnapshot()
+	rows := p.w7.layoutStructuralParamRows(th, p.ctrl)
 	if st == nil {
-		return textLinesPanel(gtx, th, []string{"Structural wingbox sizing unavailable."})
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return textLinesPanel(gtx, th, []string{"Structural wingbox sizing unavailable. Click Apply & Size Wingbox above."})
+		})
+		p.list.Axis = layout.Vertical
+		return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return rows[i](gtx)
+		})
 	}
 	skinRows := make([][]components.TableCell, 0, min(len(st.Sizing.Skins), 12))
 	for i, sk := range st.Sizing.Skins {
@@ -681,7 +717,7 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 		})
 	}
 
-	rows := []layout.Widget{
+	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, "Wingbox Summary & Allowables", true, nil)
 		},
@@ -720,7 +756,7 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 				sparRows,
 			)
 		},
-	}
+	)
 
 	p.list.Axis = layout.Vertical
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
@@ -730,7 +766,7 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 
 func (p *StructVnPanel) layoutFSI(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	fsiRes, _, _ := p.ctrl.EnsureFSIAndThermal()
-	st := p.ctrl.LiveStruct
+	st := p.ctrl.LiveStructSnapshot()
 
 	var props [][2]string
 	if fsiRes != nil {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"
-	geomio "github.com/NullPunktsystems/Aperture/pkg/geom/io"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/io/cpacs"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
@@ -37,6 +37,15 @@ type cadInteropState struct {
 }
 
 var cadInteropStore sync.Map // map[*Controller]*cadInteropState
+
+// ClearCadInteropStore removes the controller's cached CAD interop status and
+// imported reference envelopes from the process-wide store.
+func ClearCadInteropStore(c *Controller) {
+	if c == nil {
+		return
+	}
+	cadInteropStore.Delete(c)
+}
 
 func (c *Controller) interopState() *cadInteropState {
 	if v, ok := cadInteropStore.Load(c); ok {
@@ -91,13 +100,31 @@ func (c *Controller) ReferenceEnvelopesSnapshot() []*cadimport.ReferenceEnvelope
 	return out
 }
 
-// AddReferenceEnvelope appends or replaces a Keep-In/Keep-Out reference envelope.
+func (c *Controller) setReferenceEnvelopesRaw(envs []*cadimport.ReferenceEnvelope) {
+	st := c.interopState()
+	st.mu.Lock()
+	var cleaned []*cadimport.ReferenceEnvelope
+	for _, env := range envs {
+		if env != nil {
+			cleaned = append(cleaned, env)
+		}
+	}
+	st.envelopes = cleaned
+	st.mu.Unlock()
+	c.NotifyReferenceEnvelopesChanged()
+	c.MarkDirty(DirtyLayout)
+}
+
+// AddReferenceEnvelope appends or replaces a Keep-In/Keep-Out reference envelope,
+// recording an Undo/Redo entry on undoStack and marking the project dirty.
 func (c *Controller) AddReferenceEnvelope(env *cadimport.ReferenceEnvelope) {
 	if env == nil {
 		return
 	}
 	st := c.interopState()
 	st.mu.Lock()
+	before := make([]*cadimport.ReferenceEnvelope, len(st.envelopes))
+	copy(before, st.envelopes)
 	replaced := false
 	for i, existing := range st.envelopes {
 		if existing != nil && existing.ID == env.ID {
@@ -109,15 +136,20 @@ func (c *Controller) AddReferenceEnvelope(env *cadimport.ReferenceEnvelope) {
 	if !replaced {
 		st.envelopes = append(st.envelopes, env)
 	}
+	after := make([]*cadimport.ReferenceEnvelope, len(st.envelopes))
+	copy(after, st.envelopes)
 	st.mu.Unlock()
+	c.RecordReferenceEnvelopeUndo("Add reference envelope "+env.ID, before, after)
 	c.NotifyReferenceEnvelopesChanged()
-	c.MarkDirty(DirtyLayout)
 }
 
-// RemoveReferenceEnvelope deletes an imported reference envelope by ID.
+// RemoveReferenceEnvelope deletes an imported reference envelope by ID,
+// recording an Undo/Redo entry on undoStack and marking the project dirty.
 func (c *Controller) RemoveReferenceEnvelope(id string) bool {
 	st := c.interopState()
 	st.mu.Lock()
+	before := make([]*cadimport.ReferenceEnvelope, len(st.envelopes))
+	copy(before, st.envelopes)
 	removed := false
 	for i, existing := range st.envelopes {
 		if existing != nil && existing.ID == id {
@@ -126,10 +158,15 @@ func (c *Controller) RemoveReferenceEnvelope(id string) bool {
 			break
 		}
 	}
+	var after []*cadimport.ReferenceEnvelope
+	if removed {
+		after = make([]*cadimport.ReferenceEnvelope, len(st.envelopes))
+		copy(after, st.envelopes)
+	}
 	st.mu.Unlock()
 	if removed {
+		c.RecordReferenceEnvelopeUndo("Remove reference envelope "+id, before, after)
 		c.NotifyReferenceEnvelopesChanged()
-		c.MarkDirty(DirtyLayout)
 	}
 	return removed
 }
@@ -164,7 +201,7 @@ func (c *Controller) ExportOpenVSP3File(path string) error {
 	if m == nil {
 		return errors.New("cad_interop: no active aircraft model")
 	}
-	raw, err := geomio.ExportOpenVSP3(m)
+	raw, err := cad.ExportOpenVSP3(m)
 	if err != nil {
 		return err
 	}
@@ -199,6 +236,9 @@ func (c *Controller) ExportCPACSFile(path string) error {
 	m, _ := c.ModelAndHardwareSnapshot()
 	if m == nil {
 		return errors.New("cad_interop: no active aircraft model")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		return err
 	}
 	if err := cpacs.ExportFile(path, m); err != nil {
 		return err

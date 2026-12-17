@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -16,8 +19,10 @@ import (
 	flightfcs "github.com/NullPunktsystems/Aperture/pkg/flight/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
@@ -37,10 +42,13 @@ type FCSMixerPanel struct {
 	PreviewCmd  flightfcs.CommandVector
 	PreviewCond flightfcs.FlightCondition
 
-	// Export destination directory (optional; when non-empty writes exported file to disk).
+	// Export destination directory or injectable Save dialog callback for disk writes.
+	mu              sync.Mutex
 	ExportDir       string
+	SaveFileFn      func(title, defaultName, filterName, pattern string) (string, error)
 	LastExportBytes []byte
 	LastExportName  string
+	LastExportPath  string
 	LastStatusMsg   string
 	LastStatusTone  components.Tone
 
@@ -168,61 +176,152 @@ func (p *FCSMixerPanel) syncMixerToController() {
 	}
 }
 
-// TriggerExport runs one of "px4", "ardupilot", or "jsbsim", storing the
-// generated payload (and writing to p.ExportDir when configured).
+// SelectFlightPhase switches the active canonical flight phase and syncs it back
+// to Controller's Wave 6 multi-system coupling pipeline (#168).
+func (p *FCSMixerPanel) SelectFlightPhase(idx int) {
+	p.ensureInit()
+	if idx < 0 || idx >= len(flightfcs.CanonicalPhases) {
+		return
+	}
+	p.SetFlightPhaseIdx(idx)
+	p.syncPhaseToController()
+}
+
+func (p *FCSMixerPanel) syncPhaseToController() {
+	if p.ctrl == nil {
+		return
+	}
+	targetID := flightfcs.CanonicalPhases[p.activePhaseIdx]
+	p.ctrl.RunWave6PhaseCoupledAsync(targetID, p.blendFrac, p.PreviewCmd, nil)
+}
+
+func fcsExportDialogMeta(target string) (title, filename, filter, pattern string, err error) {
+	switch target {
+	case "px4":
+		return "Export PX4 Control Allocation Script", "1001_aperture_px4_fw", "PX4 Airframe Script (*)", "*", nil
+	case "ardupilot":
+		return "Export ArduPilot Parameters (.param)", "aperture_arduplane.param", "ArduPilot Params (*.param)", "*.param", nil
+	case "jsbsim":
+		return "Export JSBSim v2.0 Flight Model (.xml)", "aperture_jsbsim_fdm.xml", "JSBSim XML (*.xml)", "*.xml", nil
+	default:
+		return "", "", "", "", fmt.Errorf("unsupported export target %q", target)
+	}
+}
+
+func (p *FCSMixerPanel) setStatus(msg string, tone components.Tone) {
+	p.mu.Lock()
+	p.LastStatusMsg = msg
+	p.LastStatusTone = tone
+	p.mu.Unlock()
+	if p.ctrl != nil {
+		p.ctrl.MarkDirty(app.DirtyLayout)
+	}
+}
+
+func (p *FCSMixerPanel) statusSnapshot() (string, components.Tone) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.LastStatusMsg, p.LastStatusTone
+}
+
+// TriggerExport runs one of "px4", "ardupilot", or "jsbsim", enforcing evalgate
+// and writing the artifact to p.ExportDir or p.SaveFileFn when configured.
 func (p *FCSMixerPanel) TriggerExport(target string) error {
+	return p.triggerExportWithSaver(target, p.SaveFileFn)
+}
+
+func (p *FCSMixerPanel) startExportDialog(target string) {
+	saveFn := p.SaveFileFn
+	if saveFn == nil {
+		saveFn = pickSaveFile
+	}
+	go func() {
+		_ = p.triggerExportWithSaver(target, saveFn)
+	}()
+}
+
+func (p *FCSMixerPanel) triggerExportWithSaver(
+	target string,
+	saveFn func(title, defaultName, filterName, pattern string) (string, error),
+) error {
 	p.ensureInit()
 	p.syncMixerToController()
+	title, filename, filter, pattern, metaErr := fcsExportDialogMeta(target)
+	if metaErr != nil {
+		p.setStatus(fmt.Sprintf("Export failed: %v", metaErr), components.ToneCritical)
+		return metaErr
+	}
 	ac := p.resolveAircraftModel()
 	in, err := flightexport.BuildExportInputFromModel(ac, &p.Mixer, p.Phases)
 	if err != nil {
-		p.LastStatusMsg = fmt.Sprintf("Export input error: %v", err)
-		p.LastStatusTone = components.ToneCritical
+		p.setStatus(fmt.Sprintf("Export input error: %v", err), components.ToneCritical)
 		return err
 	}
 
-	var (
-		payload  []byte
-		filename string
-	)
+	var payload []byte
 	switch target {
 	case "px4":
 		payload, err = flightexport.ExportPX4(in)
-		filename = "1001_aperture_px4_fw"
 	case "ardupilot":
 		payload, err = flightexport.ExportArduPilot(in)
-		filename = "aperture_arduplane.param"
 	case "jsbsim":
 		payload, err = flightexport.ExportJSBSim(in)
-		filename = "aperture_jsbsim_fdm.xml"
-	default:
-		err = fmt.Errorf("unsupported export target %q", target)
 	}
 	if err != nil {
 		if errors.Is(err, evalgate.ErrLicenseRequired) {
-			p.LastStatusMsg = "Pro license required to export modified or custom aircraft."
-			p.LastStatusTone = components.ToneCaution
+			if p.ctrl != nil {
+				p.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+			}
+			p.setStatus("Pro license required to export modified or custom aircraft.", components.ToneCaution)
 		} else {
-			p.LastStatusMsg = fmt.Sprintf("Export failed: %v", err)
-			p.LastStatusTone = components.ToneCritical
+			p.setStatus(fmt.Sprintf("Export failed: %v", err), components.ToneCritical)
 		}
 		return err
 	}
 
+	var outPath string
+	if p.ExportDir != "" {
+		outPath = filepath.Join(p.ExportDir, filename)
+	} else if saveFn != nil {
+		chosen, sErr := saveFn(title, filename, filter, pattern)
+		if sErr != nil {
+			if errors.Is(sErr, filedialog.ErrCanceled) {
+				return sErr
+			}
+			p.setStatus(fmt.Sprintf("Save dialog failed: %v", sErr), components.ToneCritical)
+			return sErr
+		}
+		chosen = strings.TrimSpace(chosen)
+		if chosen == "" {
+			return filedialog.ErrCanceled
+		}
+		if pattern != "*" {
+			chosen = filedialog.EnforceSaveExtension(chosen, pattern)
+		}
+		outPath = chosen
+	}
+
+	p.mu.Lock()
 	p.LastExportBytes = payload
 	p.LastExportName = filename
-	if p.ExportDir != "" {
-		outPath := filepath.Join(p.ExportDir, filename)
+	p.mu.Unlock()
+
+	if outPath != "" {
 		if wErr := os.WriteFile(outPath, payload, 0o600); wErr != nil {
-			p.LastStatusMsg = fmt.Sprintf("Write failed: %v", wErr)
-			p.LastStatusTone = components.ToneCritical
+			p.setStatus(fmt.Sprintf("Write failed: %v", wErr), components.ToneCritical)
 			return wErr
 		}
-		p.LastStatusMsg = fmt.Sprintf("Exported %s (%d bytes)", filename, len(payload))
+		p.mu.Lock()
+		p.LastExportPath = outPath
+		p.mu.Unlock()
+		p.setStatus(fmt.Sprintf("Exported %s (%d bytes)", filepath.Base(outPath), len(payload)), components.ToneNominal)
+		if p.ctrl != nil {
+			p.ctrl.LogConsole("EXPORT", "Exported %s autopilot config to %s (%d bytes)", target, filepath.Base(outPath), len(payload))
+			p.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s", filepath.Base(outPath)), 4*time.Second)
+		}
 	} else {
-		p.LastStatusMsg = fmt.Sprintf("Generated %s (%d bytes)", filename, len(payload))
+		p.setStatus(fmt.Sprintf("Generated %s (%d bytes)", filename, len(payload)), components.ToneNominal)
 	}
-	p.LastStatusTone = components.ToneNominal
 	return nil
 }
 
@@ -292,11 +391,7 @@ func (p *FCSMixerPanel) buildSections(
 						components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(26)},
 						func(idx int) {
 							if idx >= 0 && idx < len(flightfcs.CanonicalPhases) && idx != p.activePhaseIdx {
-								p.prevPhaseID = flightfcs.CanonicalPhases[p.activePhaseIdx]
-								p.activePhaseIdx = idx
-								p.blendFrac = 1.0
-								p.PreviewCond.DynamicPressurePa = p.ActiveSchedule().EffectiveDynamicPressurePa()
-								p.PreviewCond.AlphaDeg = p.ActiveSchedule().Trim.AlphaTrimDeg
+								p.SelectFlightPhase(idx)
 							}
 						},
 					)
@@ -312,6 +407,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.blendFrac = ev.Value
+					p.syncPhaseToController()
 				}
 				return dims
 			},
@@ -550,34 +646,35 @@ func (p *FCSMixerPanel) layoutExportBar(gtx layout.Context, th *theme.Theme) lay
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.btnExportPX4, "Export PX4", components.ButtonSecondary, components.ButtonCompact, false, func() {
-							_ = p.TriggerExport("px4")
+							p.startExportDialog("px4")
 						})
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.btnExportArduPilot, "Export ArduPilot (.param)", components.ButtonSecondary, components.ButtonCompact, false, func() {
-							_ = p.TriggerExport("ardupilot")
+							p.startExportDialog("ardupilot")
 						})
 					}),
 					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.btnExportJSBSim, "Export JSBSim (.xml)", components.ButtonPrimary, components.ButtonCompact, false, func() {
-							_ = p.TriggerExport("jsbsim")
+							p.startExportDialog("jsbsim")
 						})
 					}),
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if p.LastStatusMsg == "" {
+				statusMsg, statusTone := p.statusSnapshot()
+				if statusMsg == "" {
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					lbl := panelLabel(th, p.LastStatusMsg)
+					lbl := panelLabel(th, statusMsg)
 					lbl.TextSize = unit.Sp(12)
 					lbl.Color = th.Pal.TextSecondary
-					if p.LastStatusTone == components.ToneCaution {
+					if statusTone == components.ToneCaution {
 						lbl.Color = th.Pal.StatusCaution
-					} else if p.LastStatusTone == components.ToneCritical {
+					} else if statusTone == components.ToneCritical {
 						lbl.Color = th.Pal.StatusCritical
 					}
 					return lbl.Layout(gtx)

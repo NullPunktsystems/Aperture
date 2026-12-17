@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -21,15 +22,19 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	coreoverlays "github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport/overlays"
 )
 
 // viewportOverlayWidgets holds retained Gio widget state for the shared ViewCube/HUD
 // overlays, Section Cut slider bar, and direct gizmo nudge controls.
 type viewportOverlayWidgets struct {
-	hud coreoverlays.OverlayHUD
+	hud        coreoverlays.OverlayHUD
+	canvasCtrl viewport.CanvasController
 
 	secSlider widget.Float
 	secDec    widget.Clickable
@@ -162,6 +167,9 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 	p.ov.gizmoPivotValid = false
 	pal := makeCADOverlayPalette(th)
 
+	if !flightHUDActive {
+		p.drawAdaptiveGridOverlay(gtx, cam, th.Dark, physW, physH)
+	}
 	if p.ctrl.Viewport.BlueprintPlane.Active && p.ctrl.Viewport.BlueprintPlane.Image != nil {
 		p.drawBlueprintPlaneOverlay(gtx, th, cam, pal, physW, physH)
 	}
@@ -218,29 +226,120 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 				PointA: vp.RulerP0,
 				PointB: vp.RulerP1,
 			},
-			ViewCubeCB: coreoverlays.ViewCubeCallbacks{
-				OnSnapPreset: func(preset camera.Preset) {
-					p.ctrl.SnapCameraPreset(preset, aspect)
-				},
-				OnToggleProjection: func() {
-					p.ctrl.ToggleCameraProjection()
-				},
-			},
+			ViewCubeCB: p.viewCubeCallbacks(aspect),
 		}, physW, physH)
 	}
 }
 
+func (p *ViewportPanel) viewCubeCallbacks(aspect float64) coreoverlays.ViewCubeCallbacks {
+	return coreoverlays.ViewCubeCallbacks{
+		OnSnapPreset: func(preset camera.Preset) {
+			p.ctrl.SnapCameraPreset(preset, aspect)
+		},
+		OnToggleProjection: func() {
+			p.ctrl.ToggleCameraProjection()
+		},
+		OnOrbit: func(dYaw, dPitch float64) {
+			p.ctrl.StopCameraGlide()
+			p.ctrl.StopViewportCameraGlide()
+			if p.ctrl.Camera.Proj == camera.Orthographic {
+				p.ctrl.Camera.Proj = camera.Perspective
+			}
+			p.ctrl.Camera.Orbit(dYaw, dPitch)
+			p.ctrl.MarkDirty(app.DirtyCamera)
+		},
+	}
+}
+
+// canvasCallbacks builds Gongjang-core CanvasCallbacks wired to Aperture's
+// secondary-click context menu (#7/#51) and cursor-anchored zoom (#50).
+func (p *ViewportPanel) canvasCallbacks(physW, physH int) viewport.CanvasCallbacks {
+	return viewport.CanvasCallbacks{
+		OnSecondaryClick: func(pos f32.Point, _ key.Modifiers, _ time.Time) {
+			p.handleSecondaryClick(pos)
+		},
+		OnScrollAt: func(pos f32.Point, scrollY float32, _ float64) {
+			p.zoomCameraAtCursor(pos, scrollY, physW, physH)
+		},
+	}
+}
+
+func (p *ViewportPanel) handleSecondaryClick(pos f32.Point) {
+	if p == nil || p.ctrl == nil {
+		return
+	}
+	pt := image.Pt(int(pos.X), int(pos.Y))
+	compID, _ := p.pickAt(pt.X, pt.Y)
+	if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+		compID = 0
+	}
+	if compID != 0 {
+		p.SelectPickedComponent(compID)
+		p.SetContextMenuOpen(true, pt, true)
+	} else {
+		p.SetContextMenuOpen(true, pt, false)
+	}
+}
+
+// BuildViewportAdaptiveGrid builds a camera-distance-adaptive, theme-aware XY ground
+// grid via Gongjang-core v1.30.0 BuildAdaptiveGrid (1 cm -> 10 cm -> 1 m -> 10 m decades).
+func BuildViewportAdaptiveGrid(cam camera.State, dark bool) ([]gjscene.LineSegment, gjscene.GridConfig) {
+	cfg := gjscene.AdaptiveGridConfig(cam.Distance, dark)
+	majorStep := cfg.MinorStep * float64(max(1, cfg.MajorEvery))
+	origin := math3d.Vec3{
+		X: math.Round(cam.Target.X/majorStep) * majorStep,
+		Y: math.Round(cam.Target.Y/majorStep) * majorStep,
+		Z: 0,
+	}
+	cfg.Origin = origin
+	return gjscene.BuildAdaptiveGrid(origin, cam.Distance, dark), cfg
+}
+
+func (p *ViewportPanel) drawAdaptiveGridOverlay(
+	gtx layout.Context,
+	cam camera.State,
+	dark bool,
+	physW, physH int,
+) {
+	// At normal 5..50 m distances with geometry present, Vulkan/swrast already
+	// renders the Z-buffered 1 m ground grid. Overlay the Core adaptive decade grid
+	// for fine (<5 m), wide (>=50 m), or empty-canvas views.
+	if !p.isSceneEmpty() && cam.Distance >= 5.0 && cam.Distance < 50.0 {
+		return
+	}
+	segs, _ := BuildViewportAdaptiveGrid(cam, dark)
+	for _, seg := range segs {
+		aPt, okA := projectWorldToScreen(cam, seg.A, physW, physH)
+		bPt, okB := projectWorldToScreen(cam, seg.B, physW, physH)
+		if !okA || !okB {
+			continue
+		}
+		col := color.NRGBA{R: seg.Color.R, G: seg.Color.G, B: seg.Color.B, A: 0x24}
+		width := float32(1.0)
+		if seg.Major {
+			col.A = 0x42
+			width = 1.25
+		}
+		var path clip.Path
+		path.Begin(gtx.Ops)
+		path.MoveTo(aPt)
+		path.LineTo(bPt)
+		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+	}
+}
+
 const (
-	gizmoHitNone     = -1
-	gizmoHitAxisX    = 0
-	gizmoHitAxisY    = 1
-	gizmoHitAxisZ    = 2
-	gizmoHitPlaneXY  = 3
-	gizmoHitPlaneXZ  = 4
-	gizmoHitPlaneYZ  = 5
-	gizmoHitAxisNegX = 6
-	gizmoHitAxisNegY = 7
-	gizmoHitAxisNegZ = 8
+	gizmoHitNone         = viewport.GizmoHitNone
+	gizmoHitAxisX        = viewport.GizmoHitAxisX
+	gizmoHitAxisY        = viewport.GizmoHitAxisY
+	gizmoHitAxisZ        = viewport.GizmoHitAxisZ
+	gizmoHitPlaneXY      = viewport.GizmoHitPlaneXY
+	gizmoHitPlaneXZ      = viewport.GizmoHitPlaneXZ
+	gizmoHitPlaneYZ      = viewport.GizmoHitPlaneYZ
+	gizmoHitAxisNegX     = viewport.GizmoHitAxisNegX
+	gizmoHitAxisNegY     = viewport.GizmoHitAxisNegY
+	gizmoHitAxisNegZ     = viewport.GizmoHitAxisNegZ
+	gizmoHitScaleUniform = viewport.GizmoHitScaleUniform
 )
 
 func isGizmoAxisHit(hit int) bool {
@@ -272,6 +371,8 @@ func gizmoAxisLabel(hit int) string {
 		return "-Y"
 	case gizmoHitAxisNegZ:
 		return "-Z"
+	case gizmoHitScaleUniform:
+		return "XYZ"
 	default:
 		return "X"
 	}
@@ -286,6 +387,7 @@ func scaleHandleHitID(idx int) int {
 
 type activeGizmoGeometry struct {
 	valid         bool
+	core          viewport.GizmoGeometry
 	origin        math3d.Vec3
 	originPt      f32.Point
 	axisLen       float64

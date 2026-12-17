@@ -211,6 +211,7 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.physicsGen.Add(1)
 	c.mu.Unlock()
 
+	c.clearWave46Stores()
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
 		c.Camera.FitBBox(sc.Primary.BBox)
@@ -284,6 +285,7 @@ func (c *Controller) SetModel(m *model.AircraftModel) error {
 	}
 	c.mu.Unlock()
 
+	c.clearWave46Stores()
 	buildRep := dfm.EvaluateBuildability(cp, hwSnap)
 	c.mu.Lock()
 	c.LiveBuildability = buildRep
