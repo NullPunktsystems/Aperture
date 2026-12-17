@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
@@ -285,15 +286,21 @@ func RunAeroPolarSweep(ctx context.Context, m *model.AircraftModel, cfg AeroSwee
 	vlmMach := math.Min(0.82, math.Max(0.02, cfg.Mach))
 	refAlphaRad := 4.0 * math.Pi / 180.0
 
-	// Reference solve with full stability, rotary, control, and hinge derivatives.
-	refSol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+	// Factor AIC + LU once for this (mesh, Mach, HeightAGL) and reuse across
+	// reference derivatives + every alpha in the polar sweep.
+	refCfg := l2.Config{
 		Mach:          vlmMach,
 		Alpha:         refAlphaRad,
 		Beta:          betaRad,
 		Controls:      ctrls,
 		HeightAGL:     cfg.HeightAGL,
 		ComputeDerivs: true,
-	})
+	}
+	vlmSolver, err := l2.NewSolver(ctx, aeroVLM, refCfg)
+	if err != nil {
+		return nil, err
+	}
+	refSol, err := vlmSolver.SolveConfig(refCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -310,16 +317,25 @@ func RunAeroPolarSweep(ctx context.Context, m *model.AircraftModel, cfg AeroSwee
 		tipChord := math.Max(0.05, w.Sections[len(w.Sections)-1].Chord)
 		rootReRef = math.Max(5e4, st.Rho*velMS*rootChord/math.Max(st.Mu, 1e-9))
 		tipReRef := math.Max(3e4, st.Rho*velMS*tipChord/math.Max(st.Mu, 1e-9))
+		var wgL1 sync.WaitGroup
+		var tipOK bool
+		if secT, errT := airfoilSpecToAeroSection(w.Sections[len(w.Sections)-1].Airfoil); errT == nil {
+			tipOK = true
+			wgL1.Add(1)
+			go func() {
+				defer wgL1.Done()
+				if clm, _, e := l1.EstimateSectionClMax(ctx, secT, vlmMach, tipReRef); e == nil {
+					tipClMax = clm
+				}
+			}()
+		}
 		if secR, errR := airfoilSpecToAeroSection(w.Sections[0].Airfoil); errR == nil {
 			if clm, _, e := l1.EstimateSectionClMax(ctx, secR, vlmMach, rootReRef); e == nil {
 				rootClMax = clm
 			}
 		}
-		if secT, errT := airfoilSpecToAeroSection(w.Sections[len(w.Sections)-1].Airfoil); errT == nil {
-			if clm, _, e := l1.EstimateSectionClMax(ctx, secT, vlmMach, tipReRef); e == nil {
-				tipClMax = clm
-			}
-		} else {
+		wgL1.Wait()
+		if !tipOK {
 			tipClMax = rootClMax
 		}
 	}
@@ -347,7 +363,7 @@ func RunAeroPolarSweep(ctx context.Context, m *model.AircraftModel, cfg AeroSwee
 
 	for i, aDeg := range alphasDeg {
 		aRad := aDeg * math.Pi / 180.0
-		sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+		sol, err := vlmSolver.SolveConfig(l2.Config{
 			Mach:          vlmMach,
 			Alpha:         aRad,
 			Beta:          betaRad,

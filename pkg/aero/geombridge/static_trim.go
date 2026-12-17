@@ -56,6 +56,12 @@ func SolveStaticTrim(ctx context.Context, m *model.AircraftModel, flow FlowCondi
 
 // SolveStaticTrimWithMesh solves Cm(alpha, delta) = 0 reusing a prebuilt aero.VLMMesh.
 func SolveStaticTrimWithMesh(ctx context.Context, aeroVLM *aero.VLMMesh, cd0 float64, flow FlowCondition) (*StaticTrimResult, error) {
+	return SolveStaticTrimWithSolver(ctx, aeroVLM, nil, cd0, flow)
+}
+
+// SolveStaticTrimWithSolver solves Cm(alpha, delta) = 0 reusing a pre-factored l2.Solver
+// when provided (or building one once for the trim loop otherwise).
+func SolveStaticTrimWithSolver(ctx context.Context, aeroVLM *aero.VLMMesh, solver *l2.Solver, cd0 float64, flow FlowCondition) (*StaticTrimResult, error) {
 	if aeroVLM == nil || len(aeroVLM.Panels) == 0 {
 		return &StaticTrimResult{}, nil
 	}
@@ -67,12 +73,26 @@ func SolveStaticTrimWithMesh(ctx context.Context, aeroVLM *aero.VLMMesh, cd0 flo
 	}
 	vlmMach := math.Min(0.82, math.Max(0.02, flow.Mach))
 
+	if solver == nil {
+		var err error
+		solver, err = l2.NewSolver(ctx, aeroVLM, l2.Config{
+			Mach:      vlmMach,
+			Alpha:     alphaRad,
+			Beta:      flow.BetaRad,
+			Controls:  flow.Controls,
+			HeightAGL: flow.HeightAGL,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	evalAt := func(deltaRad float64) (*l2.Solution, error) {
 		ctrls := flow.Controls
 		for _, s := range slots {
 			ctrls[s] = deltaRad
 		}
-		return l2.Solve(ctx, aeroVLM, l2.Config{
+		return solver.SolveConfig(l2.Config{
 			Mach:          vlmMach,
 			Alpha:         alphaRad,
 			Beta:          flow.BetaRad,

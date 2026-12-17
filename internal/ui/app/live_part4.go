@@ -2,10 +2,15 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
+	"runtime"
+	"sync"
+	"time"
+	"unsafe"
 )
 
 // ClearLiveryDecals removes all exterior markings/logos from the active livery.
@@ -48,4 +53,121 @@ func generateApertureLogoPNG() []byte {
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img)
 	return buf.Bytes()
+}
+
+// bgPhysicsCoalescer provides a bounded 1-slot latest-only debounced scheduler
+// for background live-physics refreshes. Reusing a single time.Timer via Reset
+// eliminates per-event timer/channel/closure allocations during rapid slider
+// drags while immediately cancelling any stale in-flight solver context.
+type bgPhysicsCoalescer struct {
+	mu      sync.Mutex
+	timer   *time.Timer
+	cancel  context.CancelFunc
+	pending bool
+	running bool
+	gen     uint64
+}
+
+var bgPhysicsCoalescers sync.Map // map[uintptr]*bgPhysicsCoalescer
+
+func (c *Controller) physicsCoalescer() *bgPhysicsCoalescer {
+	key := uintptr(unsafe.Pointer(c))
+	if v, ok := bgPhysicsCoalescers.Load(key); ok {
+		return v.(*bgPhysicsCoalescer)
+	}
+	bc := &bgPhysicsCoalescer{}
+	actual, loaded := bgPhysicsCoalescers.LoadOrStore(key, bc)
+	if !loaded {
+		runtime.AddCleanup(c, func(k uintptr) {
+			if v, ok := bgPhysicsCoalescers.LoadAndDelete(k); ok {
+				b := v.(*bgPhysicsCoalescer)
+				b.mu.Lock()
+				if b.timer != nil {
+					b.timer.Stop()
+					b.timer = nil
+				}
+				if b.cancel != nil {
+					b.cancel()
+					b.cancel = nil
+				}
+				b.mu.Unlock()
+			}
+		}, key)
+	}
+	return actual.(*bgPhysicsCoalescer)
+}
+
+func (c *Controller) scheduleBackgroundPhysicsCoalesced(debounce time.Duration) {
+	if debounce <= 0 {
+		debounce = 150 * time.Millisecond
+	}
+	wasComputing := c.bgComputing.Swap(true)
+	bc := c.physicsCoalescer()
+	bc.mu.Lock()
+	bc.gen++
+	if bc.cancel != nil {
+		bc.cancel()
+		bc.cancel = nil
+	}
+	bc.pending = true
+	if bc.timer != nil {
+		bc.timer.Reset(debounce)
+	} else {
+		bc.timer = time.AfterFunc(debounce, c.fireBackgroundRefresh)
+	}
+	bc.mu.Unlock()
+	if !wasComputing {
+		c.MarkDirty(DirtyLayout)
+	}
+}
+
+func (c *Controller) fireBackgroundRefresh() {
+	bc := c.physicsCoalescer()
+	bc.mu.Lock()
+	if !bc.pending {
+		bc.mu.Unlock()
+		return
+	}
+	bc.pending = false
+	runGen := bc.gen
+	ctx, cancel := context.WithCancel(context.Background())
+	bc.cancel = cancel
+	bc.running = true
+	bc.mu.Unlock()
+
+	c.InitEvoDefaults()
+	c.RefreshLivePhysics(ctx)
+	cancel()
+
+	bc.mu.Lock()
+	isCurrent := bc.gen == runGen && !bc.pending
+	if isCurrent {
+		bc.cancel = nil
+		bc.running = false
+		c.bgComputing.Store(false)
+	}
+	bc.mu.Unlock()
+
+	if isCurrent {
+		c.MarkDirty(DirtyLayout | DirtySceneAero | DirtyCharts)
+	}
+}
+
+func (c *Controller) cancelBackgroundPhysicsCoalesced() {
+	if v, ok := bgPhysicsCoalescers.Load(uintptr(unsafe.Pointer(c))); ok {
+		bc := v.(*bgPhysicsCoalescer)
+		bc.mu.Lock()
+		bc.gen++
+		bc.pending = false
+		if bc.timer != nil {
+			bc.timer.Stop()
+		}
+		if bc.cancel != nil {
+			bc.cancel()
+			bc.cancel = nil
+		}
+		bc.running = false
+		bc.mu.Unlock()
+	}
+	c.bgComputing.Store(false)
 }

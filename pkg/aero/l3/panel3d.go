@@ -81,156 +81,107 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		Z: math.Sin(cfg.Alpha) * math.Cos(cfg.Beta),
 	}
 
-	// Precompute panel centroids, characteristic diameters, and known sources sigma_j = -V_inf . n_j
-	centroids := make([]math3d.Vec3, n)
-	diams := make([]float64, n)
-	sigma := make([]float64, n)
-	for i, f := range pm.Faces {
-		var c math3d.Vec3
-		if pm.FaceIsTri[i] {
-			c = pm.Vertices[f[0]].Add(pm.Vertices[f[1]]).Add(pm.Vertices[f[2]]).Scale(1.0 / 3.0)
-		} else {
-			c = pm.Vertices[f[0]].Add(pm.Vertices[f[1]]).Add(pm.Vertices[f[2]]).Add(pm.Vertices[f[3]]).Scale(0.25)
-		}
-		centroids[i] = c
-		diams[i] = math.Sqrt(math.Max(1e-12, pm.Areas[i]))
-		sigma[i] = -vInf.Dot(pm.Normals[i])
-	}
+	// Precompute panel SoA (centroids, normals, Gauss quadrature points) and known sources sigma_j = -V_inf . n_j.
+	soa, sigma := buildPanelSoA(pm, vInf)
+	wakes := precomputeWakeEdges(pm, vInf)
 
-	// Assemble doublet influence matrix C and RHS = -B * sigma in parallel
-	// Dirichlet internal potential condition (just inside body):
-	//   sum_j C_ij * mu_j + sum_k W_ik * (mu_upper(k) - mu_lower(k)) = -sum_j B_ij * sigma_j
-	// With outward normal n_j:
-	//   B_ij = -(1/(4*pi)) * int_{S_j} (1/r) dS
-	//   C_ij =  (1/(4*pi)) * int_{S_j} (n_j . (r_i - r')) / r^3 dS,  C_ii = +0.5 (internal limit)
-	// Wait: let's verify sign of C_ii for internal Dirichlet limit!
-	// External potential: phi(P) = -(1/4pi) int sigma/r dS + (1/4pi) int mu * d(1/r)/dn' dS
-	// where d(1/r)/dn' = +(r_P - r') . n' / r^3.
-	// As P approaches S from INSIDE (along -n): solid angle jump gives -mu/2!
-	// Specifically, for a closed sphere with mu = const, int (r_P - r').n'/r^3 dS = -4*pi (for P inside)
-	// so (1/4pi)*int = -1.0, and the off-diagonal sum approaches -0.5 while the self-panel jump is -0.5
-	// (total = -1.0 for P inside, 0 for P outside)!
-	// Check: with C_ii = -0.5 and off-diagonal C_ij = (1/4pi) * ((r_i - r_j).n_j / r^3) * A_j:
-	// For a sphere, r_i - r_j points INWARD relative to outward normal n_j, so (r_i - r_j).n_j < 0!
-	// Thus off-diagonal sum = -0.5, plus C_ii = -0.5 => total = -1.0! Exact!
-	// And B_ij = -(1/4pi) * A_j / r_ij < 0, so RHS_i = -sum_j B_ij * sigma_j = +(1/4pi) * sum_j (A_j / r_ij) * sigma_j.
-	C := make([]float64, n*n)
-	rhs := make([]float64, n)
-	const inv4Pi = 1.0 / (4.0 * math.Pi)
-
-	linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iStart, iEnd int) {
-		for i := iStart; i < iEnd; i++ {
-			pi := centroids[i]
-			row := C[i*n:]
-			var biSigma float64
-			for j := 0; j < n; j++ {
-				aj := pm.Areas[j]
-				if i == j {
-					// Self-panel exact circular-disk analytical limit:
-					// C_ii = -0.5 (internal Dirichlet), B_ii = -(1/(4*pi)) * 2*pi*R = -0.5*sqrt(A/pi)
-					row[j] = -0.5
-					if aj >= 1e-14 {
-						bii := -0.5 * math.Sqrt(aj/math.Pi)
-						biSigma += bii * sigma[j]
-					}
-					continue
-				}
-				if aj < 1e-14 {
-					continue
-				}
-				pj := centroids[j]
-				rx, ry, rz := pi.X-pj.X, pi.Y-pj.Y, pi.Z-pj.Z
-				r2 := rx*rx + ry*ry + rz*rz
-				r := math.Sqrt(r2)
-				if r < 1e-12 {
-					continue
-				}
-				if r > 3.5*diams[j] {
-					// Far-field multipole point source & point doublet
-					nj := pm.Normals[j]
-					rdotn := rx*nj.X + ry*nj.Y + rz*nj.Z
-					row[j] = inv4Pi * aj * rdotn / (r2 * r)
-					bij := -inv4Pi * aj / r
-					biSigma += bij * sigma[j]
-				} else {
-					// Near-field 4-point (quad) or 3-point (tri) centroid-subdivision quadrature
-					cij, bij := nearFieldInfluence(pi, pm, j)
-					row[j] = cij
-					biSigma += bij * sigma[j]
-				}
-			}
-
-			// Morino Kutta wake sheets from sharp TEEdges: mu_W = mu_upper - mu_lower
-			for _, te := range pm.TEEdges {
-				if int(te.FaceUpper) >= n || int(te.FaceLower) >= n || te.FaceUpper == te.FaceLower || te.V0 >= nv || te.V1 >= nv {
-					continue
-				}
-				upDir := pm.Normals[te.FaceUpper].Sub(pm.Normals[te.FaceLower])
-				wInf := wakeStripDoubletInfluence(pi, pm.Vertices[te.V0], pm.Vertices[te.V1], vInf, upDir)
-				row[te.FaceUpper] += wInf
-				row[te.FaceLower] -= wInf
-			}
-
-			rhs[i] = -biSigma
-		}
-	})
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
-	// Solve C * mu = rhs (Dense LU for N <= 1200, restarted GMRES for larger meshes)
+	// Solve C * mu = rhs:
+	// Use exact Y-symmetry block reduction when the mesh is Y-symmetric and wakes
+	// preserve Y-symmetry (beta == 0 or no wakes), otherwise use the general path.
 	var mu []float64
 	var condEst float64
 	var iters int
 	var finalRes float64
 
-	if !cfg.UseGMRES && n <= 1200 {
-		lu, err := linalg.FactorLU(n, C)
-		if err != nil {
-			return nil, err
-		}
-		mu, err = lu.Solve(rhs)
-		if err != nil {
-			return nil, err
-		}
-		condEst = lu.CondEst
-		iters = 1
-	} else {
-		diagInv := make([]float64, n)
-		for i := 0; i < n; i++ {
-			if math.Abs(C[i*n+i]) > 1e-12 {
-				diagInv[i] = 1.0 / C[i*n+i]
-			} else {
-				diagInv[i] = 1.0
-			}
-		}
-		tol := cfg.GMRESTol
-		if tol <= 0 {
-			tol = 1e-6
-		}
-		matvec := func(x, y []float64) {
-			linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iS, iE int) {
-				for i := iS; i < iE; i++ {
-					row := C[i*n:]
-					var s float64
-					for j := 0; j < n; j++ {
-						s += row[j] * x[j]
-					}
-					y[i] = s
-				}
-			})
-		}
-		gres, err := linalg.GMRES(ctx, n, matvec, rhs, diagInv, 40, 200, tol)
-		if err != nil {
-			return nil, err
-		}
-		mu = gres.X
-		iters = gres.Iterations
-		finalRes = gres.Residual
+	var symPlan *l3SymPlan
+	if !cfg.UseGMRES && n <= 1200 && (math.Abs(cfg.Beta) < 1e-12 || len(wakes) == 0) {
+		symPlan = detectL3YSymmetry(pm, &soa, wakes)
 	}
 
-	// Build 1-ring face adjacency for weighted least-squares surface gradient grad_s(mu)
-	adj := buildFaceAdjacency(pm)
+	if symPlan != nil {
+		isPureSym := math.Abs(cfg.Beta) < 1e-12
+		var serr error
+		mu, condEst, serr = solveL3Sym(ctx, &soa, sigma, wakes, symPlan, isPureSym, o.MaxWorkers)
+		if serr != nil {
+			return nil, serr
+		}
+		iters = 1
+	} else {
+		C := make([]float64, n*n)
+		rhs := make([]float64, n)
+
+		linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iStart, iEnd int) {
+			for i := iStart; i < iEnd; i++ {
+				px, py, pz := soa.cx[i], soa.cy[i], soa.cz[i]
+				pi := math3d.Vec3{X: px, Y: py, Z: pz}
+				row := C[i*n : (i+1)*n]
+				var biSigma float64
+				for j := 0; j < n; j++ {
+					cij, bij := panelPairInfluence(px, py, pz, &soa, i, j)
+					row[j] = cij
+					biSigma += bij * sigma[j]
+				}
+				for w := range wakes {
+					we := &wakes[w]
+					wInf := wakeEdgeInfluence(pi, we)
+					row[we.faceUpper] += wInf
+					row[we.faceLower] -= wInf
+				}
+				rhs[i] = -biSigma
+			}
+		})
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		if !cfg.UseGMRES && n <= 1200 {
+			lu, err := linalg.FactorLUInPlace(n, C)
+			if err != nil {
+				return nil, err
+			}
+			mu, err = lu.Solve(rhs)
+			if err != nil {
+				return nil, err
+			}
+			condEst = lu.CondEst
+			iters = 1
+		} else {
+			diagInv := make([]float64, n)
+			for i := 0; i < n; i++ {
+				if math.Abs(C[i*n+i]) > 1e-12 {
+					diagInv[i] = 1.0 / C[i*n+i]
+				} else {
+					diagInv[i] = 1.0
+				}
+			}
+			tol := cfg.GMRESTol
+			if tol <= 0 {
+				tol = 1e-6
+			}
+			matvec := func(x, y []float64) {
+				linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iS, iE int) {
+					for i := iS; i < iE; i++ {
+						row := C[i*n:]
+						var s float64
+						for j := 0; j < n; j++ {
+							s += row[j] * x[j]
+						}
+						y[i] = s
+					}
+				})
+			}
+			gres, err := linalg.GMRES(ctx, n, matvec, rhs, diagInv, 40, 200, tol)
+			if err != nil {
+				return nil, err
+			}
+			mu = gres.X
+			iters = gres.Iterations
+			finalRes = gres.Residual
+		}
+	}
+
+	// Build 1-ring face adjacency in CSR format for weighted least-squares surface gradient grad_s(mu)
+	adj := buildFaceAdjacencyCSR(pm)
 
 	mach := cfg.Mach
 	if mach < 0 {
@@ -273,11 +224,12 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 			minD2 = math.Max(minD2, 0.01*avgArea)
 		}
 		var s11, s12, s22, b1, b2 float64
-		for _, nb := range adj[i] {
+		ci := math3d.Vec3{X: soa.cx[i], Y: soa.cy[i], Z: soa.cz[i]}
+		for _, nb := range adj.data[adj.off[i]:adj.off[i+1]] {
 			if ni.Dot(pm.Normals[nb]) < 0.25 {
 				continue // Do not differentiate across sharp TE or crease
 			}
-			dr := centroids[nb].Sub(centroids[i])
+			dr := math3d.Vec3{X: soa.cx[nb] - ci.X, Y: soa.cy[nb] - ci.Y, Z: soa.cz[nb] - ci.Z}
 			du := dr.Dot(e1)
 			dv := dr.Dot(e2)
 			d2 := du*du + dv*dv
@@ -330,7 +282,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		// Pressure force on panel: F_i = -Cp_i * A_i * n_i (normalized by q_inf)
 		fi := ni.Scale(-cp[i] * pm.Areas[i])
 		fTot = fTot.Add(fi)
-		mTot = mTot.Add(centroids[i].Sub(cfg.Ref.MRCCAD).Cross(fi))
+		mTot = mTot.Add(ci.Sub(cfg.Ref.MRCCAD).Cross(fi))
 	}
 
 	sRef := math.Max(1e-6, cfg.Ref.SRef)
@@ -369,48 +321,6 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	}, nil
 }
 
-func nearFieldInfluence(pi math3d.Vec3, pm *mesh.PanelMesh, j int) (cij, bij float64) {
-	const inv4Pi = 1.0 / (4.0 * math.Pi)
-	f := pm.Faces[j]
-	nj := pm.Normals[j]
-	aj := pm.Areas[j]
-
-	if pm.FaceIsTri[j] {
-		v0, v1, v2 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]]
-		// 3-point symmetric Gauss quadrature on triangle (weights 1/3 each at midpoints of centroid-vertex)
-		qs := [3]math3d.Vec3{
-			v0.Scale(2.0 / 3.0).Add(v1.Scale(1.0 / 6.0)).Add(v2.Scale(1.0 / 6.0)),
-			v0.Scale(1.0 / 6.0).Add(v1.Scale(2.0 / 3.0)).Add(v2.Scale(1.0 / 6.0)),
-			v0.Scale(1.0 / 6.0).Add(v1.Scale(1.0 / 6.0)).Add(v2.Scale(2.0 / 3.0)),
-		}
-		w := aj / 3.0
-		for _, q := range qs {
-			rVec := pi.Sub(q)
-			r2 := rVec.NormSq() + 1e-10
-			r := math.Sqrt(r2)
-			cij += inv4Pi * w * rVec.Dot(nj) / (r2 * r)
-			bij -= inv4Pi * w / r
-		}
-		return cij, bij
-	}
-
-	// 4-point 2x2 Gauss-Legendre quadrature on quad
-	v0, v1, v2, v3 := pm.Vertices[f[0]], pm.Vertices[f[1]], pm.Vertices[f[2]], pm.Vertices[f[3]]
-	const g = 0.5773502691896257
-	uv := [4][2]float64{{-g, -g}, {g, -g}, {g, g}, {-g, g}}
-	w := 0.25 * aj
-	for _, pt := range uv {
-		u, v := 0.5*(1+pt[0]), 0.5*(1+pt[1])
-		q := v0.Scale((1 - u) * (1 - v)).Add(v1.Scale(u * (1 - v))).Add(v2.Scale(u * v)).Add(v3.Scale((1 - u) * v))
-		rVec := pi.Sub(q)
-		r2 := rVec.NormSq() + 1e-10
-		r := math.Sqrt(r2)
-		cij += inv4Pi * w * rVec.Dot(nj) / (r2 * r)
-		bij -= inv4Pi * w / r
-	}
-	return cij, bij
-}
-
 func triSolidAngle(pi, a, b, c math3d.Vec3) float64 {
 	r0 := a.Sub(pi)
 	r1 := b.Sub(pi)
@@ -424,61 +334,6 @@ func triSolidAngle(pi, a, b, c math3d.Vec3) float64 {
 	num := r0.Dot(r1.Cross(r2))
 	den := l0*l1*l2 + r0.Dot(r1)*l2 + r1.Dot(r2)*l0 + r2.Dot(r0)*l1
 	return 2.0 * math.Atan2(num, den)
-}
-
-func wakeStripDoubletInfluence(pi, v0, v1, vInf, upDir math3d.Vec3) float64 {
-	// Exact analytical solid angle of a semi-infinite flat wake strip extending from (v0, v1) along vInf,
-	// oriented with normal pointing from lower to upper surface (+upDir).
-	edge := v1.Sub(v0)
-	wn := edge.Cross(vInf)
-	if wn.NormSq() < 1e-24 {
-		return 0
-	}
-	if upDir.NormSq() > 0 && wn.Dot(upDir) < 0 {
-		v0, v1 = v1, v0
-	}
-	wakeLen := math.Max(100.0, 50.0*edge.Norm())
-	dWake := vInf.Normalized().Scale(wakeLen)
-	p2 := v1.Add(dWake)
-	p3 := v0.Add(dWake)
-	omega := triSolidAngle(pi, v0, v1, p2) + triSolidAngle(pi, v0, p2, p3)
-	return -omega / (4.0 * math.Pi)
-}
-
-func buildFaceAdjacency(pm *mesh.PanelMesh) [][]int {
-	n := len(pm.Faces)
-	vFaces := make([][]int, len(pm.Vertices))
-	for i, f := range pm.Faces {
-		lim := 4
-		if pm.FaceIsTri[i] {
-			lim = 3
-		}
-		for k := 0; k < lim; k++ {
-			v := f[k]
-			vFaces[v] = append(vFaces[v], i)
-		}
-	}
-	adj := make([][]int, n)
-	seen := make([]int, n)
-	for i := range seen {
-		seen[i] = -1
-	}
-	for i, f := range pm.Faces {
-		seen[i] = i
-		lim := 4
-		if pm.FaceIsTri[i] {
-			lim = 3
-		}
-		for k := 0; k < lim; k++ {
-			for _, nb := range vFaces[f[k]] {
-				if seen[nb] != i {
-					seen[nb] = i
-					adj[i] = append(adj[i], nb)
-				}
-			}
-		}
-	}
-	return adj
 }
 
 func buildAeroFieldMesh(pm *mesh.PanelMesh, cp, cf, mu, machLoc []float64, cfg Config) *aero.AeroFieldMesh {
