@@ -223,6 +223,9 @@ func (s *ideShell) layoutWorkbench(gtx layout.Context) {
 			return wb.Layout(gtx, s.th, frame)
 		}),
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return s.layoutIntentBarOverlay(gtx)
+		}),
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			return s.layoutToastOverlay(gtx)
 		}),
 	)
@@ -330,6 +333,15 @@ func (s *ideShell) buildWorkbenchHeaderActions(winWidthDp float32, drawerExp boo
 			Priority:   2,
 			MinWidthDp: 1320,
 			Widget: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("tb_intent_bar"), "Aero", components.ButtonGhost, components.ButtonCompact, s.ctrl.IsIntentBarOpen(), func() {
+					s.ToggleIntentBar()
+				})
+			},
+		},
+		{
+			Priority:   2,
+			MinWidthDp: 1320,
+			Widget: func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 				return components.Button(gtx, th, s.getClick("tb_cmd_palette"), searchLbl, components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
 					s.cmdPalette.Open()
 				})
@@ -398,6 +410,12 @@ func (s *ideShell) layoutFloatingTopRightControls(gtx layout.Context, th *theme.
 	}
 	return layout.Inset{Left: unit.Dp(4), Right: unit.Dp(4), Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return components.Button(gtx, th, s.getClick("tb_intent_bar"), "Aero", components.ButtonGhost, components.ButtonCompact, s.ctrl.IsIntentBarOpen(), func() {
+					s.ToggleIntentBar()
+				})
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(2)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.Button(gtx, th, s.getClick("tb_cmd_palette"), "Ctrl+K", components.ButtonGhost, components.ButtonCompact, s.ctrl.IsCmdPaletteOpen(), func() {
 					s.cmdPalette.Open()
