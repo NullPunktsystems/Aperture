@@ -3,25 +3,19 @@ package panels
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
-	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/plm"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/ide"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
 	"image"
 )
 
@@ -231,185 +225,6 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		evenIdx++
 		return components.PropRowText(gtx, th, it.label, it.val, ev)
 	})
-}
-
-// ============================================================================
-// 4. IDEUtilityPanel (Bottom Dock delegating chrome to Gongjang-core/pkg/ui/ide)
-// ============================================================================
-
-// IDEUtilityPanel implements the Bottom Dock utility console backed by
-// Gongjang-core/pkg/ui/ide.BottomDrawer for Problems/DFM, Telemetry, Console,
-// Requirements, MCP status, and AI Copilot & Bugs.
-type IDEUtilityPanel struct {
-	ctrl        *app.Controller
-	drawer      *ide.BottomDrawer
-	copilotCard *CopilotBugsCard
-}
-
-// NewIDEUtilityPanel creates the Bottom Dock utility panel.
-func NewIDEUtilityPanel(ctrl *app.Controller) *IDEUtilityPanel {
-	d := ide.NewBottomDrawer()
-	d.Open = true
-	return &IDEUtilityPanel{
-		ctrl:        ctrl,
-		drawer:      d,
-		copilotCard: NewCopilotBugsCard(ctrl),
-	}
-}
-
-func (p *IDEUtilityPanel) ID() dock.PanelID { return "ide_utility" }
-
-func (p *IDEUtilityPanel) Title() string { return "Utility Console" }
-
-func (p *IDEUtilityPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if p.drawer == nil {
-		p.drawer = ide.NewBottomDrawer()
-		p.drawer.Open = true
-	}
-	if p.copilotCard == nil {
-		p.copilotCard = NewCopilotBugsCard(p.ctrl)
-	}
-	p.drawer.Open = true
-	scale := gtx.Metric.PxPerDp
-	if scale <= 0 {
-		scale = 1
-	}
-	availDp := int(float32(gtx.Constraints.Max.Y)/scale) - 28
-	if availDp > 60 {
-		p.drawer.HeightDp = availDp
-		p.drawer.MaxHeightDp = max(availDp, 420)
-	}
-
-	data := ide.DrawerData{
-		Problems:  p.buildProblems(),
-		Telemetry: p.buildTelemetry(th),
-		Logs:      p.buildLogs(),
-		ExtraTabs: []ide.DrawerCustomTab{
-			{Title: "Req", Layout: p.layoutRequirements},
-			{Title: "MCP", Layout: p.layoutMCP},
-			{Title: fmt.Sprintf("AI Copilot (%d)", p.copilotCard.BugCount()), Layout: p.copilotCard.Layout},
-		},
-		OnAutoFix: func(_ ide.ProblemItem) {
-			if err := p.ctrl.AutoRepairDFM(); err != nil {
-				p.ctrl.LogConsole("DFM", "Auto-Repair error: %v", err)
-			} else {
-				p.ctrl.LogConsole("DFM", "Auto-Repair completed — release checks updated")
-			}
-		},
-		OnClearLogs: func() { p.ctrl.ClearConsole() },
-	}
-	return p.drawer.Layout(gtx, th, data)
-}
-
-func (p *IDEUtilityPanel) buildProblems() []ide.ProblemItem {
-	bRep := p.ctrl.BuildabilitySnapshot()
-	seen := make(map[string]struct{}, len(bRep.Findings)+len(p.ctrl.DFMFindings))
-	var out []ide.ProblemItem
-	for _, f := range bRep.Findings {
-		sev := "WARN"
-		if f.Severity == dfm.SeverityBlock {
-			sev = "BLOCKER"
-		}
-		part := f.PartNumber
-		if part == "" {
-			part = f.Category
-		}
-		key := f.RuleID + "|" + part + "|" + f.Message
-		seen[key] = struct{}{}
-		out = append(out, ide.ProblemItem{ID: key, Source: "DFM", Severity: sev, Code: f.RuleID, Target: part, Message: f.Message, Fixable: true, FixLabel: "Repair"})
-	}
-	for _, f := range p.ctrl.DFMFindings {
-		key := f.RuleID + "|" + f.PartName + "|" + f.Message
-		if _, dup := seen[key]; dup {
-			continue
-		}
-		sev := "WARN"
-		if s := strings.ToUpper(f.Severity); strings.Contains(s, "BLOCK") || strings.Contains(s, "FAIL") {
-			sev = "BLOCKER"
-		}
-		out = append(out, ide.ProblemItem{ID: key, Source: "DFM", Severity: sev, Code: f.RuleID, Target: f.PartName, Message: f.Message, Fixable: true, FixLabel: "Repair"})
-	}
-	for _, iss := range p.ctrl.LiveHWPack.Issues {
-		comp := iss.ItemID
-		if comp == "" {
-			comp = "Aircraft"
-		}
-		if iss.OtherItemID != "" {
-			comp += " / " + iss.OtherItemID
-		}
-		out = append(out, ide.ProblemItem{ID: "hw_" + comp + "_" + string(iss.Kind), Source: "HW", Severity: "BLOCKER", Code: "HW-" + string(iss.Kind), Target: comp, Message: iss.Message})
-	}
-	return out
-}
-
-func (p *IDEUtilityPanel) buildTelemetry(th *theme.Theme) []ide.TelemetryItem {
-	lt := p.ctrl.LatestTelem
-	out := []ide.TelemetryItem{
-		{Category: "6-DOF Trim", Label: "Airspeed / Mach", Value: fmt.Sprintf("%s (M %.2f)", th.FormatSpeed(lt.Vtas), lt.Mach)},
-		{Category: "Body Axes", Label: "Alpha / Beta", Value: fmt.Sprintf("%.2f° / %.2f°", lt.Alpha*180/math.Pi, lt.Beta*180/math.Pi)},
-		{Category: "Normal Accel", Label: "Load Factor Nz", Value: fmt.Sprintf("%.2f g", lt.Nz)},
-		{Category: "Bode Loop", Label: "FBW Margins", Value: fmt.Sprintf("PM %.1f° · GM %.1f dB", p.ctrl.LiveFlight.Margins.PhaseMarginDeg, p.ctrl.LiveFlight.Margins.GainMarginDB)},
-	}
-	if p.ctrl.LiveFlight.HQ != nil {
-		for _, md := range p.ctrl.LiveFlight.HQ.Modes {
-			out = append(out, ide.TelemetryItem{
-				Category: fmt.Sprintf("Level %d", md.Level),
-				Label:    "Mode: " + md.Name,
-				Value:    fmt.Sprintf("ωn=%.2f rad/s · ζ=%.2f", md.OmegaN, md.Zeta),
-			})
-		}
-	}
-	return out
-}
-
-func (p *IDEUtilityPanel) buildLogs() []ide.LogEntry {
-	entries := p.ctrl.ConsoleSnapshot()
-	out := make([]ide.LogEntry, 0, min(40, len(entries)))
-	for i := len(entries) - 1; i >= 0 && len(out) < 40; i-- {
-		e := entries[i]
-		out = append(out, ide.LogEntry{Timestamp: e.Time.Format("15:04:05"), Source: e.Source, Level: "INFO", Message: e.Message})
-	}
-	return out
-}
-
-func (p *IDEUtilityPanel) layoutRequirements(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	rep := evaluateLivePLM(p.ctrl)
-	rows := make([][]components.TableCell, 0, len(rep.Results))
-	for _, r := range rep.Results {
-		tone := components.ToneCritical
-		if r.Status == plm.StatusPass {
-			tone = components.ToneNeutral
-		}
-		actualStr := "N/A"
-		if r.HasActual {
-			actualStr = fmt.Sprintf("%.2f %s", r.Actual, r.Requirement.Unit)
-		}
-		rows = append(rows, []components.TableCell{
-			{Text: r.Requirement.ID}, {Text: r.Requirement.Title},
-			{Text: fmt.Sprintf("%s %.2f %s", r.Requirement.Op, r.Requirement.Target, r.Requirement.Unit)},
-			{Text: actualStr}, {Text: r.Status, IsBadge: true, Tone: tone},
-		})
-	}
-	return components.DenseGridTable(gtx, th, []string{"ID", "Requirement", "Target", "Actual", "Status"}, []float32{0.12, 0.36, 0.20, 0.18, 0.14}, rows)
-}
-
-func (p *IDEUtilityPanel) layoutMCP(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	sock := p.ctrl.IPCSocketPath
-	if sock == "" {
-		sock = "in-process / disabled"
-	}
-	pending := 0
-	for _, pr := range p.ctrl.Proposals {
-		if pr.Status == app.ProposalPending {
-			pending++
-		}
-	}
-	rows := [][]components.TableCell{
-		{{Text: "MCP Tool Bridge"}, {Text: "109/109 LIVE", IsBadge: true, Tone: components.ToneNeutral}, {Text: "IPC Socket: " + sock}},
-		{{Text: "Sync Server"}, {Text: "CONNECTED", IsBadge: true, Tone: components.ToneAccent}, {Text: fmt.Sprintf("%s (%d online)", p.ctrl.ServerLabel, p.ctrl.OnlineUsers)}},
-		{{Text: "AI Ghost Proposals"}, {Text: fmt.Sprintf("%d PENDING", pending), IsBadge: true, Tone: components.ToneNeutral}, {Text: "Use Tools -> AI Sweep-Opt Proposal to stage a 3D ghost diff"}},
-	}
-	return components.DenseGridTable(gtx, th, []string{"Subsystem", "Status", "Detail"}, []float32{0.22, 0.18, 0.60}, rows)
 }
 
 func drawThinScrollbar(gtx layout.Context, th *theme.Theme, list *widget.List, total int, dims layout.Dimensions) {
