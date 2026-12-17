@@ -94,6 +94,13 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 	rings := make([]FuselageRing3D, len(sections))
 	ringPts := make([][]math3d.Vec3, len(sections))
 
+	var trig circTrigPair
+	var closedSlab []math3d.Vec3
+	if !anyOpen {
+		trig = getCircTrigTable(nCirc)
+		closedSlab = make([]math3d.Vec3, len(sections)*(nCirc+1))
+	}
+
 	for i, sec := range sections {
 		x := spec.OriginCAD.X + sec.StationX
 		cz := spec.OriginCAD.Z + sec.CenterZ
@@ -109,17 +116,15 @@ func EvaluateFuselage(spec model.FuselageSpec, nCirc int) (*EvaluatedFuselage, e
 		} else if (i == 0 || i == len(sections)-1) && isFuselagePoleSection(sec) {
 			poleY, poleZ := model.FuselageSectionLocalCenterYZ(sec)
 			pole := math3d.Vec3{X: x, Y: spec.OriginCAD.Y + poleY, Z: cz + poleZ}
-			pts = make([]math3d.Vec3, nCirc+1)
+			base := i * (nCirc + 1)
+			pts = closedSlab[base : base+nCirc+1 : base+nCirc+1]
 			for j := 0; j <= nCirc; j++ {
 				pts[j] = pole
 			}
 		} else {
-			pts = make([]math3d.Vec3, nCirc+1)
-			for j := 0; j <= nCirc; j++ {
-				theta := 2.0 * math.Pi * float64(j) / float64(nCirc)
-				y, z := evalFuselageCrossSectionPoint(sec, theta)
-				pts[j] = math3d.Vec3{X: x, Y: spec.OriginCAD.Y + y, Z: cz + z}
-			}
+			base := i * (nCirc + 1)
+			pts = closedSlab[base : base+nCirc+1 : base+nCirc+1]
+			evalClosedFuselageRingInto(spec.OriginCAD.Y, x, cz, sec, nCirc, trig, pts)
 		}
 
 		// Exact 2D polygon area via Green's theorem in Y-Z plane
@@ -404,10 +409,146 @@ func clipClosedMeshBelowPlane(verts []math3d.Vec3, tris [][3]uint32, u math3d.Ve
 }
 
 func signPow(x, p float64) float64 {
+	if p == 1.0 {
+		return x
+	}
+	if p == 0.5 {
+		if x < 0 {
+			return -math.Sqrt(-x)
+		}
+		return math.Sqrt(x)
+	}
+	if p == 2.0 {
+		if x < 0 {
+			return -x * x
+		}
+		return x * x
+	}
 	if x < 0 {
 		return -math.Pow(-x, p)
 	}
 	return math.Pow(x, p)
+}
+
+func evalClosedFuselageRingInto(originY, x, cz float64, sec model.FuselageSection, nCirc int, trig circTrigPair, dst []math3d.Vec3) {
+	if len(sec.ContourYZ) >= 3 {
+		invN := 1.0 / float64(nCirc)
+		for j := 0; j <= nCirc; j++ {
+			u := float64(j) * invN
+			if u >= 1.0 {
+				u = 0
+			}
+			y, z := sampleContourYZ(sec.ContourYZ, u, true)
+			y, z = applySectionTransformYZBody(sec, y, z)
+			dst[j] = math3d.Vec3{X: x, Y: originY + y, Z: cz + z}
+		}
+		return
+	}
+	a := 0.5 * sec.Width
+	b := 0.5 * sec.Height
+	if sec.Shape == "point" || a <= 1e-12 || b <= 1e-12 {
+		y, z := applySectionTransformYZBody(sec, 0, 0)
+		p := math3d.Vec3{X: x, Y: originY + y, Z: cz + z}
+		for j := 0; j <= nCirc; j++ {
+			dst[j] = p
+		}
+		return
+	}
+
+	hasRot := sec.RotateDeg != 0
+	var cr, sr float64
+	if hasRot {
+		sr, cr = math.Sincos(sec.RotateDeg * math.Pi / 180.0)
+	}
+	offY := originY + sec.OffsetY
+
+	if sec.Shape == "chine" {
+		kTop := sec.ExpTop
+		if kTop <= 0 {
+			kTop = 2.0
+		}
+		if kTop < 1.0 {
+			kTop = 1.0
+		}
+		kBot := sec.ExpBot
+		if kBot <= 0 {
+			kBot = 2.0
+		}
+		if kBot < 1.0 {
+			kBot = 1.0
+		}
+		for j := 0; j <= nCirc; j++ {
+			ct, st := trig.cos[j], trig.sin[j]
+			y := a * ct
+			k := kTop
+			if st < 0 {
+				k = kBot
+			}
+			absCT := math.Abs(ct)
+			var pwr float64
+			if k == 2.0 {
+				pwr = absCT * absCT
+			} else if k == 1.0 {
+				pwr = absCT
+			} else {
+				pwr = math.Pow(absCT, k)
+			}
+			mag := 1.0 - pwr
+			if mag < 0 {
+				mag = 0
+			}
+			z := b * mag
+			if st < 0 {
+				z = -z
+			}
+			if hasRot {
+				y, z = y*cr-z*sr, y*sr+z*cr
+			}
+			dst[j] = math3d.Vec3{X: x, Y: offY + y, Z: cz + z}
+		}
+		return
+	}
+
+	eTop := sec.ExpTop
+	if eTop <= 0 {
+		eTop = 2.0
+	}
+	eBot := sec.ExpBot
+	if eBot <= 0 {
+		eBot = 2.0
+	}
+	invTop := 2.0 / eTop
+	invBot := 2.0 / eBot
+
+	if invTop == 1.0 && invBot == 1.0 {
+		// Pure ellipse fast path: zero math.Pow calls!
+		if !hasRot {
+			for j := 0; j <= nCirc; j++ {
+				dst[j] = math3d.Vec3{X: x, Y: offY + a*trig.cos[j], Z: cz + b*trig.sin[j]}
+			}
+		} else {
+			for j := 0; j <= nCirc; j++ {
+				y := a * trig.cos[j]
+				z := b * trig.sin[j]
+				dst[j] = math3d.Vec3{X: x, Y: offY + y*cr - z*sr, Z: cz + y*sr + z*cr}
+			}
+		}
+		return
+	}
+
+	for j := 0; j <= nCirc; j++ {
+		ct, st := trig.cos[j], trig.sin[j]
+		inv := invTop
+		if st < 0 {
+			inv = invBot
+		}
+		y := a * signPow(ct, inv)
+		z := b * signPow(st, inv)
+		if hasRot {
+			y, z = y*cr-z*sr, y*sr+z*cr
+		}
+		dst[j] = math3d.Vec3{X: x, Y: offY + y, Z: cz + z}
+	}
 }
 
 func applySectionTransformYZBody(sec model.FuselageSection, y, z float64) (float64, float64) {

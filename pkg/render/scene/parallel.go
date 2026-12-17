@@ -6,7 +6,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 const panelFlagMask uint32 = 0xFF000000
@@ -63,7 +62,7 @@ func estimateNacelleTriangles(n model.NacelleSpec) int {
 	if n.Symmetric && math.Abs(n.OriginCAD.Y) > 1e-4 {
 		sides = 2
 	}
-	return sides * 3200
+	return sides * 16384
 }
 
 func estimateFuselageTriangles(f model.FuselageSpec) int {
@@ -76,9 +75,13 @@ func estimateFuselageTriangles(f model.FuselageSpec) int {
 		sides = 2
 	}
 	if f.IsCanopy() || f.OpenLoop {
-		return sides * ((nSec-1)*6*fuselageOpenSegs*4 + fuselageOpenSegs*8)
+		return sides * ((nSec-1)*10*fuselageOpenSegs*4 + fuselageOpenSegs*8)
 	}
-	return sides * ((nSec-1)*6*fuselageClosedSegs*2 + fuselageClosedSegs*16)
+	wallMult := 2
+	if f.OpenNose || f.OpenAft {
+		wallMult = 4
+	}
+	return sides * ((nSec-1)*9*fuselageClosedSegs*wallMult + fuselageClosedSegs*16)
 }
 
 func estimateWingTriangles(w model.WingSpec) int {
@@ -180,7 +183,7 @@ func buildPreviewComponentJob(
 	// vertices by (ComponentID, quantized XYZ), so per-component smooth normals
 	// and pole overrides are bit-for-bit identical to running them post-merge.
 	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
+	recalcSmoothNormalsFast(mb, 0)
 	if len(poleRecs) > 0 {
 		applyPoleNormalsAndSyncFlat(mb, poleRecs)
 	}
@@ -247,9 +250,30 @@ func BuildAircraftPreviewMeshWithWorkers(
 	}
 
 	results := make([]previewCompResult, len(jobs))
-	runIndexedParallel(len(jobs), workers, func(i int) {
-		results[i] = buildPreviewComponentJob(jobs[i], m.Geometry.Controls, defl)
-	})
+	missIdx := make([]int, 0, len(jobs))
+	missKeys := make([]compHash128, 0, len(jobs))
+	for i := range jobs {
+		key := hashPreviewComponentJob(jobs[i], m.Geometry.Controls, defl)
+		if cached, ok := globalPreviewCompCache.get(key); ok {
+			results[i] = cached
+		} else {
+			missIdx = append(missIdx, i)
+			missKeys = append(missKeys, key)
+		}
+	}
+	if len(missIdx) == 1 {
+		i := missIdx[0]
+		res := buildPreviewComponentJob(jobs[i], m.Geometry.Controls, defl)
+		results[i] = res
+		globalPreviewCompCache.put(missKeys[0], res)
+	} else if len(missIdx) > 1 {
+		runIndexedParallel(len(missIdx), workers, func(k int) {
+			i := missIdx[k]
+			res := buildPreviewComponentJob(jobs[i], m.Geometry.Controls, defl)
+			results[i] = res
+			globalPreviewCompCache.put(missKeys[k], res)
+		})
+	}
 
 	// Deterministic sequential merge into exact-sized SoA slices.
 	var totalPos, totalIdx, totalTri, totalSmooth int
@@ -265,40 +289,55 @@ func BuildAircraftPreviewMeshWithWorkers(
 
 	out := &MeshBuffer{
 		RevisionID:    string(m.Revision),
-		Positions:     make([]float32, 0, totalPos),
-		Normals:       make([]float32, 0, totalPos),
-		SmoothNormals: make([][3]float32, 0, totalSmooth),
-		Indices:       make([]uint32, 0, totalIdx),
-		ComponentID:   make([]uint32, 0, totalTri),
-		PanelID:       make([]uint32, 0, totalTri),
+		Positions:     make([]float32, totalPos),
+		Normals:       make([]float32, totalPos),
+		SmoothNormals: make([][3]float32, totalSmooth),
+		Indices:       make([]uint32, totalIdx),
+		ComponentID:   make([]uint32, totalTri),
+		PanelID:       make([]uint32, totalTri),
 		BBox:          math3d.EmptyBBox3(),
 	}
 
 	basePanelID := uint32(1)
 	vertOffset := uint32(0)
+	posOff, idxOff, triOff, smOff := 0, 0, 0, 0
 	for _, res := range results {
 		cb := res.mb
 		if cb != nil && cb.TriangleCount() > 0 {
-			out.Positions = append(out.Positions, cb.Positions...)
-			out.Normals = append(out.Normals, cb.Normals...)
-			out.SmoothNormals = append(out.SmoothNormals, cb.SmoothNormals...)
-			out.ComponentID = append(out.ComponentID, cb.ComponentID...)
+			copy(out.Positions[posOff:], cb.Positions)
+			copy(out.Normals[posOff:], cb.Normals)
+			posOff += len(cb.Positions)
 
-			for _, idx := range cb.Indices {
-				out.Indices = append(out.Indices, idx+vertOffset)
+			copy(out.SmoothNormals[smOff:], cb.SmoothNormals)
+			smOff += len(cb.SmoothNormals)
+
+			copy(out.ComponentID[triOff:], cb.ComponentID)
+
+			dstIdx := out.Indices[idxOff : idxOff+len(cb.Indices)]
+			if vertOffset == 0 {
+				copy(dstIdx, cb.Indices)
+			} else {
+				for j, idx := range cb.Indices {
+					dstIdx[j] = idx + vertOffset
+				}
 			}
+			idxOff += len(cb.Indices)
+
+			dstPID := out.PanelID[triOff : triOff+len(cb.PanelID)]
 			if res.isWing {
-				for _, pid := range cb.PanelID {
+				for j, pid := range cb.PanelID {
 					flags := pid & panelFlagMask
-					out.PanelID = append(out.PanelID, ((pid+basePanelID)&0xFFFF)|flags)
+					dstPID[j] = ((pid + basePanelID) & 0xFFFF) | flags
 				}
 			} else {
-				for _, pid := range cb.PanelID {
+				for j, pid := range cb.PanelID {
 					flags := pid & panelFlagMask
 					local := pid &^ panelFlagMask
-					out.PanelID = append(out.PanelID, (local+basePanelID)|flags)
+					dstPID[j] = (local + basePanelID) | flags
 				}
 			}
+			triOff += len(cb.PanelID)
+
 			if cb.BBox.Min.X <= cb.BBox.Max.X {
 				out.BBox.Expand(cb.BBox.Min)
 				out.BBox.Expand(cb.BBox.Max)

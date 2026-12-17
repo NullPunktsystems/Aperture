@@ -17,7 +17,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	coremesh "github.com/NullPunktsystems/Gongjang-core/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
-	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 const (
@@ -174,21 +173,57 @@ func BuildWave56SceneOverlays(in Wave56OverlayInput) Wave56OverlayOutput {
 	if !in.Toggles.AnyActive() {
 		return Wave56OverlayOutput{}
 	}
+	return buildWave56SceneOverlaysActive(in)
+}
 
+func buildWave56SceneOverlaysActive(in Wave56OverlayInput) Wave56OverlayOutput {
 	var out Wave56OverlayOutput
-	compID := wave56CompIDBase
 
+	// Run independent Wave 5-6 overlay builders concurrently when multiple
+	// toggles are active, then stitch ComponentIDs deterministically in order.
+	type slotResult struct {
+		parts     []MovingPartMesh
+		localBase uint32
+		localEnd  uint32
+	}
+	var (
+		wakeSL      *StreamlineSet
+		wakeVS      *VortexSheet
+		wakeRes     slotResult
+		ctrlRes     slotResult
+		kinRes      slotResult
+		gearRes     slotResult
+		intakeRes   slotResult
+		tankRes     slotResult
+		fovRes      slotResult
+		envRes      slotResult
+		karmanRes   slotResult
+		diffGhostMB *MeshBuffer
+	)
+
+	const localStart uint32 = 1
+	tasks := make([]func(), 0, 10)
 	if in.Toggles.ShowWakeStreamlines {
-		sl, vs, ribbons := buildWakeOverlayParts(in.WakeBuffers, in.VortexSheet, &compID)
-		out.Streamlines = sl
-		out.VortexSheet = vs
-		out.MovingParts = append(out.MovingParts, ribbons...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			sl, vs, ribbons := buildWakeOverlayParts(in.WakeBuffers, in.VortexSheet, &cid)
+			wakeSL, wakeVS = sl, vs
+			wakeRes = slotResult{parts: ribbons, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowControlMesh {
-		out.MovingParts = append(out.MovingParts, buildControlMeshParts(in.DeflectedSurfaces, in.HighLiftDevices, in.Aircraft, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildControlMeshParts(in.DeflectedSurfaces, in.HighLiftDevices, in.Aircraft, &cid)
+			ctrlRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowKinematics {
-		out.MovingParts = append(out.MovingParts, buildKinematicsParts(in.Mechanism, in.TiltWrench, in.TiltPropulsors, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildKinematicsParts(in.Mechanism, in.TiltWrench, in.TiltPropulsors, &cid)
+			kinRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowLandingGear && in.GearConfig != nil {
 		deploy := 1.0
@@ -197,44 +232,121 @@ func BuildWave56SceneOverlays(in Wave56OverlayInput) Wave56OverlayOutput {
 		} else if in.GearDeployFrac > 0 {
 			deploy = clampUnit(in.GearDeployFrac)
 		}
-		if mp, ok := buildLandingGearPart(*in.GearConfig, deploy, &compID); ok {
-			out.MovingParts = append(out.MovingParts, mp)
-		}
+		gcfg := *in.GearConfig
+		tasks = append(tasks, func() {
+			cid := localStart
+			if mp, ok := buildLandingGearPart(gcfg, deploy, &cid); ok {
+				gearRes = slotResult{parts: []MovingPartMesh{mp}, localBase: localStart, localEnd: cid}
+			}
+		})
 	}
 	if in.Toggles.ShowIntakes {
-		out.MovingParts = append(out.MovingParts, buildIntakeParts(in.Intakes, in.SDucts, in.Nozzles, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildIntakeParts(in.Intakes, in.SDucts, in.Nozzles, &cid)
+			intakeRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowWingboxTanks {
-		out.MovingParts = append(out.MovingParts, buildTankParts(in.PrebuiltTanks, in.WingboxTanks, in.FuselageTanks, in.Aircraft, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildTankParts(in.PrebuiltTanks, in.WingboxTanks, in.FuselageTanks, in.Aircraft, &cid)
+			tankRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowFOVCones {
-		out.MovingParts = append(out.MovingParts, buildFOVParts(in.CockpitFOV, in.SensorFOVs, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildFOVParts(in.CockpitFOV, in.SensorFOVs, &cid)
+			fovRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
 	if in.Toggles.ShowEnvelopes {
-		out.MovingParts = append(out.MovingParts, buildEnvelopeParts(in.Envelopes, &compID)...)
+		tasks = append(tasks, func() {
+			cid := localStart
+			parts := buildEnvelopeParts(in.Envelopes, &cid)
+			envRes = slotResult{parts: parts, localBase: localStart, localEnd: cid}
+		})
 	}
-
 	if in.Toggles.ShowKarmanFairing {
-		if mb := resolveKarmanFairingMesh(in.KarmanFairingMesh, in.KarmanPanelMesh, &compID); mb != nil {
-			out.MovingParts = append(out.MovingParts, MovingPartMesh{
-				Mesh:     mb,
-				Role:     "w8_karman_fairing",
-				Color:    color.RGBA{R: 176, G: 184, B: 196, A: 255},
-				External: true,
-			})
-		}
-	}
-	if in.Toggles.ShowL3CpOverlay && in.L3CpOverlay != nil {
-		out.Aero = in.L3CpOverlay
+		tasks = append(tasks, func() {
+			cid := localStart
+			if mb := resolveKarmanFairingMesh(in.KarmanFairingMesh, in.KarmanPanelMesh, &cid); mb != nil {
+				karmanRes = slotResult{
+					parts: []MovingPartMesh{{
+						Mesh:     mb,
+						Role:     "w8_karman_fairing",
+						Color:    color.RGBA{R: 176, G: 184, B: 196, A: 255},
+						External: true,
+					}},
+					localBase: localStart,
+					localEnd:  cid,
+				}
+			}
+		})
 	}
 	if in.Toggles.ShowDiffGhost {
 		if in.DiffGhostMesh != nil && in.DiffGhostMesh.TriangleCount() > 0 {
-			out.Ghost = in.DiffGhostMesh
+			diffGhostMB = in.DiffGhostMesh
 		} else if in.DiffGhostModel != nil {
-			if gm := BuildAircraftPreviewMesh(in.DiffGhostModel); gm != nil && gm.TriangleCount() > 0 {
-				out.Ghost = gm
+			tasks = append(tasks, func() {
+				if gm := BuildAircraftPreviewMesh(in.DiffGhostModel); gm != nil && gm.TriangleCount() > 0 {
+					diffGhostMB = gm
+				}
+			})
+		}
+	}
+
+	if len(tasks) == 1 {
+		tasks[0]()
+	} else if len(tasks) > 1 {
+		runIndexedParallel(len(tasks), 0, func(i int) {
+			tasks[i]()
+		})
+	}
+
+	compID := wave56CompIDBase
+	appendSlot := func(sr slotResult, shiftCompID bool) {
+		if len(sr.parts) == 0 {
+			return
+		}
+		if shiftCompID && compID != sr.localBase {
+			delta := compID - sr.localBase
+			for i := range sr.parts {
+				if mb := sr.parts[i].Mesh; mb != nil {
+					for j := range mb.ComponentID {
+						mb.ComponentID[j] += delta
+					}
+				}
 			}
 		}
+		out.MovingParts = append(out.MovingParts, sr.parts...)
+		if sr.localEnd > sr.localBase {
+			compID += sr.localEnd - sr.localBase
+		}
+	}
+
+	if in.Toggles.ShowWakeStreamlines {
+		out.Streamlines = wakeSL
+		out.VortexSheet = wakeVS
+		// Wake ribbons reuse wb.SceneMesh directly without modifying its ComponentIDs.
+		appendSlot(wakeRes, false)
+	}
+	appendSlot(ctrlRes, true)
+	appendSlot(kinRes, true)
+	appendSlot(gearRes, true)
+	appendSlot(intakeRes, true)
+	appendSlot(tankRes, true)
+	appendSlot(fovRes, true)
+	appendSlot(envRes, true)
+	// KarmanFairingMesh may be caller-owned if passed directly; only shift when built from KarmanPanelMesh.
+	appendSlot(karmanRes, in.KarmanFairingMesh == nil || in.KarmanFairingMesh.TriangleCount() == 0)
+
+	if in.Toggles.ShowL3CpOverlay && in.L3CpOverlay != nil {
+		out.Aero = in.L3CpOverlay
+	}
+	if in.Toggles.ShowDiffGhost && diffGhostMB != nil {
+		out.Ghost = diffGhostMB
 	}
 
 	return out
@@ -274,7 +386,15 @@ func PanelMeshToMeshBuffer(pm *coremesh.PanelMesh, compID uint32) *MeshBuffer {
 	if pm == nil || len(pm.Vertices) == 0 || len(pm.Faces) == 0 {
 		return nil
 	}
-	mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
+	estTris := len(pm.Faces) * 2
+	mb := &MeshBuffer{
+		Positions:   make([]float32, 0, estTris*9),
+		Normals:     make([]float32, 0, estTris*9),
+		Indices:     make([]uint32, 0, estTris*3),
+		ComponentID: make([]uint32, 0, estTris),
+		PanelID:     make([]uint32, 0, estTris),
+		BBox:        math3d.EmptyBBox3(),
+	}
 	panelID := uint32(1)
 	nVerts := uint32(len(pm.Vertices))
 	for i, f := range pm.Faces {
@@ -306,7 +426,7 @@ func PanelMeshToMeshBuffer(pm *coremesh.PanelMesh, compID uint32) *MeshBuffer {
 		return nil
 	}
 	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
+	recalcSmoothNormalsFast(mb, 0)
 	return mb
 }
 
