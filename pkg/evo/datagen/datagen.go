@@ -211,7 +211,7 @@ func GenerateFighterWingStealthDataset(ctx context.Context, n int, seed int64, w
 
 		pm := mesh.BuildWingMesh(ew, 1, 1)
 		solver := rcs.NewSolver(pm, rcsCfg)
-		asp0 := solver.SolveAspect(0.0, 0.0, nil)
+		frontalDBSM := widebandSectorRCSDBSM(solver, len(pm.Faces), 10e9, []float64{-20, -10, 0, 10, 20}, 0.0)
 
 		// Wingbox structural mass evaluation via pkg/structures
 		boxW := math.Max(0.3, rootC*0.50)
@@ -236,12 +236,46 @@ func GenerateFighterWingStealthDataset(ctx context.Context, n int, seed int64, w
 		cosSweep := math.Max(0.45, math.Cos(sweepRad))
 		wingMassKg := wb.WingboxMassKg + 12.5*math.Pow(cp.Ref.SRef, 0.65)*math.Pow(cp.Ref.BRef, 0.75)/(cosSweep*math.Sqrt(math.Max(0.03, tc)))
 
-		y := []float64{l2Sol.CL, l2Sol.CDiTrefftz, l0Res.CD0Total, tr.CDWave, l2Sol.Derivs.CmAlpha, asp0.TotalDBSM, wingMassKg}
+		y := []float64{l2Sol.CL, l2Sol.CDiTrefftz, l0Res.CD0Total, tr.CDWave, l2Sol.Derivs.CmAlpha, frontalDBSM, wingMassKg}
 		if !allFinite(y) {
 			return nil, false
 		}
 		return y, true
 	})
+}
+
+// widebandSectorRCSDBSM evaluates wideband, multi-aspect threat-sector power-averaged
+// RCS [dBsm] using incoherent facet PO power plus PTD sharp-edge diffraction power across
+// 3 wideband frequencies (0.85f, 1.0f, 1.15f) and the given azimuth sector.
+// For electrically large airframes (L >> lambda), wideband/sector power averaging eliminates
+// single-ray coherent speckle nulls while remaining 100% grounded in the 3D PO+PTD solver.
+func widebandSectorRCSDBSM(solver *rcs.Solver, numFaces int, centerFreqHz float64, azDegs []float64, ramAttenDB float64) float64 {
+	if solver == nil || len(azDegs) == 0 {
+		return -80.0
+	}
+	freqMults := [3]float64{0.85, 1.0, 1.15}
+	facetEnergy := make([]float64, numFaces)
+	sumM2 := 0.0
+	count := 0
+	for _, fm := range freqMults {
+		solver.Cfg.FreqHz = centerFreqHz * fm
+		for _, az := range azDegs {
+			clear(facetEnergy)
+			asp := solver.SolveAspect(az*math.Pi/180.0, 0.0, facetEnergy)
+			incohPO := 0.0
+			for _, e := range facetEnergy {
+				incohPO += e
+			}
+			// Combine incoherent PO facet power with PTD edge diffraction power.
+			sumM2 += incohPO + asp.PTDM2
+			count++
+		}
+	}
+	solver.Cfg.FreqHz = centerFreqHz
+	if count == 0 {
+		return -80.0
+	}
+	return 10.0*math.Log10(math.Max(1e-12, sumM2/float64(count))) - ramAttenDB
 }
 
 func runParallelGen(
