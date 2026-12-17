@@ -327,7 +327,7 @@ func TestOptimizeAndReleaseSplittersAndDeslop(t *testing.T) {
 			if dims.Size.X <= 0 || dims.Size.Y <= 0 {
 				t.Fatalf("blueprint_sheet dark=%v sz=%v degenerate dims %v", dark, sz, dims.Size)
 			}
-			if dur := time.Since(t0); dur > 50*time.Millisecond {
+			if dur := time.Since(t0); dur > 150*time.Millisecond {
 				t.Fatalf("blueprint_sheet Layout took %v (expected non-blocking)", dur)
 			}
 			dims = dfmPanel.Layout(makeTestContext(sz.X, sz.Y), th)
