@@ -5,6 +5,9 @@ import (
 	"encoding/xml"
 	"fmt"
 	"math"
+	"strings"
+
+	flightfcs "github.com/NullPunktsystems/Aperture/pkg/flight/fcs"
 )
 
 // JSBSimConfig models a complete JSBSim v2.0 <fdm_config> XML document.
@@ -101,13 +104,24 @@ type JSBSimPropulsion struct {
 	Tanks   []JSBSimTank   `xml:"tank"`
 }
 
+type JSBSimFCSTableVar struct {
+	Lookup string `xml:"lookup,attr,omitempty"`
+	Value  string `xml:",chardata"`
+}
+
+type JSBSimFCSTable struct {
+	IndependentVar JSBSimFCSTableVar `xml:"independentVar"`
+	TableData      string            `xml:"tableData"`
+}
+
 type JSBSimFCSComponent struct {
 	XMLName xml.Name
-	Name    string      `xml:"name,attr"`
-	Input   string      `xml:"input,omitempty"`
-	Gain    string      `xml:"gain,omitempty"`
-	Clipto  *JSBSimClip `xml:"clipto,omitempty"`
-	Output  string      `xml:"output,omitempty"`
+	Name    string          `xml:"name,attr"`
+	Inputs  []string        `xml:"input,omitempty"`
+	Gain    string          `xml:"gain,omitempty"`
+	Table   *JSBSimFCSTable `xml:"table,omitempty"`
+	Clipto  *JSBSimClip     `xml:"clipto,omitempty"`
+	Output  string          `xml:"output,omitempty"`
 }
 
 type JSBSimClip struct {
@@ -251,21 +265,46 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 		},
 	}
 
+	qFeelTable := buildJSBSimQFeelTable(in.Mixer.QFeel)
 	channels := []JSBSimChannel{
+		{
+			Name: "Flaps",
+			Components: []JSBSimFCSComponent{
+				{
+					XMLName: xml.Name{Local: "pure_gain"},
+					Name:    "fcs/flap-schedule-deg",
+					Inputs:  []string{"fcs/flap-cmd-norm"},
+					Gain:    fmt.Sprintf("%.2f", math.Max(15.0, landFlapDeg)),
+					Clipto:  &JSBSimClip{Min: "0.0", Max: "40.0"},
+					Output:  "fcs/flap-pos-deg",
+				},
+			},
+		},
 		{
 			Name: "Pitch",
 			Components: []JSBSimFCSComponent{
 				{
-					XMLName: xml.Name{Local: "pure_gain"},
-					Name:    "fcs/flap-pitch-comp-rad",
-					Input:   "fcs/flap-pos-deg",
-					Gain:    fmtF(flapCompGain * deg2rad),
+					XMLName: xml.Name{Local: "scheduled_gain"},
+					Name:    "fcs/elevator-qfeel-norm",
+					Inputs:  []string{"fcs/elevator-cmd-norm"},
+					Table:   qFeelTable,
 				},
 				{
 					XMLName: xml.Name{Local: "pure_gain"},
-					Name:    "fcs/elevator-cmd-rad",
-					Input:   "fcs/elevator-cmd-norm",
+					Name:    "fcs/elevator-stick-rad",
+					Inputs:  []string{"fcs/elevator-qfeel-norm"},
 					Gain:    fmtF(-25.0 * deg2rad),
+				},
+				{
+					XMLName: xml.Name{Local: "pure_gain"},
+					Name:    "fcs/flap-pitch-comp-rad",
+					Inputs:  []string{"fcs/flap-pos-deg"},
+					Gain:    fmtF(flapCompGain * deg2rad),
+				},
+				{
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/elevator-sum-rad",
+					Inputs:  []string{"fcs/elevator-stick-rad", "fcs/flap-pitch-comp-rad"},
 					Clipto:  &JSBSimClip{Min: fmtF(-26.0 * deg2rad), Max: fmtF(20.0 * deg2rad)},
 					Output:  "fcs/elevator-pos-rad",
 				},
@@ -275,9 +314,15 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 			Name: "Roll",
 			Components: []JSBSimFCSComponent{
 				{
+					XMLName: xml.Name{Local: "scheduled_gain"},
+					Name:    "fcs/aileron-qfeel-norm",
+					Inputs:  []string{"fcs/aileron-cmd-norm"},
+					Table:   qFeelTable,
+				},
+				{
 					XMLName: xml.Name{Local: "pure_gain"},
 					Name:    "fcs/left-aileron-differential",
-					Input:   "fcs/aileron-cmd-norm",
+					Inputs:  []string{"fcs/aileron-qfeel-norm"},
 					Gain:    fmtF(leftAilMaxRad),
 					Clipto:  &JSBSimClip{Min: fmtF(-rightAilUpMaxRad), Max: fmtF(leftAilMaxRad)},
 					Output:  "fcs/left-aileron-pos-rad",
@@ -285,7 +330,7 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 				{
 					XMLName: xml.Name{Local: "pure_gain"},
 					Name:    "fcs/right-aileron-differential",
-					Input:   "fcs/aileron-cmd-norm",
+					Inputs:  []string{"fcs/aileron-qfeel-norm"},
 					Gain:    fmtF(-rightAilUpMaxRad),
 					Clipto:  &JSBSimClip{Min: fmtF(-rightAilUpMaxRad), Max: fmtF(leftAilMaxRad)},
 					Output:  "fcs/right-aileron-pos-rad",
@@ -296,31 +341,29 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 			Name: "Yaw",
 			Components: []JSBSimFCSComponent{
 				{
+					XMLName: xml.Name{Local: "scheduled_gain"},
+					Name:    "fcs/rudder-qfeel-norm",
+					Inputs:  []string{"fcs/rudder-cmd-norm"},
+					Table:   qFeelTable,
+				},
+				{
+					XMLName: xml.Name{Local: "pure_gain"},
+					Name:    "fcs/rudder-pedal-rad",
+					Inputs:  []string{"fcs/rudder-qfeel-norm"},
+					Gain:    fmtF(25.0 * deg2rad),
+				},
+				{
 					XMLName: xml.Name{Local: "pure_gain"},
 					Name:    "fcs/ari-feedforward-rad",
-					Input:   "fcs/left-aileron-pos-rad",
+					Inputs:  []string{"fcs/left-aileron-pos-rad"},
 					Gain:    fmtF(in.Mixer.ARI.KARI),
 				},
 				{
-					XMLName: xml.Name{Local: "pure_gain"},
-					Name:    "fcs/rudder-control-rad",
-					Input:   "fcs/rudder-cmd-norm",
-					Gain:    fmtF(25.0 * deg2rad),
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/rudder-sum-rad",
+					Inputs:  []string{"fcs/rudder-pedal-rad", "fcs/ari-feedforward-rad"},
 					Clipto:  &JSBSimClip{Min: fmtF(-26.0 * deg2rad), Max: fmtF(26.0 * deg2rad)},
 					Output:  "fcs/rudder-pos-rad",
-				},
-			},
-		},
-		{
-			Name: "Flaps",
-			Components: []JSBSimFCSComponent{
-				{
-					XMLName: xml.Name{Local: "pure_gain"},
-					Name:    "fcs/flap-schedule-deg",
-					Input:   "fcs/flap-cmd-norm",
-					Gain:    fmt.Sprintf("%.2f", math.Max(15.0, landFlapDeg)),
-					Clipto:  &JSBSimClip{Min: "0.0", Max: "40.0"},
-					Output:  "fcs/flap-pos-deg",
 				},
 			},
 		},
@@ -331,6 +374,7 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 		{
 			Name: "LIFT",
 			Functions: []JSBSimAeroFunction{
+				aeroTerm("aero/force/Lift_zero", "Zero-alpha lift", []string{"aero/qbar-psf", "metrics/Sw-sqft"}, fmtF(a.CL0)),
 				aeroTerm("aero/force/Lift_alpha", "Lift due to alpha", []string{"aero/qbar-psf", "metrics/Sw-sqft", "aero/alpha-rad"}, fmtF(a.CLa)),
 				aeroTerm("aero/force/Lift_elevator", "Lift due to elevator", []string{"aero/qbar-psf", "metrics/Sw-sqft", "fcs/elevator-pos-rad"}, fmtF(a.CLde)),
 				aeroTerm("aero/force/Lift_flaps", "Lift increment due to flaps", []string{"aero/qbar-psf", "metrics/Sw-sqft", "fcs/flap-pos-deg"}, fmtF(a.CLdf*deg2rad)),
@@ -362,9 +406,11 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 		{
 			Name: "PITCH",
 			Functions: []JSBSimAeroFunction{
+				aeroTerm("aero/moment/Pitch_zero", "Zero-alpha pitching moment", []string{"aero/qbar-psf", "metrics/Sw-sqft", "metrics/cbarw-ft"}, fmtF(a.Cm0)),
 				aeroTerm("aero/moment/Pitch_alpha", "Static longitudinal stability", []string{"aero/qbar-psf", "metrics/Sw-sqft", "metrics/cbarw-ft", "aero/alpha-rad"}, fmtF(a.Cma)),
 				aeroTerm("aero/moment/Pitch_damp", "Pitch rate damping", []string{"aero/qbar-psf", "metrics/Sw-sqft", "metrics/cbarw-ft", "aero/ci2vel", "velocities/q-aero-rad_sec"}, fmtF(a.Cmq)),
 				aeroTerm("aero/moment/Pitch_elevator", "Elevator pitch authority", []string{"aero/qbar-psf", "metrics/Sw-sqft", "metrics/cbarw-ft", "fcs/elevator-pos-rad"}, fmtF(a.Cmde)),
+				aeroTerm("aero/moment/Pitch_flaps", "Flap pitching moment increment", []string{"aero/qbar-psf", "metrics/Sw-sqft", "metrics/cbarw-ft", "fcs/flap-pos-deg"}, fmtF(a.Cmdf*deg2rad)),
 			},
 		},
 		{
@@ -430,5 +476,30 @@ func aeroTerm(name, desc string, props []string, coeff string) JSBSimAeroFunctio
 			Properties: props,
 			Values:     []string{coeff},
 		},
+	}
+}
+
+func buildJSBSimQFeelTable(qf flightfcs.QFeelLaw) *JSBSimFCSTable {
+	const paPerPsf = 47.88025898
+	qCorner := qf.QCornerPa
+	if qCorner <= 0 || math.IsNaN(qCorner) || math.IsInf(qCorner, 0) {
+		qCorner = 1800.0
+	}
+	multipliers := [...]float64{0.0, 1.0, 1.5, 2.5, 4.0, 8.0, 16.0}
+	var sb strings.Builder
+	sb.WriteByte('\n')
+	for _, mult := range multipliers {
+		qPa := mult * qCorner
+		qPsf := qPa / paPerPsf
+		scale := qf.Evaluate(qPa)
+		sb.WriteString(fmt.Sprintf("              %9.3f  %.5f\n", qPsf, scale))
+	}
+	sb.WriteString("            ")
+	return &JSBSimFCSTable{
+		IndependentVar: JSBSimFCSTableVar{
+			Lookup: "row",
+			Value:  "aero/qbar-psf",
+		},
+		TableData: sb.String(),
 	}
 }

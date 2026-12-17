@@ -10,6 +10,8 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +20,13 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	flightexport "github.com/NullPunktsystems/Aperture/pkg/flight/export"
 	flightfcs "github.com/NullPunktsystems/Aperture/pkg/flight/fcs"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -369,4 +375,153 @@ func TestWave6Seams_ManifestsAsyncCommandsAndDarkDaylightPanels(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWave6Seams_ConcurrentPhaseBookMassScalingAndUISync(t *testing.T) {
+	evalgate.Reset()
+	t.Cleanup(evalgate.Reset)
+	evalgate.SetStatus(makeWave6ProStatus(t))
+
+	s := newWave6TestShell(t)
+	ctx := context.Background()
+	cmd := flightfcs.CommandVector{Roll: 0.35, Pitch: 0.15, Throttle: 0.65}
+
+	// 1. Mass & inertia honesty across <25 kg light UAV and heavy transport (B747).
+	uav := &model.AircraftModel{
+		Meta: model.AircraftMetadata{Name: "Wave6-10kg-UAV"},
+		Ref:  model.ReferenceGeom{SRef: 0.85, BRef: 2.60, CRef: 0.34},
+		MassItems: []model.MassItem{
+			{ID: "uav_airframe", Name: "Airframe & Avionics", Category: "structure", MassKg: 6.5},
+			{ID: "uav_battery", Name: "Battery Pack", Category: "propulsion", MassKg: 2.5},
+		},
+		Geometry: model.GeometryTree{
+			Wings: []model.WingSpec{{
+				ID:        "uav_wing",
+				Role:      "main_wing",
+				Symmetric: true,
+				Sections: []model.WingSection{
+					{SpanY: 0.0, Chord: 0.40, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
+					{SpanY: 1.30, Chord: 0.26, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
+				},
+			}},
+		},
+	}
+	s.ctrl.SetHardwareLayout(&hardware.HardwareLayout{})
+	if err := s.ctrl.SetModel(uav); err != nil {
+		t.Fatalf("SetModel(uav): %v", err)
+	}
+	uavRes, err := s.ctrl.EvaluateWave6PhaseCoupled(ctx, flightfcs.PhaseCruise, 1.0, cmd, 0)
+	if err != nil {
+		t.Fatalf("EvaluateWave6PhaseCoupled(uav): %v", err)
+	}
+	if uavRes.CoupledMassKg <= 0 || uavRes.CoupledMassKg >= 25.0 {
+		t.Fatalf("expected <25 kg UAV coupled mass, got %.2f kg", uavRes.CoupledMassKg)
+	}
+	if uavRes.CoupledInertia[0] >= 50.0 {
+		t.Fatalf("expected UAV-scale roll inertia Ixx < 50 kg*m^2, got %.2f", uavRes.CoupledInertia[0])
+	}
+	uavSA, err := s.ctrl.EvaluateWave6SafetyAndAcoustics(ctx)
+	if err != nil || uavSA == nil {
+		t.Fatalf("EvaluateWave6SafetyAndAcoustics(uav): %v", err)
+	}
+
+	b747, err := refdata.Ref2B747()
+	if err != nil {
+		t.Fatalf("Ref2B747: %v", err)
+	}
+	if err := s.ctrl.SetModel(b747); err != nil {
+		t.Fatalf("SetModel(b747): %v", err)
+	}
+	b747TO, err := s.ctrl.EvaluateWave6PhaseCoupled(ctx, flightfcs.PhaseTakeoff, 1.0, cmd, 0)
+	if err != nil {
+		t.Fatalf("EvaluateWave6PhaseCoupled(b747 takeoff): %v", err)
+	}
+	b747CR, err := s.ctrl.EvaluateWave6PhaseCoupled(ctx, flightfcs.PhaseCruise, 1.0, cmd, 0)
+	if err != nil {
+		t.Fatalf("EvaluateWave6PhaseCoupled(b747 cruise): %v", err)
+	}
+	if b747CR.CoupledMassKg < 150000.0 || b747CR.CoupledInertia[0] < 1e6 {
+		t.Fatalf("expected heavy-transport mass/inertia scale on B747, got mass=%.1f Ixx=%.1f",
+			b747CR.CoupledMassKg, b747CR.CoupledInertia[0])
+	}
+	if math.Abs(b747CR.CoupledInertia[0]-b747TO.CoupledInertia[0]) < 1.0 {
+		t.Fatalf("expected nonzero sweep/gear inertia delta between Takeoff (%.1f) and Cruise (%.1f)",
+			b747TO.CoupledInertia[0], b747CR.CoupledInertia[0])
+	}
+
+	// 2. UI -> Controller sync for FCSMixerPanel and CompositesPanel.
+	fcsPanel, ok := s.registry["fcs_mixer"].(*panels.FCSMixerPanel)
+	if !ok || fcsPanel == nil {
+		t.Fatal("fcs_mixer panel missing or wrong type")
+	}
+	customMix := fcsPanel.Mixer
+	customMix.ARI.KARI = 0.57
+	customMix.QFeel.QCornerPa = 4200.0
+	fcsPanel.SetMixerConfig(customMix)
+	if got := s.ctrl.Wave6MixerConfig(); math.Abs(got.ARI.KARI-0.57) > 1e-9 || math.Abs(got.QFeel.QCornerPa-4200.0) > 1e-9 {
+		t.Fatalf("FCSMixerPanel edits did not sync to Controller: %+v", got)
+	}
+	jsbRaw, _, err := s.ctrl.ExportWave6AutopilotConfig("jsbsim")
+	if err != nil {
+		t.Fatalf("ExportWave6AutopilotConfig(jsbsim): %v", err)
+	}
+	if !strings.Contains(string(jsbRaw), "QCorner=4200 Pa") || !strings.Contains(string(jsbRaw), "0.57000") {
+		t.Fatalf("JSBSim export did not reflect synced FCSMixerPanel settings:\n%s", string(jsbRaw))
+	}
+
+	compPanel, ok := s.registry["composites"].(*panels.CompositesPanel)
+	if !ok || compPanel == nil {
+		t.Fatal("composites panel missing or wrong type")
+	}
+	baseExport, err := s.ctrl.ExportWave6CompositePlyBook("main_wing_upper_skin", nil, 0)
+	if err != nil {
+		t.Fatalf("baseline ExportWave6CompositePlyBook: %v", err)
+	}
+	compPanel.AddPly(30)
+	compPanel.AddPly(-30)
+	editedExport, err := s.ctrl.ExportWave6CompositePlyBook("main_wing_upper_skin", nil, 0)
+	if err != nil {
+		t.Fatalf("edited ExportWave6CompositePlyBook: %v", err)
+	}
+	if editedExport.CutTable.TotalPlies <= baseExport.CutTable.TotalPlies {
+		t.Fatalf("expected edited CompositesPanel ply count (%d) > baseline (%d)",
+			editedExport.CutTable.TotalPlies, baseExport.CutTable.TotalPlies)
+	}
+
+	// 3. Concurrent -race stress: FCSMixerPanel.Layout on UI goroutine while background
+	// RunWave6PhaseCoupledAsync and ExportWave6AutopilotConfig run simultaneously.
+	th := theme.New()
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		phases := flightfcs.CanonicalPhases
+		for i := 0; i < 16; i++ {
+			done := make(chan struct{})
+			s.ctrl.RunWave6PhaseCoupledAsync(phases[i%len(phases)], float64(i%5)*0.25, cmd, func(_ *app.Wave6PhaseCoupledSummary, _ error) {
+				close(done)
+			})
+			<-done
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 16; i++ {
+			_, _, _ = s.ctrl.ExportWave6AutopilotConfig("jsbsim")
+		}
+	}()
+	var ops op.Ops
+	var router input.Router
+	for i := 0; i < 32; i++ {
+		fcsPanel.SetFlightPhaseIdx(i % 4)
+		ops.Reset()
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Point{X: 800, Y: 640}),
+		}
+		_ = fcsPanel.Layout(gtx, th)
+	}
+	wg.Wait()
 }

@@ -3,6 +3,7 @@ package fcs
 import (
 	"errors"
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -243,4 +244,34 @@ func TestFiniteValueGuards(t *testing.T) {
 	if _, err := EvaluateMixer(cfg, CommandVector{}, FlightCondition{DynamicPressurePa: math.Inf(-1)}, nil); !errors.Is(err, ErrNonFinite) {
 		t.Fatalf("expected ErrNonFinite on -Inf DynamicPressurePa, got %v", err)
 	}
+}
+
+func TestPhaseBookConcurrentRaceSafety(t *testing.T) {
+	t.Parallel()
+
+	pb := DefaultPhaseBook()
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := 0; i < 64; i++ {
+				id := CanonicalPhases[(worker+i)%len(CanonicalPhases)]
+				next := CanonicalPhases[(worker+i+1)%len(CanonicalPhases)]
+				_ = pb.SwitchTo(id, 1.5)
+				_, _ = pb.StepTransition(0.25)
+				_ = pb.SetTransitionProgress(id, next, float64(i%5)*0.25)
+				_, _ = pb.CurrentBlended()
+				_ = pb.ListPhases()
+				_ = pb.ActivePhaseID()
+				_ = pb.TransitionProgress()
+				cp := pb.Clone()
+				if cp == nil || len(cp.ListPhases()) < 4 {
+					t.Errorf("unexpected PhaseBook.Clone() result")
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }

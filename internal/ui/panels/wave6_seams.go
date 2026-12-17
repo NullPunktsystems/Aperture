@@ -38,12 +38,14 @@ func RegisterWave6Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 		return
 	}
 	fcsPanel := NewFCSMixerPanel(ctrl)
+	compPanel := NewCompositesPanel(ctrl)
 	if ctrl != nil {
 		fcsPanel.Phases = ctrl.Wave6PhaseBook()
 		fcsPanel.Mixer = ctrl.Wave6MixerConfig()
+		ctrl.SetWave6Laminate("main_wing", compPanel.Laminate())
 	}
 	reg["high_lift"] = NewHighLiftPanel(ctrl)
 	reg["kinematics"] = NewKinematicsPanel()
 	reg["fcs_mixer"] = fcsPanel
-	reg["composites"] = NewCompositesPanel(ctrl)
+	reg["composites"] = compPanel
 }

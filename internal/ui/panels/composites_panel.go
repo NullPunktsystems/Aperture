@@ -120,52 +120,13 @@ func (p *CompositesPanel) activeMaterialID() string {
 	return compMatIDs[p.matIdx]
 }
 
-func (p *CompositesPanel) resetQuasiIsotropic() {
-	matID := p.activeMaterialID()
-	p.plies = []composites.PlyLayer{
-		{MaterialID: matID, AngleDeg: 0},
-		{MaterialID: matID, AngleDeg: 45},
-		{MaterialID: matID, AngleDeg: -45},
-		{MaterialID: matID, AngleDeg: 90},
-	}
-	p.lamDirty = true
-}
-
-// AddPly appends a ply with the active lamina material and fiber angle (deg).
-func (p *CompositesPanel) AddPly(angleDeg float64) {
-	p.ensureInit()
-	if len(p.plies) >= 64 {
-		return
-	}
-	p.plies = append(p.plies, composites.PlyLayer{
-		MaterialID: p.activeMaterialID(),
-		AngleDeg:   angleDeg,
-	})
-	p.lamDirty = true
-}
-
-// PopPly removes the last editable ply while keeping at least 1 lamina in the stack.
-func (p *CompositesPanel) PopPly() {
-	p.ensureInit()
-	if len(p.plies) <= 1 {
-		return
-	}
-	p.plies = p.plies[:len(p.plies)-1]
-	p.lamDirty = true
-}
-
-// SetSymmetric sets whether the layup mirrors symmetrically about the mid-plane.
-func (p *CompositesPanel) SetSymmetric(sym bool) {
-	p.ensureInit()
-	if p.symmetric != sym {
-		p.symmetric = sym
-		p.lamDirty = true
+func (p *CompositesPanel) syncLaminateToController() {
+	if p.ctrl != nil && len(p.plies) > 0 {
+		p.ctrl.SetWave6Laminate("main_wing", p.snapshotLaminate())
 	}
 }
 
-// Laminate returns a snapshot of the panel's current composite Laminate specification.
-func (p *CompositesPanel) Laminate() composites.Laminate {
-	p.ensureInit()
+func (p *CompositesPanel) snapshotLaminate() composites.Laminate {
 	var core *composites.SandwichCoreLayer
 	if p.coreIdx > 0 && p.coreIdx < len(compCoreIDs) {
 		core = &composites.SandwichCoreLayer{
@@ -182,6 +143,59 @@ func (p *CompositesPanel) Laminate() composites.Laminate {
 		Symmetric: p.symmetric,
 		Core:      core,
 	}
+}
+
+func (p *CompositesPanel) resetQuasiIsotropic() {
+	matID := p.activeMaterialID()
+	p.plies = []composites.PlyLayer{
+		{MaterialID: matID, AngleDeg: 0},
+		{MaterialID: matID, AngleDeg: 45},
+		{MaterialID: matID, AngleDeg: -45},
+		{MaterialID: matID, AngleDeg: 90},
+	}
+	p.lamDirty = true
+	p.syncLaminateToController()
+}
+
+// AddPly appends a ply with the active lamina material and fiber angle (deg).
+func (p *CompositesPanel) AddPly(angleDeg float64) {
+	p.ensureInit()
+	if len(p.plies) >= 64 {
+		return
+	}
+	p.plies = append(p.plies, composites.PlyLayer{
+		MaterialID: p.activeMaterialID(),
+		AngleDeg:   angleDeg,
+	})
+	p.lamDirty = true
+	p.syncLaminateToController()
+}
+
+// PopPly removes the last editable ply while keeping at least 1 lamina in the stack.
+func (p *CompositesPanel) PopPly() {
+	p.ensureInit()
+	if len(p.plies) <= 1 {
+		return
+	}
+	p.plies = p.plies[:len(p.plies)-1]
+	p.lamDirty = true
+	p.syncLaminateToController()
+}
+
+// SetSymmetric sets whether the layup mirrors symmetrically about the mid-plane.
+func (p *CompositesPanel) SetSymmetric(sym bool) {
+	p.ensureInit()
+	if p.symmetric != sym {
+		p.symmetric = sym
+		p.lamDirty = true
+		p.syncLaminateToController()
+	}
+}
+
+// Laminate returns a snapshot of the panel's current composite Laminate specification.
+func (p *CompositesPanel) Laminate() composites.Laminate {
+	p.ensureInit()
+	return p.snapshotLaminate()
 }
 
 // ExportTDPPlyBook generates the ASME Y14.5 / ISO 128 TDP PlyBook and 2D flat
@@ -227,6 +241,7 @@ func (p *CompositesPanel) snapshotModel() *model.AircraftModel {
 func (p *CompositesPanel) refreshCalculations() {
 	if p.lamDirty {
 		lam := p.Laminate()
+		p.syncLaminateToController()
 		if clt, err := composites.EvaluateCLT(lam); err == nil {
 			p.lamCache = clt
 		}
@@ -476,6 +491,7 @@ func (p *CompositesPanel) layoutStackEditorCard(gtx layout.Context, th *theme.Th
 							p.plies[i].MaterialID = matID
 						}
 						p.lamDirty = true
+						p.syncLaminateToController()
 					})
 				})
 			}),
@@ -493,6 +509,7 @@ func (p *CompositesPanel) layoutStackEditorCard(gtx layout.Context, th *theme.Th
 					}, func(idx int) {
 						p.coreIdx = idx
 						p.lamDirty = true
+						p.syncLaminateToController()
 					})
 				})
 			}),
@@ -564,6 +581,7 @@ func (p *CompositesPanel) layoutStackEditorCard(gtx layout.Context, th *theme.Th
 				if ev.Changed {
 					p.coreThickMM = ev.Value
 					p.lamDirty = true
+					p.syncLaminateToController()
 				}
 				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(layout.Context) layout.Dimensions { return dims })
 			}),

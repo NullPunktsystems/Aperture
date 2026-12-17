@@ -148,6 +148,41 @@ func TestPX4ArduPilotAndJSBSimSchemaValidation(t *testing.T) {
 	if len(parsed.Aerodynamics.Axes) != 6 {
 		t.Fatalf("expected 6 <aerodynamics> axes (LIFT, DRAG, SIDE, ROLL, PITCH, YAW), got %d", len(parsed.Aerodynamics.Axes))
 	}
+
+	// Verify multi-input <summer> wiring, <scheduled_gain> Q-feel qbar tables, and zero/flap aero functions.
+	var foundElevSum, foundRudSum, foundQFeel bool
+	for _, ch := range parsed.FlightControl.Channels {
+		for _, comp := range ch.Components {
+			if comp.XMLName.Local == "summer" && comp.Output == "fcs/elevator-pos-rad" && len(comp.Inputs) == 2 {
+				foundElevSum = comp.Inputs[0] == "fcs/elevator-stick-rad" && comp.Inputs[1] == "fcs/flap-pitch-comp-rad"
+			}
+			if comp.XMLName.Local == "summer" && comp.Output == "fcs/rudder-pos-rad" && len(comp.Inputs) == 2 {
+				foundRudSum = comp.Inputs[0] == "fcs/rudder-pedal-rad" && comp.Inputs[1] == "fcs/ari-feedforward-rad"
+			}
+			if comp.XMLName.Local == "scheduled_gain" && comp.Table != nil && comp.Table.IndependentVar.Value == "aero/qbar-psf" {
+				foundQFeel = true
+			}
+		}
+	}
+	if !foundElevSum || !foundRudSum || !foundQFeel {
+		t.Fatalf("missing JSBSim FCS wiring: elevSum=%v rudSum=%v qFeel=%v\nXML:\n%s",
+			foundElevSum, foundRudSum, foundQFeel, string(jsbRaw))
+	}
+	aeroFnSet := make(map[string]bool)
+	for _, ax := range parsed.Aerodynamics.Axes {
+		for _, fn := range ax.Functions {
+			aeroFnSet[fn.Name] = true
+		}
+	}
+	for _, wantFn := range []string{
+		"aero/force/Lift_zero",
+		"aero/moment/Pitch_zero",
+		"aero/moment/Pitch_flaps",
+	} {
+		if !aeroFnSet[wantFn] {
+			t.Errorf("JSBSim <aerodynamics> missing function %q", wantFn)
+		}
+	}
 }
 
 func TestEvalgateLockedVsUnlockedExportEnforcement(t *testing.T) {

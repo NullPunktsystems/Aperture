@@ -142,10 +142,30 @@ func evaluateWave6KinematicsAndDucted(
 	m *model.AircraftModel,
 	sched flightfcs.PhaseSchedule,
 	cmd flightfcs.CommandVector,
-) (geomkin.MechanismState, geomkin.PropulsorWrench, ducted.DuctedFanResult, ducted.CoaxialResult, error) {
+	airframeMassKg float64,
+) (geomkin.MechanismState, geomkin.MechanismState, geomkin.PropulsorWrench, ducted.DuctedFanResult, ducted.CoaxialResult, error) {
 	ws := primaryWingSpecForWave6(m)
 	sweepMin, sweepMax := 15.0, 42.0
 	sweepNorm := clampWave6((sched.WingSweepDeg-sweepMin)/(sweepMax-sweepMin), 0, 1)
+	if airframeMassKg <= 0 {
+		airframeMassKg = 946.0
+	}
+	massScale := airframeMassKg / 946.0
+	bRef := 11.0
+	if m != nil && m.Ref.BRef > 0.2 {
+		bRef = m.Ref.BRef
+	}
+	gScale := clampWave6(bRef/11.0, 0.08, 10.0)
+	mkBody := func(id string, bind geomkin.WingRegionBinding, refMass, x, y, z, lx, ly, lz float64) geomkin.RigidMassBody {
+		bm := math.Max(1e-3, refMass*massScale)
+		return geomkin.RigidMassBody{
+			ID:           id,
+			Binding:      bind,
+			MassKg:       bm,
+			LocalCG:      math3d.Vec3{X: ws.OriginCAD.X + (x-2.5)*gScale, Y: y * gScale, Z: ws.OriginCAD.Z + z*gScale},
+			LocalInertia: geomkin.BoxLocalInertia(bm, lx*gScale, ly*gScale, lz*gScale),
+		}
+	}
 
 	asm := geomkin.MechanismAssembly{
 		Sweep: geomkin.VariableSweepConfig{
@@ -154,53 +174,27 @@ func evaluateWave6KinematicsAndDucted(
 			SweepMinDeg:   sweepMin,
 			SweepMaxDeg:   sweepMax,
 			RestSweepDeg:  sweepMin,
-			PivotRightCAD: math3d.Vec3{X: ws.OriginCAD.X + 0.5, Y: 0.65, Z: ws.OriginCAD.Z},
+			PivotRightCAD: math3d.Vec3{X: ws.OriginCAD.X + 0.5*gScale, Y: 0.65 * gScale, Z: ws.OriginCAD.Z},
 		},
 		WingFold: geomkin.WingFoldConfig{
 			Enabled:             true,
 			Symmetric:           true,
 			FoldSpanEta:         0.62,
 			MaxFoldAngleDeg:     90.0,
-			HingeOriginRightCAD: math3d.Vec3{X: ws.OriginCAD.X + 0.8, Y: 3.2, Z: ws.OriginCAD.Z},
+			HingeOriginRightCAD: math3d.Vec3{X: ws.OriginCAD.X + 0.8*gScale, Y: 3.2 * gScale, Z: ws.OriginCAD.Z},
 		},
 		MassBodies: []geomkin.RigidMassBody{
-			{
-				ID:           "airframe_core",
-				Binding:      geomkin.BindFixedAirframe,
-				MassKg:       680.0,
-				LocalCG:      math3d.Vec3{X: 2.8, Y: 0, Z: 0.05},
-				LocalInertia: geomkin.BoxLocalInertia(680.0, 7.2, 1.3, 1.2),
-			},
-			{
-				ID:           "wing_in_r",
-				Binding:      geomkin.BindWingInboardRight,
-				MassKg:       85.0,
-				LocalCG:      math3d.Vec3{X: 2.7, Y: 1.6, Z: 0.12},
-				LocalInertia: geomkin.BoxLocalInertia(85.0, 1.5, 2.0, 0.22),
-			},
-			{
-				ID:           "wing_in_l",
-				Binding:      geomkin.BindWingInboardLeft,
-				MassKg:       85.0,
-				LocalCG:      math3d.Vec3{X: 2.7, Y: -1.6, Z: 0.12},
-				LocalInertia: geomkin.BoxLocalInertia(85.0, 1.5, 2.0, 0.22),
-			},
-			{
-				ID:           "wing_out_r",
-				Binding:      geomkin.BindWingOutboardRight,
-				MassKg:       48.0,
-				LocalCG:      math3d.Vec3{X: 3.1, Y: 4.1, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(48.0, 1.1, 2.3, 0.16),
-			},
-			{
-				ID:           "wing_out_l",
-				Binding:      geomkin.BindWingOutboardLeft,
-				MassKg:       48.0,
-				LocalCG:      math3d.Vec3{X: 3.1, Y: -4.1, Z: 0.15},
-				LocalInertia: geomkin.BoxLocalInertia(48.0, 1.1, 2.3, 0.16),
-			},
+			mkBody("airframe_core", geomkin.BindFixedAirframe, 680.0, 2.8, 0, 0.05, 7.2, 1.3, 1.2),
+			mkBody("wing_in_r", geomkin.BindWingInboardRight, 85.0, 2.7, 1.6, 0.12, 1.5, 2.0, 0.22),
+			mkBody("wing_in_l", geomkin.BindWingInboardLeft, 85.0, 2.7, -1.6, 0.12, 1.5, 2.0, 0.22),
+			mkBody("wing_out_r", geomkin.BindWingOutboardRight, 48.0, 3.1, 4.1, 0.15, 1.1, 2.3, 0.16),
+			mkBody("wing_out_l", geomkin.BindWingOutboardLeft, 48.0, 3.1, -4.1, 0.15, 1.1, 2.3, 0.16),
 		},
 		WingSpec: &ws,
+	}
+	mechRest, err := geomkin.EvaluateMechanismState(asm, geomkin.MechanismInputs{})
+	if err != nil {
+		return geomkin.MechanismState{}, geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
 	}
 	mech, err := geomkin.EvaluateMechanismState(asm, geomkin.MechanismInputs{
 		SweepNorm:    sweepNorm,
@@ -208,7 +202,7 @@ func evaluateWave6KinematicsAndDucted(
 		PropFoldNorm: 0.0,
 	})
 	if err != nil {
-		return geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
+		return geomkin.MechanismState{}, geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
 	}
 
 	shroud := ducted.ShroudGeometry{
@@ -229,7 +223,7 @@ func evaluateWave6KinematicsAndDucted(
 		ShaftPowerW: 58000.0 * thrFrac,
 	})
 	if err != nil {
-		return geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
+		return geomkin.MechanismState{}, geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
 	}
 
 	vCoax := math.Max(0, sched.RefSpeedMS)
@@ -253,7 +247,7 @@ func evaluateWave6KinematicsAndDucted(
 	}
 	_, coaxRes, err := ducted.SolveTorqueBalancedCoaxial(coaxCfg, vCoax, rho)
 	if err != nil {
-		return geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
+		return geomkin.MechanismState{}, geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
 	}
 
 	propulsor := geomkin.VectoringPropulsor{
@@ -272,13 +266,22 @@ func evaluateWave6KinematicsAndDucted(
 		GimbalYawDeg:   clampWave6(cmd.Yaw*5.0, -12, 12),
 	}, mech.TotalCGCAD)
 	if err != nil {
-		return geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
+		return geomkin.MechanismState{}, geomkin.MechanismState{}, geomkin.PropulsorWrench{}, ducted.DuctedFanResult{}, ducted.CoaxialResult{}, err
 	}
-	return mech, wrench, edfRes, coaxRes, nil
+	return mech, mechRest, wrench, edfRes, coaxRes, nil
 }
 
-func buildWave6GearConfigForModel(m *model.AircraftModel, cgCAD math3d.Vec3) gear.GearSystemConfig {
+func buildWave6GearConfigForModel(m *model.AircraftModel, cgCAD math3d.Vec3, airframeMassKg float64) gear.GearSystemConfig {
 	cfg := gear.DefaultTricycleConfig()
+	if airframeMassKg > 0 {
+		for i := range cfg.Assemblies {
+			if cfg.Assemblies[i].Role == gear.RoleNose {
+				cfg.Assemblies[i].MassKg = math.Max(0.02, 0.008*airframeMassKg)
+			} else {
+				cfg.Assemblies[i].MassKg = math.Max(0.04, 0.016*airframeMassKg)
+			}
+		}
+	}
 	if !cgCAD.IsFinite() || cgCAD.NormSq() < 1e-9 {
 		return cfg
 	}
@@ -287,14 +290,14 @@ func buildWave6GearConfigForModel(m *model.AircraftModel, cgCAD math3d.Vec3) gea
 	bRef := 11.0
 	cRef := 1.5
 	if m != nil {
-		if m.Ref.BRef > 1.0 {
+		if m.Ref.BRef > 0.2 {
 			bRef = m.Ref.BRef
 		}
-		if m.Ref.CRef > 0.2 {
+		if m.Ref.CRef > 0.05 {
 			cRef = m.Ref.CRef
 		}
 	}
-	trackHalf := math.Max(1.15, 0.14*bRef)
+	trackHalf := math.Max(0.15, 0.14*bRef)
 	for i := range cfg.Assemblies {
 		a := &cfg.Assemblies[i]
 		switch a.Role {
@@ -353,8 +356,11 @@ func (c *Controller) EvaluateWave6GearAndGroundHandling(fillFrac float64) (*Wave
 		FuelFraction: ff,
 	})
 	cg := rollup.SAWE.CGCAD
-	massKg := math.Max(rollup.SAWE.TotalMassKg, 80.0)
-	gearCfg := buildWave6GearConfigForModel(m, cg)
+	massKg := rollup.SAWE.TotalMassKg
+	if massKg <= 0 {
+		massKg = 946.0
+	}
+	gearCfg := buildWave6GearConfigForModel(m, cg, massKg)
 
 	gm, err := gear.BuildGearMesh(gearCfg, 1.0)
 	if err != nil {
@@ -388,7 +394,10 @@ func (c *Controller) EvaluateWave6GearAndGroundHandling(fillFrac float64) (*Wave
 	pitot := intake.DefaultPitotIntake()
 	sduct := intake.DefaultSDuctSpec()
 	noz := intake.DefaultConvergentNozzle()
-	sRef := math.Max(m.Ref.SRef, 12.0)
+	sRef := m.Ref.SRef
+	if sRef <= 0 {
+		sRef = 12.0
+	}
 	instDrag, err := propulsion_drag.EvaluateInstallationDrag(propulsion_drag.InstallationDragInput{
 		Mach:             0.25,
 		SRefM2:           sRef,
@@ -529,11 +538,26 @@ func (c *Controller) EvaluateWave6CompositesAndTanks(
 		}
 	}
 
-	dryMass := math.Max(rollup.SAWE.DryMassKg, 120.0)
+	dryMass := rollup.SAWE.DryMassKg
+	if dryMass <= 0 {
+		dryMass = 120.0
+	}
+	dryIxx := rollup.SAWE.IxxKgM2
+	if dryIxx <= 0 {
+		dryIxx = 20.0
+	}
+	dryIyy := rollup.SAWE.IyyKgM2
+	if dryIyy <= 0 {
+		dryIyy = 25.0
+	}
+	dryIzz := rollup.SAWE.IzzKgM2
+	if dryIzz <= 0 {
+		dryIzz = 35.0
+	}
 	dryI := math3d.Mat3{
-		math.Max(rollup.SAWE.IxxKgM2, 20.0), 0, rollup.SAWE.IxzKgM2,
-		0, math.Max(rollup.SAWE.IyyKgM2, 25.0), 0,
-		rollup.SAWE.IxzKgM2, 0, math.Max(rollup.SAWE.IzzKgM2, 35.0),
+		dryIxx, 0, rollup.SAWE.IxzKgM2,
+		0, dryIyy, 0,
+		rollup.SAWE.IxzKgM2, 0, dryIzz,
 	}
 	burnRes, err := tanks.EvaluateBurnCurve(volTanks, tanks.BurnSequenceOptions{
 		Attitude:     tanks.AttitudeDeg{PitchDeg: clampWave6(pitchDeg, -30, 30)},
@@ -582,9 +606,18 @@ func (c *Controller) EvaluateWave6SafetyAndAcoustics(ctx context.Context) (*Wave
 		OML:          mass.OMLMassOptions{IncludeDefaultAutoShell: true},
 		FuelFraction: 1.0,
 	})
-	massKg := math.Max(rollup.SAWE.TotalMassKg, 950.0)
-	sRef := math.Max(m.Ref.SRef, 16.2)
-	bRef := math.Max(m.Ref.BRef, 11.0)
+	massKg := rollup.SAWE.TotalMassKg
+	if massKg <= 0 {
+		massKg = 950.0
+	}
+	sRef := m.Ref.SRef
+	if sRef <= 0 {
+		sRef = 16.2
+	}
+	bRef := m.Ref.BRef
+	if bRef <= 0 {
+		bRef = 11.0
+	}
 
 	// 1. Mirror-VLM Ground Effect (#178).
 	var igeComp *groundeffect.Comparison
@@ -612,16 +645,20 @@ func (c *Controller) EvaluateWave6SafetyAndAcoustics(ctx context.Context) (*Wave
 	}
 
 	// 2. One-Engine-Inoperative V_MC (#179).
-	yArm := math.Max(1.8, 0.22*bRef)
-	thrustPerEng := math.Max(3200.0, massKg*9.80665*0.22)
+	yArm := math.Max(0.15, 0.22*bRef)
+	thrustPerEng := math.Max(1.0, massKg*9.80665*0.24)
+	propDiamM := clampWave6(0.16*bRef, 0.24, 3.60)
+	if len(m.Propulsion) > 0 && m.Propulsion[0].PropDiamM > 0.1 {
+		propDiamM = m.Propulsion[0].PropDiamM
+	}
 	oeiCfg := oei.Config{
 		MassKg:         massKg,
 		SRefM2:         sRef,
 		BRefM:          bRef,
 		AirDensityKgM3: 1.225,
 		Engines: []oei.EngineSpec{
-			{ID: "eng_left", Type: oei.PropulsorPropeller, LateralYM: -yArm, MaxTakeoffThrustN: thrustPerEng, DiameterM: 1.85},
-			{ID: "eng_right", Type: oei.PropulsorPropeller, LateralYM: yArm, MaxTakeoffThrustN: thrustPerEng, DiameterM: 1.85},
+			{ID: "eng_left", Type: oei.PropulsorPropeller, LateralYM: -yArm, MaxTakeoffThrustN: thrustPerEng, DiameterM: propDiamM},
+			{ID: "eng_right", Type: oei.PropulsorPropeller, LateralYM: yArm, MaxTakeoffThrustN: thrustPerEng, DiameterM: propDiamM},
 		},
 		FailedEngineIndex: 0,
 		FailureMode:       oei.InopWindmilling,
@@ -681,13 +718,15 @@ func (c *Controller) EvaluateWave6SafetyAndAcoustics(ctx context.Context) (*Wave
 	}
 
 	// 4. Propeller & Rotor Acoustic Estimation (#181).
+	tipSpeed := 190.0
+	rpm := clampWave6((tipSpeed*60.0)/(math.Pi*propDiamM), 900.0, 9500.0)
 	rotorCfg := acoustics.RotorConfig{
 		ID:             "main_prop",
 		NumBlades:      3,
-		DiameterM:      1.85,
-		RPM:            2400.0,
-		ThrustN:        2200.0,
-		ShaftPowerW:    115000.0,
+		DiameterM:      propDiamM,
+		RPM:            rpm,
+		ThrustN:        thrustPerEng,
+		ShaftPowerW:    math.Max(120.0, thrustPerEng*35.0),
 		FlightSpeedMPS: 58.0,
 		HubCAD:         math3d.Vec3{X: 0.2, Y: 0, Z: 0.0},
 	}

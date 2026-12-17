@@ -9,6 +9,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // PhaseID uniquely identifies a canonical or user-defined flight phase.
@@ -267,8 +268,10 @@ func BlendPhases(from, to PhaseSchedule, progress float64) (PhaseSchedule, error
 }
 
 // PhaseBook manages canonical and custom flight phases and tracks smooth
-// timed transitions between active phases.
+// timed transitions between active phases. All methods are safe for concurrent
+// reads and mutations across UI, solver, and export goroutines.
 type PhaseBook struct {
+	mu              sync.RWMutex
 	schedules       map[PhaseID]PhaseSchedule
 	order           []PhaseID
 	fromID          PhaseID
@@ -276,6 +279,31 @@ type PhaseBook struct {
 	transientOrigin *PhaseSchedule
 	progress        float64
 	durationSec     float64
+}
+
+// Clone returns an isolated deep copy of pb with its own mutex.
+func (pb *PhaseBook) Clone() *PhaseBook {
+	if pb == nil {
+		return nil
+	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
+	cp := &PhaseBook{
+		schedules:   make(map[PhaseID]PhaseSchedule, len(pb.schedules)),
+		order:       append([]PhaseID(nil), pb.order...),
+		fromID:      pb.fromID,
+		targetID:    pb.targetID,
+		progress:    pb.progress,
+		durationSec: pb.durationSec,
+	}
+	for k, v := range pb.schedules {
+		cp.schedules[k] = v
+	}
+	if pb.transientOrigin != nil {
+		orig := *pb.transientOrigin
+		cp.transientOrigin = &orig
+	}
+	return cp
 }
 
 // DefaultPhaseBook returns a PhaseBook pre-populated with civil aerospace
@@ -410,6 +438,8 @@ func (pb *PhaseBook) UpsertPhase(s PhaseSchedule) error {
 	if !isCanonical {
 		s.Custom = true
 	}
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
 	if pb.schedules == nil {
 		pb.schedules = make(map[PhaseID]PhaseSchedule)
 	}
@@ -430,6 +460,8 @@ func (pb *PhaseBook) Phase(id PhaseID) (PhaseSchedule, bool) {
 	if pb == nil {
 		return PhaseSchedule{}, false
 	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
 	s, ok := pb.schedules[id]
 	return s, ok
 }
@@ -446,7 +478,12 @@ func (pb *PhaseBook) LookupTrim(id PhaseID) (TrimTarget, error) {
 // ListPhases returns all registered PhaseSchedules in registration order
 // (canonical phases first, followed by custom phases sorted deterministically).
 func (pb *PhaseBook) ListPhases() []PhaseSchedule {
-	if pb == nil || len(pb.schedules) == 0 {
+	if pb == nil {
+		return nil
+	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
+	if len(pb.schedules) == 0 {
 		return nil
 	}
 	out := make([]PhaseSchedule, 0, len(pb.schedules))
@@ -477,6 +514,8 @@ func (pb *PhaseBook) ActivePhaseID() PhaseID {
 	if pb == nil {
 		return PhaseCruise
 	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
 	return pb.targetID
 }
 
@@ -485,6 +524,8 @@ func (pb *PhaseBook) TransitionProgress() float64 {
 	if pb == nil {
 		return 1.0
 	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
 	return pb.progress
 }
 
@@ -497,6 +538,8 @@ func (pb *PhaseBook) SwitchTo(targetID PhaseID, durationSec float64) error {
 	if err := checkFinite("duration_sec", durationSec); err != nil {
 		return err
 	}
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
 	if _, ok := pb.schedules[targetID]; !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownPhase, targetID)
 	}
@@ -511,7 +554,7 @@ func (pb *PhaseBook) SwitchTo(targetID PhaseID, durationSec float64) error {
 	// Snapshot the current phase as fromID if a previous transition finished,
 	// or rebase cleanly from the current blended state when retargeting mid-transition.
 	if pb.progress < 1.0 {
-		if cur, err := pb.CurrentBlended(); err == nil {
+		if cur, err := pb.currentBlendedLocked(); err == nil {
 			cur.ID = pb.targetID
 			pb.transientOrigin = &cur
 		}
@@ -534,6 +577,8 @@ func (pb *PhaseBook) SetTransitionProgress(fromID, toID PhaseID, progress float6
 	if err := checkFinite("progress", progress); err != nil {
 		return err
 	}
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
 	if _, ok := pb.schedules[fromID]; !ok {
 		return fmt.Errorf("%w: %q", ErrUnknownPhase, fromID)
 	}
@@ -559,6 +604,8 @@ func (pb *PhaseBook) StepTransition(dtSec float64) (PhaseSchedule, error) {
 	if dtSec < 0 {
 		return PhaseSchedule{}, fmt.Errorf("%w: negative dt_sec %.4f", ErrInvalidPhase, dtSec)
 	}
+	pb.mu.Lock()
+	defer pb.mu.Unlock()
 	if pb.progress < 1.0 {
 		if pb.durationSec <= 0 {
 			pb.progress = 1.0
@@ -570,7 +617,7 @@ func (pb *PhaseBook) StepTransition(dtSec float64) (PhaseSchedule, error) {
 			pb.fromID = pb.targetID
 		}
 	}
-	return pb.CurrentBlended()
+	return pb.currentBlendedLocked()
 }
 
 // CurrentBlended evaluates the instantaneous blended PhaseSchedule.
@@ -578,6 +625,12 @@ func (pb *PhaseBook) CurrentBlended() (PhaseSchedule, error) {
 	if pb == nil {
 		return PhaseSchedule{}, errors.New("flight/fcs: nil PhaseBook")
 	}
+	pb.mu.RLock()
+	defer pb.mu.RUnlock()
+	return pb.currentBlendedLocked()
+}
+
+func (pb *PhaseBook) currentBlendedLocked() (PhaseSchedule, error) {
 	to, okTo := pb.schedules[pb.targetID]
 	if !okTo {
 		return PhaseSchedule{}, fmt.Errorf("%w: %q", ErrUnknownPhase, pb.targetID)

@@ -155,10 +155,24 @@ func (p *FCSMixerPanel) resolveAircraftModel() *model.AircraftModel {
 	return ref
 }
 
+// SetMixerConfig updates the panel's mixer configuration and syncs it to Controller.
+func (p *FCSMixerPanel) SetMixerConfig(cfg flightfcs.MixerConfig) {
+	p.ensureInit()
+	p.Mixer = cfg
+	p.syncMixerToController()
+}
+
+func (p *FCSMixerPanel) syncMixerToController() {
+	if p.ctrl != nil {
+		_ = p.ctrl.SetWave6MixerConfig(p.Mixer)
+	}
+}
+
 // TriggerExport runs one of "px4", "ardupilot", or "jsbsim", storing the
 // generated payload (and writing to p.ExportDir when configured).
 func (p *FCSMixerPanel) TriggerExport(target string) error {
 	p.ensureInit()
+	p.syncMixerToController()
 	ac := p.resolveAircraftModel()
 	in, err := flightexport.BuildExportInputFromModel(ac, &p.Mixer, p.Phases)
 	if err != nil {
@@ -349,6 +363,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.Mixer.AileronDifferential = ev.Value
+					p.syncMixerToController()
 				}
 				return dims
 			},
@@ -362,6 +377,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.setFullFlapCompDeg(ev.Value)
+					p.syncMixerToController()
 				}
 				return dims
 			},
@@ -375,6 +391,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.Mixer.ARI.KARI = ev.Value
+					p.syncMixerToController()
 				}
 				return dims
 			},
@@ -388,6 +405,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.Mixer.QFeel.QCornerPa = ev.Value
+					p.syncMixerToController()
 				}
 				return dims
 			},
@@ -401,6 +419,7 @@ func (p *FCSMixerPanel) buildSections(
 				)
 				if ev.Changed {
 					p.Mixer.QFeel.Exponent = ev.Value
+					p.syncMixerToController()
 				}
 				return dims
 			},

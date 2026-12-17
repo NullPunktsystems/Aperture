@@ -186,12 +186,67 @@ func (c *Controller) Wave6Snapshot() Wave6StateSnapshot {
 	return out
 }
 
-// Wave6PhaseBook returns a pointer to the controller's flight-phase schedule book.
+// Wave6PhaseBook returns a thread-safe clone of the controller's flight-phase schedule book.
 func (c *Controller) Wave6PhaseBook() *flightfcs.PhaseBook {
 	if c == nil {
 		return flightfcs.DefaultPhaseBook()
 	}
-	return c.wave6State().phases
+	st := c.wave6State()
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.phases.Clone()
+}
+
+// Wave6Laminate returns a copy of the stored composite laminate for componentKey (defaulting to "main_wing").
+func (c *Controller) Wave6Laminate(componentKey string) (composites.Laminate, bool) {
+	if c == nil {
+		return composites.Laminate{}, false
+	}
+	if componentKey == "" {
+		componentKey = "main_wing"
+	}
+	st := c.wave6State()
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	lam, ok := st.laminates[componentKey]
+	return cloneWave6Laminate(lam), ok
+}
+
+// SetWave6Laminate updates the active composite laminate for componentKey (mirroring "main_wing"/"wing")
+// so OML mass rollups and ASME Y14.5 TDP ply-book exports reflect live UI layup edits.
+func (c *Controller) SetWave6Laminate(componentKey string, lam composites.Laminate) {
+	if c == nil || len(lam.Plies) == 0 {
+		return
+	}
+	if componentKey == "" {
+		componentKey = "main_wing"
+	}
+	cp := cloneWave6Laminate(lam)
+	st := c.wave6State()
+	st.mu.Lock()
+	if st.laminates == nil {
+		st.laminates = make(map[string]composites.Laminate, 4)
+	}
+	st.laminates[componentKey] = cp
+	if componentKey == "main_wing" || componentKey == "wing" {
+		st.laminates["main_wing"] = cp
+		st.laminates["wing"] = cp
+	}
+	st.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+func cloneWave6Laminate(lam composites.Laminate) composites.Laminate {
+	cp := lam
+	if len(lam.Plies) > 0 {
+		cp.Plies = make([]composites.PlyLayer, len(lam.Plies))
+		copy(cp.Plies, lam.Plies)
+	}
+	if lam.Core != nil {
+		coreCopy := *lam.Core
+		cp.Core = &coreCopy
+	}
+	return cp
 }
 
 // Wave6MixerConfig returns a copy of the controller's active dynamic control mixer.
@@ -367,38 +422,67 @@ func (c *Controller) EvaluateWave6PhaseCoupled(
 		return nil, err
 	}
 
-	// 2. Blob F2: 3D Kinematics (Variable-Sweep, Wing-Fold, Tilt/TVC) + Ducted/Coaxial Propulsion.
-	mechState, tiltWrench, edfRes, coaxRes, err := evaluateWave6KinematicsAndDucted(m, sched, cmd)
-	if err != nil {
-		return nil, err
-	}
-
-	// 3. Blob F4 & F5: Gear Retraction Mass/CG/Inertia Shift + Installation Drag + Composite OML Mass.
+	// 2. Blob F5 & F2: Composite OML Mass Rollup + Scaled 3D Kinematics (Variable-Sweep, Wing-Fold, Tilt/TVC) + Ducted/Coaxial.
 	omlOpts := composites.ApplyToOMLMassOptions(mass.OMLMassOptions{IncludeDefaultAutoShell: true}, lams)
 	rollup := mass.BuildUnifiedMassRollup(m, hw, mass.RollupOptions{
 		OML:          omlOpts,
 		FuelFraction: 1.0,
 	})
-	baseMassKg := math.Max(rollup.SAWE.TotalMassKg, mechState.TotalMassKg)
-	baseCG := rollup.SAWE.CGCAD
-	if baseCG.NormSq() < 1e-9 {
-		baseCG = mechState.TotalCGCAD
+	baseMassKg := rollup.SAWE.TotalMassKg
+	if baseMassKg <= 0 {
+		for _, mi := range m.MassItems {
+			baseMassKg += mi.MassKg + mi.FuelMassKg
+		}
 	}
-	gearCfg := buildWave6GearConfigForModel(m, baseCG)
-	deployFrac := sched.EffectiveGearFrac()
-	baseInertia := math3d.Mat3{
-		math.Max(rollup.SAWE.IxxKgM2, 10.0), 0, rollup.SAWE.IxzKgM2,
-		0, math.Max(rollup.SAWE.IyyKgM2, 15.0), 0,
-		rollup.SAWE.IxzKgM2, 0, math.Max(rollup.SAWE.IzzKgM2, 20.0),
+	if baseMassKg <= 0 {
+		baseMassKg = 946.0
 	}
-	gearShift, err := gear.ComputeRetractionMassShift(gearCfg, math.Max(baseMassKg, 50.0), baseCG, baseInertia)
+	mechState, mechRestState, tiltWrench, edfRes, coaxRes, err := evaluateWave6KinematicsAndDucted(m, sched, cmd, baseMassKg)
 	if err != nil {
 		return nil, err
 	}
 
-	sRef := math.Max(wingCfg.SRef, 1.0)
-	bRef := math.Max(wingCfg.Span, 2.0)
-	cRef := math.Max(m.Ref.CRef, sRef/bRef)
+	// 3. Blob F4: Gear Retraction Mass/CG/Inertia Shift + Propulsion Installation Drag.
+	baseCG := rollup.SAWE.CGCAD
+	if baseCG.NormSq() < 1e-9 {
+		baseCG = mechState.TotalCGCAD
+	}
+	gearCfg := buildWave6GearConfigForModel(m, baseCG, baseMassKg)
+	deployFrac := sched.EffectiveGearFrac()
+	ixx := rollup.SAWE.IxxKgM2
+	if ixx <= 0 {
+		ixx = math.Max(1e-3, mechRestState.TotalInertia[0])
+	}
+	iyy := rollup.SAWE.IyyKgM2
+	if iyy <= 0 {
+		iyy = math.Max(1e-3, mechRestState.TotalInertia[4])
+	}
+	izz := rollup.SAWE.IzzKgM2
+	if izz <= 0 {
+		izz = math.Max(1e-3, mechRestState.TotalInertia[8])
+	}
+	baseInertia := math3d.Mat3{
+		ixx, 0, rollup.SAWE.IxzKgM2,
+		0, iyy, 0,
+		rollup.SAWE.IxzKgM2, 0, izz,
+	}
+	gearShift, err := gear.ComputeRetractionMassShift(gearCfg, math.Max(baseMassKg, 0.1), baseCG, baseInertia)
+	if err != nil {
+		return nil, err
+	}
+
+	sRef := wingCfg.SRef
+	if sRef <= 0 {
+		sRef = 1.0
+	}
+	bRef := wingCfg.Span
+	if bRef <= 0 {
+		bRef = 2.0
+	}
+	cRef := m.Ref.CRef
+	if cRef <= 0 {
+		cRef = sRef / bRef
+	}
 	rho := flightfcs.ISADensityKgM3(sched.RefAltitudeM)
 	aSound := 340.29 * math.Sqrt(math.Max(0.6, rho/1.225))
 	mach := math.Max(0.06, math.Min(0.82, math.Max(sched.RefSpeedMS, 20.0)/aSound))
@@ -474,13 +558,13 @@ func (c *Controller) EvaluateWave6PhaseCoupled(
 	coupledI := gearShift.DeployedInertiaCG.Add(
 		gearShift.InertiaDeltaCG.Scale(1.0 - deployFrac),
 	)
-	// Blend variable-sweep/fold delta inertia from MechanismState.
-	dSweepI := mechState.TotalInertia
-	if dSweepI[0] > 0 && dSweepI[4] > 0 && dSweepI[8] > 0 {
-		coupledI[0] = math.Max(10.0, 0.5*(coupledI[0]+dSweepI[0]))
-		coupledI[4] = math.Max(10.0, 0.5*(coupledI[4]+dSweepI[4]))
-		coupledI[8] = math.Max(15.0, 0.5*(coupledI[8]+dSweepI[8]))
-	}
+	// Add scaled variable-sweep/fold inertia delta mech(sweepNorm) - mech(0) onto coupledI.
+	deltaSweepI := mechState.TotalInertia.Add(mechRestState.TotalInertia.Scale(-1.0))
+	coupledI = coupledI.Add(deltaSweepI)
+	minDiag := math.Max(1e-3, 1e-4*coupledMass)
+	coupledI[0] = math.Max(minDiag, coupledI[0])
+	coupledI[4] = math.Max(minDiag, coupledI[4])
+	coupledI[8] = math.Max(minDiag, coupledI[8])
 
 	cla := wingCfg.CleanCLAlphaPerRad
 	if cla <= 0 {
@@ -653,6 +737,8 @@ func (c *Controller) ExportWave6CompositePlyBook(
 		&composites.SandwichCoreLayer{MaterialID: "CORE_NOMEX_HRH10_48", ThicknessMM: 6.0})
 	if lam != nil {
 		useLam = *lam
+	} else if stored, ok := c.Wave6Laminate("main_wing"); ok && len(stored.Plies) > 0 {
+		useLam = stored
 	}
 	if partID == "" {
 		partID = "main_wing_upper_skin"
