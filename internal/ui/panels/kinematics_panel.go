@@ -76,7 +76,11 @@ type KinematicsPanel struct {
 	diffuserSlider    widget.Float
 	tipGapSlider      widget.Float
 	coaxSpacingSlider widget.Float
-	balanceTorqueBtn  widget.Clickable
+	balanceTorqueBtn widget.Clickable
+	togShow3D        widget.Clickable
+
+	OnSceneDirty   func()
+	showKin3D      bool
 
 	// Live AircraftModel bindings (zero hardcoded dummy structs)
 	hasWing        bool
@@ -108,6 +112,33 @@ func NewKinematicsPanel(ctrl *app.Controller) *KinematicsPanel {
 	p := &KinematicsPanel{ctrl: ctrl}
 	p.ensureInit()
 	return p
+}
+
+// SetOnSceneDirty registers the Stage 2 viewport scene-rebuild callback.
+func (p *KinematicsPanel) SetOnSceneDirty(fn func()) {
+	if p == nil {
+		return
+	}
+	p.OnSceneDirty = fn
+}
+
+// ShowKinematics reports whether the 3D kinematics overlay (#164-#167) is active.
+func (p *KinematicsPanel) ShowKinematics() bool {
+	if p == nil {
+		return false
+	}
+	return p.showKin3D
+}
+
+// SetShowKinematics toggles the 3D kinematics overlay (#164-#167) and notifies OnSceneDirty.
+func (p *KinematicsPanel) SetShowKinematics(on bool) {
+	if p == nil {
+		return
+	}
+	p.showKin3D = on
+	if p.OnSceneDirty != nil {
+		p.OnSceneDirty()
+	}
 }
 
 func (p *KinematicsPanel) ensureInit() {
@@ -400,6 +431,9 @@ func (p *KinematicsPanel) recompute() {
 	}
 
 	p.dirty = false
+	if p.inited && p.OnSceneDirty != nil {
+		p.OnSceneDirty()
+	}
 }
 
 // Layout renders the KinematicsPanel using Gongjang-core industrial UI primitives.
@@ -446,6 +480,14 @@ func (p *KinematicsPanel) layoutPresetHeader(gtx layout.Context, th *theme.Theme
 						}
 					},
 				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					on := p.ShowKinematics()
+					return components.ToolButton(gtx, th, &p.togShow3D, "3D Kinematics Overlay", on, func() {
+						p.SetShowKinematics(!on)
+					})
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if p.evalErr == "" {

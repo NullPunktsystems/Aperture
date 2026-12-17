@@ -19,8 +19,11 @@ type Wave56SceneHooks struct {
 	KarmanFairingMesh func() *scene.MeshBuffer
 	KarmanPanelMesh   func() *coremesh.PanelMesh
 	L3CpOverlay       func(primary *scene.MeshBuffer) *scene.AeroOverlay
+	L3CpUpdatedAt     func() int64
 	DiffGhostMesh     func() *scene.MeshBuffer
 	DiffGhostModel    func() *model.AircraftModel
+	ShowControlMesh   func() bool
+	ShowKinematics    func() bool
 	ShowFOVCones      func() bool
 	ShowLandingGear   func() bool
 	ShowIntakes       func() bool
@@ -107,6 +110,7 @@ type wave56OverlayCacheKey struct {
 	ctrlRev      uint64
 	panelRev     uint64
 	w5UpdatedNs  int64
+	l3UpdatedNs  int64
 	toggles      scene.Wave56OverlayToggles
 }
 
@@ -119,6 +123,7 @@ type viewportWave56State struct {
 	cacheKey    wave56OverlayCacheKey
 	cachedScene *scene.Scene
 	hadOverlay  bool
+	hasL3Cp     bool
 }
 
 var viewportWave56Store sync.Map // map[*ViewportPanel]*viewportWave56State
@@ -227,6 +232,12 @@ func (p *ViewportPanel) effectiveWave56Toggles(w5ShowWake bool) (scene.Wave56Ove
 	if w5ShowWake {
 		t.ShowWakeStreamlines = true
 	}
+	if hooks.ShowControlMesh != nil && hooks.ShowControlMesh() {
+		t.ShowControlMesh = true
+	}
+	if hooks.ShowKinematics != nil && hooks.ShowKinematics() {
+		t.ShowKinematics = true
+	}
 	if hooks.ShowFOVCones != nil && hooks.ShowFOVCones() {
 		t.ShowFOVCones = true
 	}
@@ -285,12 +296,18 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 
 	if !toggles.AnyActive() {
 		st.mu.Lock()
-		changed := st.hadOverlay
+		changed := st.hadOverlay || st.hasL3Cp
 		st.hadOverlay = false
+		st.hasL3Cp = false
 		st.cacheValid = false
 		st.cachedScene = nil
 		st.mu.Unlock()
 		return base, changed
+	}
+
+	var l3UpdatedNs int64
+	if toggles.ShowL3CpOverlay && hooks.L3CpUpdatedAt != nil {
+		l3UpdatedNs = hooks.L3CpUpdatedAt()
 	}
 
 	key := wave56OverlayCacheKey{
@@ -299,6 +316,7 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 		ctrlRev:      ctrlRev,
 		panelRev:     panelRev,
 		w5UpdatedNs:  w5.UpdatedAt.UnixNano(),
+		l3UpdatedNs:  l3UpdatedNs,
 		toggles:      toggles,
 	}
 
@@ -319,9 +337,23 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 	st.cachedScene = composed
 	st.cacheValid = true
 	st.hadOverlay = !ov.IsEmpty()
+	st.hasL3Cp = toggles.ShowL3CpOverlay && ov.Aero != nil
 	st.mu.Unlock()
 
 	return composed, true
+}
+
+// hasActiveWave56L3Cp reports whether the currently composed viewport scene
+// carries an active L3 surface Cp contour overlay (#124), with zero allocations.
+func (p *ViewportPanel) hasActiveWave56L3Cp() bool {
+	st := getViewportWave56State(p)
+	if st == nil {
+		return false
+	}
+	st.mu.RLock()
+	on := st.hasL3Cp
+	st.mu.RUnlock()
+	return on
 }
 
 func (p *ViewportPanel) collectWave56OverlayInput(

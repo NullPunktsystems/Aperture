@@ -214,6 +214,42 @@ func (p *IDEPropertyGridPanel) SetShowL3CpOverlay(show bool) {
 	p.notifySceneDirty()
 }
 
+// ShowKarmanFairings reports whether Karman fairing 3D meshes are enabled and populated (zero allocations).
+func (p *IDEPropertyGridPanel) ShowKarmanFairings() bool {
+	if p == nil {
+		return false
+	}
+	p.w8.mu.RLock()
+	on := p.w8.showKarmanFairing && len(p.w8.fairingMeshes) > 0
+	p.w8.mu.RUnlock()
+	return on
+}
+
+// ShowL3CpOverlay reports whether the 3D L3 surface Cp contour overlay (#124)
+// is toggled on and has a solved Cp field ready to render, with zero allocations.
+func (p *IDEPropertyGridPanel) ShowL3CpOverlay() bool {
+	if p == nil || p.ctrl == nil {
+		return false
+	}
+	p.w8.mu.RLock()
+	show := p.w8.showL3CpOverlay
+	p.w8.mu.RUnlock()
+	if !show {
+		return false
+	}
+	snap := p.ctrl.L3PanelSnapshot()
+	return snap.Result != nil && snap.Result.Mesh != nil && snap.Result.Solution != nil && len(snap.Result.Solution.Cp) > 0
+}
+
+// L3CpUpdatedAt returns the latest L3 panel solve timestamp in Unix nanoseconds
+// for zero-allocation viewport overlay cache invalidation.
+func (p *IDEPropertyGridPanel) L3CpUpdatedAt() int64 {
+	if p == nil || p.ctrl == nil {
+		return 0
+	}
+	return p.ctrl.L3PanelSnapshot().UpdatedAt.UnixNano()
+}
+
 // L3CpOverlay returns the 3D surface Cp mesh and scalar pressure coefficients from
 // the latest async L3 panel solve for Stage 2 Vulkan viewport contour rendering.
 func (p *IDEPropertyGridPanel) L3CpOverlay() *L3CpOverlayData {

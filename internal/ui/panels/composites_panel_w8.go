@@ -59,9 +59,11 @@ type compositesW8State struct {
 	slFusCeilZ   widget.Float
 	slTankRoll   widget.Float
 
-	envList      widget.List
-	envDelClicks map[string]*widget.Clickable
-	btnClearEnvs widget.Clickable
+	envList        widget.List
+	envDelClicks   map[string]*widget.Clickable
+	btnClearEnvs   widget.Clickable
+	togShowTanks3D widget.Clickable
+	showTanks3D    bool
 }
 
 func defaultTankBoundsConfig() TankBoundsConfig {
@@ -119,6 +121,28 @@ func (p *CompositesPanel) SetOnSceneDirty(fn func()) {
 	p.mu.Lock()
 	p.OnSceneDirty = fn
 	p.mu.Unlock()
+}
+
+// ShowWingboxTanks reports whether the 3D conformal tanks overlay (#174) is active.
+func (p *CompositesPanel) ShowWingboxTanks() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	on := p.w8.showTanks3D
+	p.mu.Unlock()
+	return on
+}
+
+// SetShowWingboxTanks toggles the 3D conformal tanks overlay (#174) and notifies OnSceneDirty.
+func (p *CompositesPanel) SetShowWingboxTanks(on bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.w8.showTanks3D = on
+	p.mu.Unlock()
+	p.notifySceneDirty()
 }
 
 func (p *CompositesPanel) notifySceneDirty() {
@@ -479,6 +503,14 @@ func (p *CompositesPanel) layoutVolumetricTanksCardW8(gtx layout.Context, th *th
 
 	return components.Card(gtx, th, "Conformal Tank Bounds & Attitude Slosh (100% -> 0%)", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					on := p.ShowWingboxTanks()
+					return components.ToolButton(gtx, th, &p.w8.togShowTanks3D, "Show 3D Conformal Tanks", on, func() {
+						p.SetShowWingboxTanks(!on)
+					})
+				})
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return components.SegmentedControl(gtx, th, tankMediumLabels, p.w8.medIdx, p.w8.medClicks[:], components.SegmentedOpts{

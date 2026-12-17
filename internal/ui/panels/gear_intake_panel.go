@@ -91,9 +91,11 @@ type GearIntakePanel struct {
 
 	scrollList    widget.List
 	dragTableList widget.List
-	btnReset      widget.Clickable
-	btnRetract    widget.Clickable
-	btnSDuctTog   widget.Clickable
+	btnReset         widget.Clickable
+	btnRetract       widget.Clickable
+	btnSDuctTog      widget.Clickable
+	togShowGear3D    widget.Clickable
+	togShowIntakes3D widget.Clickable
 
 	arrIdx     int
 	arrClicks  [4]widget.Clickable
@@ -146,9 +148,11 @@ type GearIntakePanel struct {
 	lastModelRev  model.RevisionID
 	snap          GearIntakeEvalSnapshot
 
-	evalGen     atomic.Uint64
-	busy        atomic.Bool
-	initialized bool
+	evalGen       atomic.Uint64
+	busy          atomic.Bool
+	showGear3D    atomic.Bool
+	showIntakes3D atomic.Bool
+	initialized   bool
 }
 
 // NewGearIntakePanel constructs a ready-to-render GearIntakePanel bound to ctrl
@@ -170,6 +174,34 @@ func (p *GearIntakePanel) SetOnSceneDirty(fn func()) {
 	p.mu.Lock()
 	p.OnSceneDirty = fn
 	p.mu.Unlock()
+}
+
+// ShowLandingGear reports whether the 3D landing gear overlay (#171) is active.
+func (p *GearIntakePanel) ShowLandingGear() bool {
+	return p != nil && p.showGear3D.Load()
+}
+
+// SetShowLandingGear toggles the 3D landing gear overlay (#171) and notifies OnSceneDirty.
+func (p *GearIntakePanel) SetShowLandingGear(on bool) {
+	if p == nil {
+		return
+	}
+	p.showGear3D.Store(on)
+	p.notifySceneDirty()
+}
+
+// ShowIntakes reports whether the 3D intake/S-duct/nozzle loft overlay (#172) is active.
+func (p *GearIntakePanel) ShowIntakes() bool {
+	return p != nil && p.showIntakes3D.Load()
+}
+
+// SetShowIntakes toggles the 3D intake/S-duct/nozzle loft overlay (#172) and notifies OnSceneDirty.
+func (p *GearIntakePanel) SetShowIntakes(on bool) {
+	if p == nil {
+		return
+	}
+	p.showIntakes3D.Store(on)
+	p.notifySceneDirty()
 }
 
 func (p *GearIntakePanel) notifySceneDirty() {

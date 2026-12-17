@@ -611,6 +611,10 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 	var w56Changed bool
 	renderScene, w56Changed = p.applyWave56SceneOverlays(renderScene)
+	w56HasL3Cp := p.hasActiveWave56L3Cp() && renderScene != nil && renderScene.Aero != nil
+	if w56HasL3Cp {
+		effectiveShading = swrast.ShadingColormap
+	}
 	var fComp, fSym uint32
 	fDimQ := uint16(1000)
 	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
@@ -648,7 +652,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		fxaa:            useFXAA,
 	}
 
-	if effectiveShading == swrast.ShadingColormap && renderScene != nil {
+	if effectiveShading == swrast.ShadingColormap && renderScene != nil && !w56HasL3Cp {
 		fm := GetActiveAeroFieldMesh(p.ctrl)
 		if fm == nil {
 			fm = p.ctrl.AeroFieldMesh()

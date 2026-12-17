@@ -61,6 +61,22 @@ func (p *GearIntakePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							on := p.ShowLandingGear()
+							return components.ToolButton(gtx, th, &p.togShowGear3D, "3D Gear", on, func() {
+								p.SetShowLandingGear(!on)
+							})
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							on := p.ShowIntakes()
+							return components.ToolButton(gtx, th, &p.togShowIntakes3D, "3D Intakes", on, func() {
+								p.SetShowIntakes(!on)
+							})
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return components.Button(gtx, th, &p.btnReset, "Reset", components.ButtonGhost, components.ButtonCompact, false, func() {
 							p.mu.Lock()
 							p.resetDefaultsLocked()

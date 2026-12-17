@@ -41,14 +41,26 @@ func RegisterWave8Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 		NotifyViewportWave56Dirty(ctrl)
 	}
 
-	// Connect OnSceneDirty callbacks across all Wave 8 panels.
+	// Connect OnSceneDirty callbacks across all Wave 6 & Wave 8 panels.
 	wave5Aero.OnSceneDirty = notifyDirty
 	equations.OnSceneDirty = notifyDirty
 	diffScriptMC.OnSceneDirty = notifyDirty
 	gearIntake.SetOnSceneDirty(notifyDirty)
 	safetyAcoustics.OnSceneDirty = notifyDirty
 
-	if compPanel, ok := reg["composites"].(*CompositesPanel); ok && compPanel != nil {
+	var highLiftPanel *HighLiftPanel
+	if hl, ok := reg["high_lift"].(*HighLiftPanel); ok && hl != nil {
+		highLiftPanel = hl
+		highLiftPanel.SetOnSceneDirty(notifyDirty)
+	}
+	var kinPanel *KinematicsPanel
+	if kp, ok := reg["kinematics"].(*KinematicsPanel); ok && kp != nil {
+		kinPanel = kp
+		kinPanel.SetOnSceneDirty(notifyDirty)
+	}
+	var compPanel *CompositesPanel
+	if cp, ok := reg["composites"].(*CompositesPanel); ok && cp != nil {
+		compPanel = cp
 		compPanel.SetOnSceneDirty(notifyDirty)
 	}
 	if splane, ok := reg["flight_splane"].(*SPlanePanel); ok && splane != nil {
@@ -88,7 +100,7 @@ func RegisterWave8Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 			return scene.MergeBuffers(bufs...)
 		},
 		ShowKarmanFairing: func() bool {
-			return propGrid != nil && len(propGrid.KarmanFairingMesh()) > 0
+			return propGrid != nil && propGrid.ShowKarmanFairings()
 		},
 		L3CpOverlay: func(_ *scene.MeshBuffer) *scene.AeroOverlay {
 			if propGrid == nil {
@@ -96,12 +108,14 @@ func RegisterWave8Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 			}
 			return l3OverlayDataToSceneOverlay(propGrid.L3CpOverlay())
 		},
-		ShowL3CpOverlay: func() bool {
+		L3CpUpdatedAt: func() int64 {
 			if propGrid == nil {
-				return false
+				return 0
 			}
-			ov := propGrid.L3CpOverlay()
-			return ov != nil && ov.Enabled && len(ov.Cp) > 0
+			return propGrid.L3CpUpdatedAt()
+		},
+		ShowL3CpOverlay: func() bool {
+			return propGrid != nil && propGrid.ShowL3CpOverlay()
 		},
 		DiffGhostModel: func() *model.AircraftModel {
 			if !diffScriptMC.GhostOverlayEnabled() {
@@ -111,6 +125,21 @@ func RegisterWave8Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 		},
 		ShowDiffGhost: func() bool {
 			return diffScriptMC.GhostOverlayEnabled() && diffScriptMC.GhostModel() != nil
+		},
+		ShowControlMesh: func() bool {
+			return highLiftPanel != nil && highLiftPanel.ShowControlMesh()
+		},
+		ShowKinematics: func() bool {
+			return kinPanel != nil && kinPanel.ShowKinematics()
+		},
+		ShowLandingGear: func() bool {
+			return gearIntake.ShowLandingGear()
+		},
+		ShowIntakes: func() bool {
+			return gearIntake.ShowIntakes()
+		},
+		ShowWingboxTanks: func() bool {
+			return compPanel != nil && compPanel.ShowWingboxTanks()
 		},
 		ShowFOVCones: func() bool {
 			return safetyAcoustics.ShowFOVCones()

@@ -111,6 +111,7 @@ func (s *ideShell) dispatchWave6Command(cmdID string) bool {
 
 	// Non-blocking Async Wave 6 Analyses (F1-F6)
 	case "run_wave6_highlift_clearance":
+		s.focusWave6Panel("aero", "aero", "high_lift")
 		activePhase := s.ctrl.Wave6Snapshot().ActivePhaseID
 		if activePhase == "" {
 			activePhase = flightfcs.PhaseLanding
@@ -120,6 +121,7 @@ func (s *ideShell) dispatchWave6Command(cmdID string) bool {
 				s.ctrl.LogConsole("AERO", "High-lift & hinge clearance check failed: %v", err)
 				return
 			}
+			panels.NotifyViewportWave56Dirty(s.ctrl)
 			s.ctrl.LogConsole("AERO", "High-lift & clearance solved (dCLmax=%+.3f, dCD0=%+.4f, collisions=%d)",
 				res.HighLift.DeltaCLMax, res.HighLift.DeltaCD0, res.Clearance.CollisionCount)
 		})
