@@ -1,7 +1,9 @@
 package panels
 
 import (
+	"context"
 	"image"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,4 +76,31 @@ H128W 29.0 190.0 P 0.105 0.195 AeroTech
 			}
 		}
 	}
+}
+
+func TestMissionPanel_ConcurrentRecomputeAndRefreshLivePhysicsRace(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	panel := NewMissionPanel(ctrl)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 4; i++ {
+			ctrl.RefreshLivePhysics(context.Background())
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 12; i++ {
+			panel.syncFromControllerLocked(true)
+			panel.TriggerRecompute()
+			_ = panel.Snapshot()
+		}
+	}()
+	wg.Wait()
+	panel.WaitIdle(5 * time.Second)
 }

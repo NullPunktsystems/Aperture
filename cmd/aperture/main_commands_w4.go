@@ -217,10 +217,6 @@ func (s *ideShell) startWave4ImportReferenceEnvelope(kind cadimport.EnvelopeKind
 				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Reference import failed: %v", err), 5*time.Second)
 				return
 			}
-			if pkgPanel, ok := s.registry["packaging_check"].(*panels.PackagingCheckPanel); ok && pkgPanel != nil {
-				panels.SyncReferenceEnvelopesToPackaging(s.ctrl, pkgPanel)
-				pkgPanel.TriggerAsyncEval()
-			}
 			s.ctrl.LogConsole("IMPORT", "Imported %s reference envelope %q (%d tris)", kind, env.Name, env.TriangleCnt)
 			s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Imported %s: %s", kind, env.Name), 4*time.Second)
 		})

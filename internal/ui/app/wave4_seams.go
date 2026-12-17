@@ -245,6 +245,18 @@ func (c *Controller) StartL3PanelAnalysis(cfg l3.PanelRunConfig) {
 	})
 }
 
+// LivePropSnapshot returns a mutex-protected copy of Controller.LiveProp for
+// background panels and solver triggers.
+func (c *Controller) LivePropSnapshot() LivePropState {
+	if c == nil {
+		return LivePropState{}
+	}
+	c.mu.RLock()
+	snap := c.LiveProp
+	c.mu.RUnlock()
+	return snap
+}
+
 // CancelL3PanelAnalysis cancels any in-flight L3 3D panel solver job.
 func (c *Controller) CancelL3PanelAnalysis() {
 	if c == nil {

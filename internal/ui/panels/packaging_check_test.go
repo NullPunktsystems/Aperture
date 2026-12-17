@@ -2,6 +2,7 @@ package panels
 
 import (
 	"image"
+	"sync"
 	"testing"
 	"time"
 
@@ -71,4 +72,48 @@ func TestPackagingCheckPanel_LayoutAndAsyncEval(t *testing.T) {
 			t.Errorf("tab %d returned empty dimensions %v", tab, dims.Size)
 		}
 	}
+}
+
+func TestPackagingCheckPanel_ConcurrentEnvelopesAndLayoutRace(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	p := NewPackagingCheckPanel(ctrl)
+	defer p.Cancel()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 15; i++ {
+			p.SetReferenceEnvelopes([]structlayout.ReferenceEnvelope{
+				{
+					Name:      "KeepOut",
+					Kind:      structlayout.EnvelopeKeepOut,
+					BoundsMin: math3d.Vec3{X: 1.0 + float64(i)*0.01, Y: -0.2, Z: -0.2},
+					BoundsMax: math3d.Vec3{X: 1.5 + float64(i)*0.01, Y: 0.2, Z: 0.2},
+				},
+			})
+			p.deriveGearFromModel()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		th := theme.New()
+		var ops op.Ops
+		var router input.Router
+		for i := 0; i < 15; i++ {
+			p.activeTab = i % 3
+			ops.Reset()
+			gtx := layout.Context{
+				Ops:         &ops,
+				Source:      router.Source(),
+				Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+				Constraints: layout.Exact(image.Pt(420, 720)),
+			}
+			p.Layout(gtx, th)
+		}
+	}()
+	wg.Wait()
 }

@@ -258,8 +258,8 @@ func (p *MissionPanel) syncFromControllerLocked(force bool) {
 			break
 		}
 	}
-	if p.ctrl.LiveMass.MassKg > 1.0 {
-		total := p.ctrl.LiveMass.MassKg
+	if _, massSnap := p.ctrl.LiveAeroMassSnapshot(); massSnap.MassKg > 1.0 {
+		total := massSnap.MassKg
 		p.maxPayloadKg = math.Max(1.0, math.Round(total*0.20))
 		p.maxFuelKg = math.Max(1.0, math.Round(total*0.22))
 	}
@@ -355,7 +355,8 @@ func (p *MissionPanel) TriggerRecompute() {
 		if p.ctrl.Store != nil {
 			snapModel = p.ctrl.Store.Snapshot()
 		}
-		a := p.ctrl.LiveAero
+		a, massSnap := p.ctrl.LiveAeroMassSnapshot()
+		propSnap := p.ctrl.LivePropSnapshot()
 		sRef = a.SRefM2
 		mac = a.MAC
 		cd0 = a.CD0Total
@@ -365,12 +366,12 @@ func (p *MissionPanel) TriggerRecompute() {
 				clMax = cl
 			}
 		}
-		totalMass = p.ctrl.LiveMass.MassKg
-		if p.ctrl.LiveProp.NetThrustKN > 0 {
-			slThrustN = p.ctrl.LiveProp.NetThrustKN * 1000.0
+		totalMass = massSnap.MassKg
+		if propSnap.NetThrustKN > 0 {
+			slThrustN = propSnap.NetThrustKN * 1000.0
 		}
-		if p.ctrl.LiveProp.TSFCgPerKNs > 0 {
-			tsfcKgNS = p.ctrl.LiveProp.TSFCgPerKNs * 1e-6
+		if propSnap.TSFCgPerKNs > 0 {
+			tsfcKgNS = propSnap.TSFCgPerKNs * 1e-6
 		}
 		if snapModel != nil && snapModel.Ref.BRef > 0 {
 			bRef = snapModel.Ref.BRef

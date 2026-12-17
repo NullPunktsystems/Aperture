@@ -158,8 +158,10 @@ func (p *PackagingCheckPanel) ensureInit() {
 	}
 	p.paramOpen = true
 	p.resultOpen = true
+	p.mu.Lock()
 	p.packCfg = structlayout.DefaultPackagingCheckConfig()
 	p.structCfg = structlayout.DefaultStructureLayoutConfig()
+	p.mu.Unlock()
 	p.inited = true
 	p.deriveGearFromModel()
 	p.TriggerAsyncEval()
@@ -175,12 +177,18 @@ func (p *PackagingCheckPanel) currentModel() *model.AircraftModel {
 func (p *PackagingCheckPanel) deriveGearFromModel() {
 	cur := p.currentModel()
 	if cur == nil {
-		p.gearCfg = structlayout.DeriveLandingGearConfig(nil, nil, p.ctrlCG())
+		cfg := structlayout.DeriveLandingGearConfig(nil, nil, p.ctrlCG())
+		p.mu.Lock()
+		p.gearCfg = cfg
+		p.mu.Unlock()
 		return
 	}
 	hw := p.ctrl.ActiveHardwareSnapshot()
-	p.gearCfg = structlayout.DeriveLandingGearConfig(cur, hw, p.ctrlCG())
+	cfg := structlayout.DeriveLandingGearConfig(cur, hw, p.ctrlCG())
+	p.mu.Lock()
+	p.gearCfg = cfg
 	p.gearDerivedRev = cur.Revision
+	p.mu.Unlock()
 }
 
 func (p *PackagingCheckPanel) ctrlCG() math3d.Vec3 {
@@ -205,15 +213,18 @@ func (p *PackagingCheckPanel) TriggerAsyncEval() {
 	if cur == nil {
 		return
 	}
-	if p.gearCfg.MainGearCAD.Y == 0 && p.gearCfg.AuxGearCAD.X == 0 {
+	p.mu.RLock()
+	needDerive := p.gearCfg.MainGearCAD.Y == 0 && p.gearCfg.AuxGearCAD.X == 0
+	p.mu.RUnlock()
+	if needDerive {
 		p.deriveGearFromModel()
 	}
 	hw := p.ctrl.ActiveHardwareSnapshot()
+
+	p.mu.Lock()
 	packCfg := p.packCfg
 	structCfg := p.structCfg
 	gearCfg := p.gearCfg
-
-	p.mu.Lock()
 	if p.cancelActive != nil {
 		p.cancelActive()
 	}
@@ -293,7 +304,10 @@ func (p *PackagingCheckPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	cur := p.currentModel()
 	snap := p.Snapshot()
 	if cur != nil && cur.Revision != snap.ModelRevision && !snap.Computing {
-		if p.gearDerivedRev != cur.Revision {
+		p.mu.RLock()
+		derivedRev := p.gearDerivedRev
+		p.mu.RUnlock()
+		if derivedRev != cur.Revision {
 			p.deriveGearFromModel()
 		}
 		p.TriggerAsyncEval()
@@ -331,9 +345,12 @@ func (p *PackagingCheckPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 }
 
 func (p *PackagingCheckPanel) layoutPackagingRows(th *theme.Theme, snap PackagingCheckSnapshot) []layout.Widget {
-	skinMM := p.packCfg.MinSkinClearanceM * 1000.0
-	structMM := p.packCfg.MinStructureClearanceM * 1000.0
-	itemMM := p.packCfg.MinItemClearanceM * 1000.0
+	p.mu.RLock()
+	packCfg := p.packCfg
+	p.mu.RUnlock()
+	skinMM := packCfg.MinSkinClearanceM * 1000.0
+	structMM := packCfg.MinStructureClearanceM * 1000.0
+	itemMM := packCfg.MinItemClearanceM * 1000.0
 	components.SetSliderNorm(&p.slSkinClearMM, skinMM, 0.0, 50.0)
 	components.SetSliderNorm(&p.slStructClearMM, structMM, 0.0, 50.0)
 	components.SetSliderNorm(&p.slItemClearMM, itemMM, 0.0, 50.0)
@@ -353,7 +370,9 @@ func (p *PackagingCheckPanel) layoutPackagingRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "OML Skin Margin", fmt.Sprintf("%.1f mm", skinMM), &p.slSkinClearMM, skinMM, 0.0, 50.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.packCfg.MinSkinClearanceM = ev.Value / 1000.0
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -361,7 +380,9 @@ func (p *PackagingCheckPanel) layoutPackagingRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Spar/Bulkhead Margin", fmt.Sprintf("%.1f mm", structMM), &p.slStructClearMM, structMM, 0.0, 50.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.packCfg.MinStructureClearanceM = ev.Value / 1000.0
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -369,20 +390,26 @@ func (p *PackagingCheckPanel) layoutPackagingRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Hardware Gap", fmt.Sprintf("%.1f mm", itemMM), &p.slItemClearMM, itemMM, 0.0, 50.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.packCfg.MinItemClearanceM = ev.Value / 1000.0
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return components.PropRowToggle(gtx, th, "Check Ribs & Stringers", p.packCfg.IncludeRibsAndStringers, false, &p.togRibsCheck, func() {
+				return components.PropRowToggle(gtx, th, "Check Ribs & Stringers", packCfg.IncludeRibsAndStringers, false, &p.togRibsCheck, func() {
+					p.mu.Lock()
 					p.packCfg.IncludeRibsAndStringers = !p.packCfg.IncludeRibsAndStringers
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				})
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return components.PropRowToggle(gtx, th, "Include External Items", p.packCfg.CheckExternalItems, true, &p.togExtCheck, func() {
+				return components.PropRowToggle(gtx, th, "Include External Items", packCfg.CheckExternalItems, true, &p.togExtCheck, func() {
+					p.mu.Lock()
 					p.packCfg.CheckExternalItems = !p.packCfg.CheckExternalItems
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				})
 			},
@@ -405,19 +432,19 @@ func (p *PackagingCheckPanel) layoutPackagingRows(th *theme.Theme, snap Packagin
 }
 
 func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap PackagingCheckSnapshot) []layout.Widget {
-	frontPct := p.structCfg.FrontSparFrac * 100.0
-	rearPct := p.structCfg.RearSparFrac * 100.0
-	ribPitch := p.structCfg.RibSpacingM
-	bhPitch := p.structCfg.BulkheadSpacingM
+	p.mu.RLock()
+	structCfg := p.structCfg
+	exportBusy := p.exportingDXF
+	lastExport := p.lastExportMsg
+	p.mu.RUnlock()
+	frontPct := structCfg.FrontSparFrac * 100.0
+	rearPct := structCfg.RearSparFrac * 100.0
+	ribPitch := structCfg.RibSpacingM
+	bhPitch := structCfg.BulkheadSpacingM
 	components.SetSliderNorm(&p.slFrontSparPct, frontPct, 10.0, 42.0)
 	components.SetSliderNorm(&p.slRearSparPct, rearPct, 48.0, 85.0)
 	components.SetSliderNorm(&p.slRibSpacingM, ribPitch, 0.10, 1.20)
 	components.SetSliderNorm(&p.slBulkheadPitchM, bhPitch, 0.15, 1.50)
-
-	p.mu.RLock()
-	exportBusy := p.exportingDXF
-	lastExport := p.lastExportMsg
-	p.mu.RUnlock()
 
 	var rows []layout.Widget
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
@@ -441,7 +468,9 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Front Spar (%c)", fmt.Sprintf("%.0f%%", frontPct), &p.slFrontSparPct, frontPct, 10.0, 42.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.structCfg.FrontSparFrac = ev.Value / 100.0
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -449,7 +478,9 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rear Spar (%c)", fmt.Sprintf("%.0f%%", rearPct), &p.slRearSparPct, rearPct, 48.0, 85.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.structCfg.RearSparFrac = ev.Value / 100.0
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -457,7 +488,9 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rib Spacing", fmt.Sprintf("%.2f m", ribPitch), &p.slRibSpacingM, ribPitch, 0.10, 1.20)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.structCfg.RibSpacingM = ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -465,14 +498,18 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Bulkhead Pitch", fmt.Sprintf("%.2f m", bhPitch), &p.slBulkheadPitchM, bhPitch, 0.15, 1.50)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.structCfg.BulkheadSpacingM = ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return components.PropRowToggle(gtx, th, "Lightening Holes", p.structCfg.LighteningHoles, false, &p.togLighteningHole, func() {
+				return components.PropRowToggle(gtx, th, "Lightening Holes", structCfg.LighteningHoles, false, &p.togLighteningHole, func() {
+					p.mu.Lock()
 					p.structCfg.LighteningHoles = !p.structCfg.LighteningHoles
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				})
 			},
@@ -529,19 +566,22 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 }
 
 func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCheckSnapshot) []layout.Widget {
+	p.mu.RLock()
+	gearCfg := p.gearCfg
+	p.mu.RUnlock()
 	gearLabel := "Tricycle"
-	if p.gearCfg.ConfigType == structlayout.GearTaildragger {
+	if gearCfg.ConfigType == structlayout.GearTaildragger {
 		gearLabel = "Taildragger"
 	}
-	cg := p.gearCfg.CGCAD
-	dropZ := cg.Z - p.gearCfg.MainGearCAD.Z
+	cg := gearCfg.CGCAD
+	dropZ := cg.Z - gearCfg.MainGearCAD.Z
 	if dropZ < 0.1 {
 		dropZ = 0.5
 	}
-	propDia := 2.0 * p.gearCfg.PropellerRadiusM
-	components.SetSliderNorm(&p.slMainGearX, p.gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
-	components.SetSliderNorm(&p.slMainHalfTrack, p.gearCfg.MainGearCAD.Y, 0.25, 5.0)
-	components.SetSliderNorm(&p.slAuxGearX, p.gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
+	propDia := 2.0 * gearCfg.PropellerRadiusM
+	components.SetSliderNorm(&p.slMainGearX, gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
+	components.SetSliderNorm(&p.slMainHalfTrack, gearCfg.MainGearCAD.Y, 0.25, 5.0)
+	components.SetSliderNorm(&p.slAuxGearX, gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
 	components.SetSliderNorm(&p.slGearDropZ, dropZ, 0.20, 3.50)
 	components.SetSliderNorm(&p.slPropDiamM, propDia, 0.0, 4.0)
 
@@ -559,6 +599,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 		rows = append(rows,
 			func(gtx layout.Context) layout.Dimensions {
 				return components.PropRowEnum(gtx, th, &p.gearTypeEnum, "Configuration", gearLabel, []string{"Tricycle", "Taildragger"}, false, func(sel string) {
+					p.mu.Lock()
 					if sel == "Taildragger" {
 						p.gearCfg.ConfigType = structlayout.GearTaildragger
 						if p.gearCfg.AuxGearCAD.X <= p.gearCfg.MainGearCAD.X {
@@ -572,29 +613,36 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 							p.gearCfg.AuxGearCAD.X = cg.X - 2.20
 						}
 					}
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				})
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Main Gear X", fmt.Sprintf("%.2f m", p.gearCfg.MainGearCAD.X), &p.slMainGearX, p.gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
+				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Main Gear X", fmt.Sprintf("%.2f m", gearCfg.MainGearCAD.X), &p.slMainGearX, gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.gearCfg.MainGearCAD.X = ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Half-Track Y", fmt.Sprintf("%.2f m", p.gearCfg.MainGearCAD.Y), &p.slMainHalfTrack, p.gearCfg.MainGearCAD.Y, 0.25, 5.0)
+				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Half-Track Y", fmt.Sprintf("%.2f m", gearCfg.MainGearCAD.Y), &p.slMainHalfTrack, gearCfg.MainGearCAD.Y, 0.25, 5.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.gearCfg.MainGearCAD.Y = ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Aux Gear X", fmt.Sprintf("%.2f m", p.gearCfg.AuxGearCAD.X), &p.slAuxGearX, p.gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
+				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Aux Gear X", fmt.Sprintf("%.2f m", gearCfg.AuxGearCAD.X), &p.slAuxGearX, gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.gearCfg.AuxGearCAD.X = ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -603,8 +651,10 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "CG Ground Height", fmt.Sprintf("%.2f m", dropZ), &p.slGearDropZ, dropZ, 0.20, 3.50)
 				if ev.Changed || ev.DragEnd {
 					gz := cg.Z - ev.Value
+					p.mu.Lock()
 					p.gearCfg.MainGearCAD.Z = gz
 					p.gearCfg.AuxGearCAD.Z = gz
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
@@ -612,7 +662,9 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 			func(gtx layout.Context) layout.Dimensions {
 				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Propeller Dia", fmt.Sprintf("%.2f m", propDia), &p.slPropDiamM, propDia, 0.0, 4.0)
 				if ev.Changed || ev.DragEnd {
+					p.mu.Lock()
 					p.gearCfg.PropellerRadiusM = 0.5 * ev.Value
+					p.mu.Unlock()
 					p.TriggerAsyncEval()
 				}
 				return dims
