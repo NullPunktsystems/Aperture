@@ -241,18 +241,9 @@ func GenerateStealthRCSDataset(ctx context.Context, n int, seed int64, workers i
 		rcsCfg.EdgeRAMFactor = edgeRAM
 		solver := rcs.NewSolver(pm, rcsCfg)
 
-		avgSector := func(azDegs []float64) float64 {
-			sum := 0.0
-			for _, az := range azDegs {
-				asp := solver.SolveAspect(az*math.Pi/180.0, 0.0, nil)
-				sum += math.Pow(10.0, asp.TotalDBSM/10.0)
-			}
-			return 10.0*math.Log10(math.Max(1e-12, sum/float64(len(azDegs)))) - ramAttenDB
-		}
-
-		frontal := avgSector([]float64{-30, -15, 0, 15, 30})
-		beam := avgSector([]float64{70, 90, 110})
-		rear := avgSector([]float64{150, 180, 210})
+		frontal := widebandSectorRCSDBSM(solver, len(pm.Faces), freqHz, []float64{-30, -15, 0, 15, 30}, ramAttenDB)
+		beam := widebandSectorRCSDBSM(solver, len(pm.Faces), freqHz, []float64{70, 80, 90, 100, 110}, ramAttenDB)
+		rear := widebandSectorRCSDBSM(solver, len(pm.Faces), freqHz, []float64{150, 165, 180, 195, 210}, ramAttenDB)
 
 		// Chine edge shaping reduces frontal/beam specular return
 		chineRed := clampVal((chineDeg-15.0)*0.12, 0.0, 4.5)
