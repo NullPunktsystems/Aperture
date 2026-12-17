@@ -55,5 +55,33 @@
     "extension": ".stl",
     "description": "Watertight triangulated print mesh",
     "command_id": "export_stl"
+  },
+  {
+    "id": "px4",
+    "label": "PX4 Config",
+    "extension": ".sh",
+    "description": "PX4 Control Allocation startup and surface mixer script",
+    "command_id": "export_px4"
+  },
+  {
+    "id": "ardupilot",
+    "label": "ArduPilot",
+    "extension": ".param",
+    "description": "ArduPlane / QuadPlane servo, mixer, and VTOL parameter file",
+    "command_id": "export_ardupilot"
+  },
+  {
+    "id": "jsbsim",
+    "label": "JSBSim XML",
+    "extension": ".xml",
+    "description": "JSBSim v2.0 6-DOF flight dynamics and FCS model",
+    "command_id": "export_jsbsim"
+  },
+  {
+    "id": "ply_book",
+    "label": "Ply-Book",
+    "extension": ".json",
+    "description": "ASME Y14.5 / ISO 128 composite TDP ply-book and 2D cut schedule",
+    "command_id": "export_ply_book"
   }
 ]
