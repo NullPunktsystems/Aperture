@@ -47,7 +47,7 @@ func runWithVerifyOptions(ctx context.Context, rawArgs []string, opts *license.V
 	} else {
 		evalgate.InitFromDiscovery(licPath)
 	}
-	return dispatchCLI(ctx, cliArgs, stdout, stderr)
+	return dispatchCLIWithVerifyOptions(ctx, cliArgs, opts, stdout, stderr)
 }
 
 func isBatchCLISubcommand(sub string) bool {
@@ -56,7 +56,8 @@ func isBatchCLISubcommand(sub string) bool {
 		"aero", "trim", "mission", "render", "video",
 		"mechatronics", "hwapi", "controller",
 		"blueprint", "tdp", "optimize", "export", "evo",
-		"materials", "self-check", "vv":
+		"materials", "self-check", "vv",
+		"ci-sweep", "verify-signoff":
 		return true
 	default:
 		return isResearchSubcommand(sub)
@@ -64,13 +65,34 @@ func isBatchCLISubcommand(sub string) bool {
 }
 
 func dispatchCLI(ctx context.Context, cliArgs []string, stdout, stderr io.Writer) int {
+	return dispatchCLIWithVerifyOptions(ctx, cliArgs, nil, stdout, stderr)
+}
+
+func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *license.VerifyOptions, stdout, stderr io.Writer) int {
 	sub := cliArgs[0]
 	args := cliArgs[1:]
 
+	tokenPubs := trustedPubsFromVerifyOptions(opts)
+	nowFn := nowFuncFromVerifyOptions(opts)
+	unlockedByLicense := false
+
 	if isBatchCLISubcommand(sub) {
 		if err := evalgate.CheckFeature(evalgate.FeatureBatchCLI); err != nil {
-			fmt.Fprintln(stderr, evalgate.FormatCLILockedError(sub, err))
-			return 1
+			reqScope, supportsCIToken := requiredCIScopeForSubcommand(sub)
+			tok := ""
+			if supportsCIToken {
+				tok = peekServiceTokenFromArgsOrEnv(args)
+			}
+			if !supportsCIToken || tok == "" {
+				fmt.Fprintln(stderr, evalgate.FormatCLILockedError(sub, err))
+				return 1
+			}
+			if _, tokErr := ValidateCIServiceToken(tok, reqScope, tokenPubs, nowFn()); tokErr != nil {
+				fmt.Fprintf(stderr, "aperture-cli %s: service token rejected: %v\n", sub, tokErr)
+				return 3
+			}
+		} else {
+			unlockedByLicense = true
 		}
 	}
 
@@ -405,6 +427,12 @@ func dispatchCLI(ctx context.Context, cliArgs []string, stdout, stderr io.Writer
 		fmt.Fprintln(stdout, "aperture-cli vv: running deterministic Ref-1 MDAO + DFM + geometry smoke verification...")
 		return execAndPrint(ctx, "", "c172", "blueprint_validate_dfm", map[string]any{"strict_release_gate": true}, stdout, stderr)
 
+	case "ci-sweep":
+		return runCISweepCLI(ctx, args, tokenPubs, unlockedByLicense, nowFn, stdout, stderr)
+
+	case "verify-signoff":
+		return runVerifySignOffCLI(ctx, args, tokenPubs, unlockedByLicense, nowFn, stdout, stderr)
+
 	default:
 		if handled, code := handleResearchSubcommand(ctx, sub, args, stdout, stderr); handled {
 			return code
@@ -544,5 +572,7 @@ Commands:
   plugin     Manage sandboxed User Plugins (list|inspect|scaffold|run|enable|disable)
   self-check Run end-to-end health self-check across reference aircraft and runtime environment
   vv         Run V&V smoke verification check
+  ci-sweep   Run headless deterministic CI geometry + (Mach x Alpha) VLM sweep gate (--mach, --alpha, --min-ld)
+  verify-signoff Verify Ed25519 cryptographic STEP + TDP bundle design sign-off (--step, --tdp, --sig)
 `, cliVersion, researchUsageLines())
 }
