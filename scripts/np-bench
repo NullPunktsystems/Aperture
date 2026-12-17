@@ -25,15 +25,15 @@ SUITES: dict[str, list[tuple[str, str]]] = {
         ("./internal/ui/panels", "^BenchmarkViewport"),
     ],
     "scene": [
-        ("./pkg/render/scene", "^Benchmark(Build|Rebuild|Scene|Evaluate|Normal|Edge|Mesh)"),
-        ("./pkg/geom/component", "^Benchmark(Build|Rebuild|Scene|Evaluate|Normal|Edge|Mesh)"),
-        ("./pkg/geom/mesh", "^Benchmark(Build|Rebuild|Scene|Evaluate|Normal|Edge|Mesh)"),
-        ("./internal/ui/app", "^Benchmark(Build|Rebuild|Scene|Evaluate|Normal|Edge|Mesh)"),
+        ("./pkg/render/scene", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
+        ("./pkg/geom/component", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
+        ("./pkg/geom/mesh", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
+        ("./internal/ui/app", "^Benchmark(Build|Rebuild|Scene)"),
     ],
     "aero": [
-        ("./pkg/aero/l2", "^Benchmark(VLM|Aero|L3|Morino|Polar|Live|Async)"),
-        ("./pkg/aero/geombridge", "^Benchmark(VLM|Aero|L3|Morino|Polar|Live|Async)"),
-        ("./pkg/aero/l3", "^Benchmark(VLM|Aero|L3|Morino|Polar|Live|Async)"),
+        ("./pkg/aero/l2", "^Benchmark(VLM|Aero|L3|Morino|Polar|Evaluate|Run|Live|Async)"),
+        ("./pkg/aero/geombridge", "^Benchmark(VLM|Aero|L3|Morino|Polar|Evaluate|Run|Live|Async)"),
+        ("./pkg/aero/l3", "^Benchmark(VLM|Aero|L3|Morino|Polar|Evaluate|Run|Live|Async)"),
         ("./internal/ui/app", "^Benchmark(VLM|Aero|L3|Morino|Polar|Live|Async)"),
     ],
 }
