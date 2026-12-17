@@ -401,6 +401,56 @@ func ResolveHonestCGAndNP(c *app.Controller) HonestCGNPReadout {
 	return out
 }
 
+type viewportCGNPCacheKey struct {
+	sceneVer   uint64
+	massKg     float64
+	cg         math3d.Vec3
+	hwMassKg   float64
+	hwCG       math3d.Vec3
+	clAlpha    float64
+	cmAlpha    float64
+	mac        float64
+	xnp        float64
+	rocketMode bool
+	rocketXCP  float64
+	rocketSMW  float64
+	rocketSMD  float64
+}
+
+type viewportCGNPCache struct {
+	valid   bool
+	key     viewportCGNPCacheKey
+	readout HonestCGNPReadout
+}
+
+func (p *ViewportPanel) cachedHonestCGAndNP() HonestCGNPReadout {
+	if p == nil || p.ctrl == nil {
+		return HonestCGNPReadout{}
+	}
+	aeroSt, massSt := p.ctrl.LiveAeroMassSnapshot()
+	key := viewportCGNPCacheKey{
+		sceneVer:   p.ctrl.SceneVersion(),
+		massKg:     massSt.MassKg,
+		cg:         massSt.CGCAD,
+		hwMassKg:   p.ctrl.LiveHWMass.TotalMassKg,
+		hwCG:       p.ctrl.LiveHWMass.CG,
+		clAlpha:    aeroSt.CLAlpha,
+		cmAlpha:    aeroSt.CmAlpha,
+		mac:        aeroSt.MAC,
+		xnp:        aeroSt.XNP,
+		rocketMode: aeroSt.RocketMode,
+		rocketXCP:  aeroSt.RocketXCP,
+		rocketSMW:  aeroSt.RocketStaticMarginWetCal,
+		rocketSMD:  aeroSt.RocketStaticMarginDryCal,
+	}
+	if p.ov.cgnpCache.valid && p.ov.cgnpCache.key == key {
+		return p.ov.cgnpCache.readout
+	}
+	ro := ResolveHonestCGAndNP(p.ctrl)
+	p.ov.cgnpCache = viewportCGNPCache{valid: true, key: key, readout: ro}
+	return ro
+}
+
 // drawCGNPOverlay draws projected 3D CG (Signal Orange reticle) and Neutral Point (NP)
 // or Rocket Center of Pressure (X_CP in calibers) strictly from live solver data (#85).
 func (p *ViewportPanel) drawCGNPOverlay(
@@ -410,7 +460,7 @@ func (p *ViewportPanel) drawCGNPOverlay(
 	pal cadOverlayPalette,
 	physW, physH int,
 ) {
-	ro := ResolveHonestCGAndNP(p.ctrl)
+	ro := p.cachedHonestCGAndNP()
 	if !ro.HasCG && !ro.HasNP {
 		return
 	}
