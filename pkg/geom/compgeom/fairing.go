@@ -96,6 +96,39 @@ func BuildKarmanFairing(m *model.AircraftModel, spec FairingSpec) (*FairingResul
 	return BuildKarmanFairingDirect(*wing, *fuse, spec)
 }
 
+// BuildAllKarmanFairings evaluates a slice of Karman fairing specs against m,
+// returning deterministic FairingResult entries and their flattened watertight
+// PanelMeshes for 3D scene rendering. Invalid specs are skipped and reported
+// via a joined error when any fail.
+func BuildAllKarmanFairings(m *model.AircraftModel, specs []FairingSpec) ([]*FairingResult, []*mesh.PanelMesh, error) {
+	if m == nil || len(specs) == 0 {
+		return nil, nil, nil
+	}
+	results := make([]*FairingResult, 0, len(specs))
+	meshes := make([]*mesh.PanelMesh, 0, len(specs)*2)
+	var errs []error
+	for i, sp := range specs {
+		if sp.ComponentID == 0 {
+			sp.ComponentID = uint32(900 + i)
+		}
+		if sp.SurfaceID == 0 {
+			sp.SurfaceID = uint32(900 + i*2)
+		}
+		res, err := BuildKarmanFairing(m, sp)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		results = append(results, res)
+		for _, pm := range res.Meshes {
+			if pm != nil && len(pm.Faces) > 0 {
+				meshes = append(meshes, pm)
+			}
+		}
+	}
+	return results, meshes, errors.Join(errs...)
+}
+
 // BuildKarmanFairingDirect builds a smooth C1/C2-blended Karman wing-body
 // fairing loft directly from wing and fuse specs.
 func BuildKarmanFairingDirect(wing model.WingSpec, fuse model.FuselageSpec, spec FairingSpec) (*FairingResult, error) {

@@ -71,12 +71,18 @@ func (s *ideShell) dispatchWave4Command(cmdID string) bool {
 		s.startWave4ImportRocketMotor()
 		return true
 	case "run_l3_panel":
-		s.ctrl.StartL3PanelAnalysis(l3.PanelRunConfig{
-			Mach:      0.25,
-			AlphaRad:  0.05,
-			AltitudeM: 1500,
-		})
-		s.ctrl.LogConsole("AERO", "Started L3 3D Morino panel solver")
+		if pg, ok := s.registry["ide_propgrid"].(*panels.IDEPropertyGridPanel); ok && pg != nil {
+			pg.SetShowL3CpOverlay(true)
+			pg.StartInteractiveL3Panel(0.25, 2.86, 1500, true, false)
+		} else {
+			s.ctrl.StartL3PanelAnalysis(l3.PanelRunConfig{
+				Mach:      0.25,
+				AlphaRad:  0.05,
+				AltitudeM: 1500,
+			})
+		}
+		panels.NotifyViewportWave56Dirty(s.ctrl)
+		s.ctrl.LogConsole("AERO", "Started interactive L3 3D Morino panel solver")
 		return true
 	default:
 		return false
@@ -237,6 +243,9 @@ func (s *ideShell) startWave4ImportReferenceEnvelope(kind cadimport.EnvelopeKind
 			}
 			s.ctrl.LogConsole("IMPORT", "Imported %s reference envelope %q (%d tris)", kind, env.Name, env.TriangleCnt)
 			s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Imported %s: %s", kind, env.Name), 4*time.Second)
+			toggles := panels.ControllerWave56Toggles(s.ctrl)
+			toggles.ShowEnvelopes = true
+			panels.SetControllerWave56Toggles(s.ctrl, toggles)
 		})
 	}()
 }

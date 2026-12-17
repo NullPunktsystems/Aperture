@@ -437,17 +437,17 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			Mode: "aero",
 			Root: &dock.Node{
 				ID: "root", IsSplit: true, Axis: dock.AxisHorizontal, Ratio: 0.45,
-				First:  &dock.Node{ID: "deck", Tabs: []dock.PanelID{"aero_deck", "high_lift", "airfoil_editor", "mission_perf"}},
+				First:  &dock.Node{ID: "deck", Tabs: []dock.PanelID{"aero_deck", "wave5_aero", "high_lift", "airfoil_editor", "mission_perf"}},
 				Second: &dock.Node{ID: "polars", Tabs: []dock.PanelID{"aero_polars"}},
 			},
 		},
 		"prop": {
 			Mode: "prop",
-			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics"}},
+			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics", "gear_intake"}},
 		},
 		"struct_only": {
 			Mode: "struct_only",
-			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites", "packaging_check"}},
+			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites", "packaging_check", "equations_dag"}},
 		},
 		"stealth_radar": dock.DefaultLayout("stealth_radar"),
 		"flight_fbw": {
@@ -456,7 +456,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.58,
 				First: &dock.Node{
 					ID: "top", IsSplit: true, Axis: dock.AxisHorizontal, Ratio: 0.50,
-					First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
+					First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "safety_acoustics", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
 					Second: &dock.Node{ID: "vp", Tabs: []dock.PanelID{"viewport"}},
 				},
 				Second: &dock.Node{ID: "bottom", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
@@ -464,7 +464,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		},
 		"evo": {
 			Mode: "evo",
-			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study"}},
+			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study", "diff_script_mc"}},
 		},
 		"blueprint":  dock.DefaultLayout("blueprint"),
 		"export_plm": dock.DefaultLayout("export_plm"),
@@ -667,17 +667,17 @@ func buildNarrowLayoutCache() map[string]*dock.WorkspaceLayout {
 			Mode: "aero_narrow",
 			Root: &dock.Node{
 				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
-				First:  &dock.Node{ID: "top", Tabs: []dock.PanelID{"aero_deck", "high_lift", "airfoil_editor", "mission_perf"}},
+				First:  &dock.Node{ID: "top", Tabs: []dock.PanelID{"aero_deck", "wave5_aero", "high_lift", "airfoil_editor", "mission_perf"}},
 				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"aero_polars"}},
 			},
 		},
 		"prop": {
 			Mode: "prop_narrow",
-			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics"}},
+			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics", "gear_intake"}},
 		},
 		"struct_only": {
 			Mode: "struct_narrow",
-			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites", "packaging_check"}},
+			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites", "packaging_check", "equations_dag"}},
 		},
 		"stealth_radar": {
 			Mode: "stealth_narrow",
@@ -691,13 +691,13 @@ func buildNarrowLayoutCache() map[string]*dock.WorkspaceLayout {
 			Mode: "flight_narrow",
 			Root: &dock.Node{
 				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.56,
-				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
+				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "safety_acoustics", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
 				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
 			},
 		},
 		"evo": {
 			Mode: "evo_narrow",
-			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study"}},
+			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study", "diff_script_mc"}},
 		},
 		"blueprint": {
 			Mode: "blueprint_narrow",

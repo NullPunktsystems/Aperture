@@ -233,11 +233,12 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 // Cm vs Alpha (#95), local viscous Cl_max(Re) stall onset (#97), and Rocket curves (#99).
 type AeroPolarPanel struct {
 	ctrl        *app.Controller
-	tabClicks   [7]widget.Clickable
+	tabClicks   [8]widget.Clickable
 	tabList     widget.List
 	chartStates [7]charts.State
 	overlay     polarOverlayState
 	w7          aeroPolarW7State
+	w8          *AeroStructW8SubTab
 }
 
 func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
@@ -245,9 +246,9 @@ func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	a := p.ctrl.LiveAero
-	tabs := [7]string{
+	tabs := [8]string{
 		"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab",
-		"Cm vs Alpha", "Stall Cl_max(Re)", "Rocket CN/CD/Xcp",
+		"Cm vs Alpha", "Stall Cl_max(Re)", "Rocket CN/CD/Xcp", "Slipstream/Strip",
 	}
 	p.tabList.Axis = layout.Horizontal
 
@@ -344,6 +345,12 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				return p.layoutStallOnsetTab(gtx, th)
 			case AeroPolarChartRocket:
 				return p.layoutRocketTab(gtx, th)
+			case 7:
+				if p.w8 == nil {
+					p.w8 = NewAeroStructW8SubTab()
+					p.w8.OnSceneDirty = func() { NotifyViewportWave56Dirty(p.ctrl) }
+				}
+				return p.w8.LayoutSlipstreamStrip(gtx, th, p.ctrl)
 			default:
 				return charts.LayoutInteractive(gtx, th, &p.chartStates[0], plot.PlotSpec{
 					Kind:   plot.KindLine,
@@ -544,14 +551,15 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 // SAWE Mass & CG Envelope (#77/#78/#110), and Model Health Checklist (#109).
 type StructVnPanel struct {
 	ctrl        *app.Controller
-	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health
-	tabClicks   [8]widget.Clickable
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health, 8=W5 Flutter
+	tabClicks   [9]widget.Clickable
 	tabList     widget.List
 	list        widget.List
 	chartVn     charts.State
 	chartSizing charts.State
 	materials   MaterialsLibrarySection
 	w7          structW7State
+	w8          *AeroStructW8SubTab
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -573,7 +581,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
 	}
 
-	tabs := [8]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health"}
+	tabs := [9]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter"}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -631,6 +639,12 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				return p.layoutMassCG(gtx, th)
 			case StructVnTabHealth:
 				return p.layoutModelHealth(gtx, th)
+			case 8:
+				if p.w8 == nil {
+					p.w8 = NewAeroStructW8SubTab()
+					p.w8.OnSceneDirty = func() { NotifyViewportWave56Dirty(p.ctrl) }
+				}
+				return p.w8.LayoutFlutter(gtx, th, p.ctrl)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {

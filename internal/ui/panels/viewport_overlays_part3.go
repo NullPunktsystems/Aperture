@@ -628,3 +628,21 @@ func (p *ViewportPanel) drawPipesHarnessOverlay(
 	}
 	drawCanvasTag(gtx, th, pal, "ROUTING · 28V BUS · HYD · FUEL", legX, legY, pal.signalOrange, physW, physH)
 }
+
+// drawWave56ActiveOverlaysBadge renders a single compact monochrome indicator
+// when one or more Wave 5-6 3D Vulkan overlays are active. When all toggles are
+// inactive, it returns immediately with zero ops and zero allocations.
+func (p *ViewportPanel) drawWave56ActiveOverlaysBadge(
+	gtx layout.Context,
+	th *theme.Theme,
+	pal cadOverlayPalette,
+	physW, physH, bottomReservedPx int,
+) {
+	label := p.activeWave56OverlaySummary()
+	if label == "" || physW < 360 || physH < 200 {
+		return
+	}
+	tagY := max(60, physH-bottomReservedPx-gtx.Dp(unit.Dp(34)))
+	tagX := max(12, gtx.Dp(unit.Dp(16))+p.leftInsetPx)
+	drawCanvasTag(gtx, th, pal, label, tagX, tagY, pal.steelBlue, physW, physH)
+}

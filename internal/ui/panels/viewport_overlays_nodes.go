@@ -1,6 +1,7 @@
 package panels
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,8 +15,10 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 
+	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/parenting"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -71,7 +74,79 @@ func (p *ViewportPanel) selectedComponentIDForSnap(m *model.AircraftModel) strin
 	if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
 		return m.Geometry.Wings[wIdx].ID
 	}
+	if nIdx, ok := p.ctrl.ResolveNacelleIndex(p.ctrl.SelectedComp); ok && nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+		return m.Geometry.Nacelles[nIdx].ID
+	}
 	return ""
+}
+
+// ResolveGizmoDragSnap finds the active 3D NODES snap candidate for live gizmo
+// drag or hover feedback. During an active move drag it prioritizes screen-space
+// NearestProjectedSnapNode around cursorPos, then falls back to 3D proximity to
+// gizmoPivot so off-cursor axis drags still lock onto adjacent anchor nodes.
+func ResolveGizmoDragSnap(
+	cam camera.State,
+	m *model.AircraftModel,
+	excludeCompID string,
+	cursorPos f32.Point,
+	gizmoPivot math3d.Vec3,
+	gizmoPivotValid bool,
+	draggingMove bool,
+	physW, physH int,
+) (parenting.SnapNode, float64, bool) {
+	if m == nil || physW < 2 || physH < 2 {
+		return parenting.SnapNode{}, 0, false
+	}
+	if draggingMove {
+		if target, ok := NearestProjectedSnapNode(cam, m, excludeCompID, cursorPos, physW, physH, 48.0); ok {
+			distM := 0.0
+			if gizmoPivotValid {
+				distM = target.PositionCAD.Sub(gizmoPivot).Norm()
+			}
+			return target, distM, true
+		}
+	}
+	if cursorPos.X > 0 || cursorPos.Y > 0 {
+		if target, ok := NearestProjectedSnapNode(cam, m, excludeCompID, cursorPos, physW, physH, 28.0); ok {
+			distM := 0.0
+			if gizmoPivotValid {
+				distM = target.PositionCAD.Sub(gizmoPivot).Norm()
+			}
+			return target, distM, true
+		}
+	}
+	if gizmoPivotValid {
+		nodes := parenting.GenerateSnapNodes(m)
+		if target, distM, ok := parenting.FindNearestSnapNode(nodes, gizmoPivot, excludeCompID, 1.5); ok {
+			return target, distM, true
+		}
+	}
+	return parenting.SnapNode{}, 0, false
+}
+
+// ApplySnapNodeParenting merges a new child->target attachment into the
+// controller's Wave 4 parenting list and commits it via ApplyParentingAttachments
+// so Undo/Redo history is preserved via CommitEditInteractive.
+func ApplySnapNodeParenting(ctrl *app.Controller, childID string, target parenting.SnapNode) (*parenting.ResolvedHierarchy, error) {
+	if ctrl == nil {
+		return nil, errors.New("parenting: nil controller")
+	}
+	if childID == "" || target.ComponentID == "" {
+		return nil, errors.New("parenting: child and target component IDs are required")
+	}
+	if childID == target.ComponentID {
+		return nil, errors.New("parenting: cannot attach a component to itself")
+	}
+	existing := ctrl.Wave4ParentingSpecs()
+	merged := make([]parenting.AttachmentSpec, 0, len(existing)+1)
+	for _, sp := range existing {
+		if sp.ChildID == childID {
+			continue
+		}
+		merged = append(merged, sp)
+	}
+	merged = append(merged, target.AttachmentForChild(childID))
+	return ctrl.ApplyParentingAttachments(merged)
 }
 
 // drawAttachSnapNodesOverlay renders live 3D NODES attachment snap markers
@@ -99,11 +174,16 @@ func (p *ViewportPanel) drawAttachSnapNodesOverlay(
 	}
 
 	excludeID := p.selectedComponentIDForSnap(cur)
+	draggingMove := p.gizmoAxis >= 0 && p.gizmoMode == "move"
 	var nearestID string
-	if p.ov.gizmoPivotValid {
-		if target, _, ok := parenting.FindNearestSnapNode(nodes, p.ov.gizmoPivotOrigin, excludeID, 1.5); ok {
-			nearestID = target.ID
-		}
+	var nearestDistM float64
+	if target, distM, ok := ResolveGizmoDragSnap(
+		cam, cur, excludeID, p.lastPos,
+		p.ov.gizmoPivotOrigin, p.ov.gizmoPivotValid,
+		draggingMove, physW, physH,
+	); ok {
+		nearestID = target.ID
+		nearestDistM = distM
 	}
 
 	haloCol := th.Pal.BgCanvas
@@ -152,9 +232,22 @@ func (p *ViewportPanel) drawAttachSnapNodesOverlay(
 	}
 
 	if hasActive {
+		if draggingMove && p.ov.gizmoPivotValid {
+			if pivotPt, ok := projectWorldToScreen(cam, p.ov.gizmoPivotOrigin, physW, physH); ok {
+				var tether clip.Path
+				tether.Begin(gtx.Ops)
+				tether.MoveTo(pivotPt)
+				tether.LineTo(activePt)
+				paint.FillShape(gtx.Ops, pal.signalOrange, clip.Stroke{Path: tether.End(), Width: 1.6}.Op())
+			}
+		}
+
 		tag := fmt.Sprintf("%s  U:%.2f W:%.2f", activeNode.Label, activeNode.U, activeNode.W)
 		if activeNode.AttachMode == parenting.AttachTip {
 			tag = fmt.Sprintf("%s  [TIP]", activeNode.Label)
+		}
+		if draggingMove {
+			tag = fmt.Sprintf("SNAP -> %s (%.2fm)", activeNode.Label, nearestDistM)
 		}
 		macro := op.Record(gtx.Ops)
 		ngtx := gtx

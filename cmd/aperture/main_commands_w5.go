@@ -200,6 +200,10 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 	switch cmdID {
 	// M1: 60 Hz 6-DOF Rocket Pad & Rotorcraft/eVTOL Transition
 	case "run_evtol_transition":
+		s.focusWave6Panel("aero", "aero", "wave5_aero")
+		if wp, ok := s.registry["wave5_aero"].(*panels.Wave5AeroPanel); ok && wp != nil {
+			wp.SetTab(0)
+		}
 		s.ctrl.RunRotorcraftTransitionAsync(rotorcraft.ArchTiltRotor, func(res *rotorcraft.TransitionCorridorResult, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("PROP", "eVTOL transition solve failed: %v", err)
@@ -215,19 +219,29 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 
 	// M2: Coupled Slipstream, Viscous Strip, 3D Wake & Aeroelastic Flutter
 	case "run_coupled_viscous_aero":
+		s.focusWave6Panel("aero", "aero", "wave5_aero")
+		if wp, ok := s.registry["wave5_aero"].(*panels.Wave5AeroPanel); ok && wp != nil {
+			wp.SetTab(1)
+		}
 		s.ctrl.RunWave5CoupledAeroAsync(func(res *uiapp.Wave5CoupledAeroSummary, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("AERO", "Coupled slipstream/strip/wake solve failed: %v", err)
 				return
 			}
+			panels.NotifyViewportWave56Dirty(s.ctrl)
 			s.ctrl.LogConsole("AERO", "Coupled aero solved (CL_visc=%.3f, streamlines=%d)", res.Strip.CL, len(res.Streamlines))
 		})
 		return true
 	case "toggle_wake_streamlines":
 		on := s.ctrl.ToggleWakeStreamlines()
+		panels.NotifyViewportWave56Dirty(s.ctrl)
 		s.ctrl.LogConsole("AERO", "3D wake streamlines and tip-vortex tracks: %v", on)
 		return true
 	case "run_aeroelastic_flutter":
+		s.focusWave6Panel("aero", "aero", "wave5_aero")
+		if wp, ok := s.registry["wave5_aero"].(*panels.Wave5AeroPanel); ok && wp != nil {
+			wp.SetTab(2)
+		}
 		s.ctrl.RunWave5FlutterAsync(func(res *uiapp.Wave5AeroelasticSummary, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("STRUCT", "Aeroelastic flutter solve failed: %v", err)
@@ -239,11 +253,13 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 
 	// M3: Parametric Equations DAG, 1:1 CNC/LW-PLA Nesting & Multi-Stage Rocket
 	case "eval_parametric_equations":
+		s.focusWave6Panel("struct", "struct_only", "equations_dag")
 		next, err := s.ctrl.ApplyParametricEquations(nil)
 		if err != nil {
 			s.ctrl.LogConsole("MODEL", "Parametric equations failed: %v", err)
 			return true
 		}
+		panels.NotifyViewportWave56Dirty(s.ctrl)
 		s.ctrl.LogConsole("MODEL", "Evaluated parametric equation graph -> %s", next.Revision)
 		return true
 	case "export_cnc_nesting":
@@ -253,6 +269,7 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 		s.startWave5NestingExport(true)
 		return true
 	case "run_multistage_rocket":
+		s.focusWave6Panel("aero", "aero", "mission_perf")
 		s.ctrl.RunRocketStagingAsync(nil, func(res *staging.SimulationResult, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("MISSION", "Multi-stage rocket simulation failed: %v", err)
@@ -291,6 +308,7 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 
 	// M5: Revision Diff, Batch Script, Monte Carlo Studio & Trace Avionics Bridge
 	case "compute_revision_diff":
+		s.focusWave6Panel("evo", "evo", "diff_script_mc")
 		rep, err := s.ctrl.ComputeModelRevisionDiff(context.Background(), nil)
 		if err != nil {
 			s.ctrl.LogConsole("MODEL", "Revision diff failed: %v", err)
@@ -299,6 +317,7 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 		s.ctrl.LogConsole("MODEL", "Revision diff computed (%d component changes, dMass=%+.2f kg)", len(rep.Components), rep.Deltas.DMassKg)
 		return true
 	case "run_batch_script":
+		s.focusWave6Panel("evo", "evo", "diff_script_mc")
 		s.ctrl.RunBatchScriptAsync("", func(res *script.ExecutionResult, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("SCRIPT", "Batch sweep script failed: %v", err)
@@ -308,6 +327,7 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 		})
 		return true
 	case "run_monte_carlo":
+		s.focusWave6Panel("evo", "evo", "diff_script_mc")
 		s.ctrl.RunMonteCarloDispersionAsync(64, 20260501, func(rep *montecarlo.Report, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("FLIGHT", "Monte Carlo dispersion failed: %v", err)

@@ -209,3 +209,24 @@ func TestKarmanFairingInvalidInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAllKarmanFairings(t *testing.T) {
+	m := cylinderAndWingModel(0.0)
+	valid := DefaultFairingSpec(m.Geometry.Wings[0], m.Geometry.Fuselages[0])
+	invalid := valid
+	invalid.WingID = "missing_wing"
+
+	results, meshes, err := BuildAllKarmanFairings(m, []FairingSpec{valid, invalid})
+	if err == nil {
+		t.Fatalf("expected error for invalid fairing spec")
+	}
+	if len(results) != 1 {
+		t.Fatalf("expected 1 valid fairing result, got %d", len(results))
+	}
+	if len(meshes) != 2 {
+		t.Fatalf("expected 2 bilateral meshes from valid spec, got %d", len(meshes))
+	}
+	if gotRes, gotMeshes, gotErr := BuildAllKarmanFairings(m, nil); gotErr != nil || len(gotRes) != 0 || len(gotMeshes) != 0 {
+		t.Fatalf("expected empty result for nil specs, got res=%d meshes=%d err=%v", len(gotRes), len(gotMeshes), gotErr)
+	}
+}

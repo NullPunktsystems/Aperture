@@ -82,6 +82,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"user_plugins":     NewUserPluginsPanel(ctrl),
 	}
 	RegisterWave6Panels(reg, ctrl)
+	RegisterWave8Panels(reg, ctrl)
 	return reg
 }
 

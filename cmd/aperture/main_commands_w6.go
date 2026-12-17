@@ -47,6 +47,7 @@ func (s *ideShell) switchWave6PhaseCommand(phaseID flightfcs.PhaseID, phaseIdx i
 			s.ctrl.LogConsole("FLIGHT", "Flight phase %s coupling failed: %v", phaseID, err)
 			return
 		}
+		panels.NotifyViewportWave56Dirty(s.ctrl)
 		s.ctrl.LogConsole("FLIGHT", "Switched phase -> %s (flap=%.1f deg, gear=%.0f%%, CL0=%.3f, CD0=%.4f, qScale=%.2f)",
 			res.Phase.Name, res.Phase.FlapDeflectDeg, res.GearDeployFrac*100.0,
 			res.CoupledCL0, res.CoupledCD0, res.MixerOut.QFeelScale)
@@ -72,6 +73,12 @@ func (s *ideShell) dispatchWave6Command(cmdID string) bool {
 		return true
 	case "open_composites_panel":
 		s.focusWave6Panel("struct", "struct_only", "composites")
+		return true
+	case "open_gear_intake_panel":
+		s.focusWave6Panel("prop", "prop", "gear_intake")
+		return true
+	case "open_safety_acoustics_panel":
+		s.focusWave6Panel("flight", "flight_fbw", "safety_acoustics")
 		return true
 
 	// F3 Switchable Flight Phases (#168) -> F1 + F2 + F4 + F6 + M1 6-DOF
@@ -118,31 +125,37 @@ func (s *ideShell) dispatchWave6Command(cmdID string) bool {
 		})
 		return true
 	case "run_wave6_gear_intake_drag":
+		s.focusWave6Panel("prop", "prop", "gear_intake")
 		s.ctrl.RunWave6GearGroundAsync(1.0, func(res *uiapp.Wave6GearGroundSummary, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("STRUCT", "Gear ground-handling & intake drag solve failed: %v", err)
 				return
 			}
+			panels.NotifyViewportWave56Dirty(s.ctrl)
 			s.ctrl.LogConsole("STRUCT", "Gear & intake solved (ground_pass=%v, dCD0_inst=%.4f, mesh_faces=%d)",
 				res.GroundHandling.Pass, res.InstallDrag.TotalDeltaCD0, res.MeshPanelCount)
 		})
 		return true
 	case "run_wave6_tanks_composites":
+		s.focusWave6Panel("struct", "struct_only", "composites")
 		s.ctrl.RunWave6CompositesTanksAsync(3.5, func(res *uiapp.Wave6CompositesTanksSummary, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("STRUCT", "Volumetric tank burn & CLT sizing failed: %v", err)
 				return
 			}
+			panels.NotifyViewportWave56Dirty(s.ctrl)
 			s.ctrl.LogConsole("STRUCT", "Tanks & CLT solved (tanks=%d, areal=%.0f g/m^2, TsaiWu_RF=%.2f)",
 				res.TankCount, res.CLT.ArealDensityGm2, res.Strength.MinTsaiWuRF)
 		})
 		return true
 	case "run_wave6_ige_oei_fov_acoustics":
+		s.focusWave6Panel("flight", "flight_fbw", "safety_acoustics")
 		s.ctrl.RunWave6SafetyAndAcousticsAsync(func(res *uiapp.Wave6SafetyAcousticsSummary, err error) {
 			if err != nil {
 				s.ctrl.LogConsole("FLIGHT", "Ground effect, OEI V_MC, FOV & acoustics solve failed: %v", err)
 				return
 			}
+			panels.NotifyViewportWave56Dirty(s.ctrl)
 			s.ctrl.LogConsole("FLIGHT", "Safety & acoustics solved (V_MC=%.1f m/s, FOV_clear=%.1f%%, peak=%.1f dBA)",
 				res.OEIVMC.VMCTASMPS, res.SensorFOV.UnobstructedPct, res.NoiseGrid.PeakDBA)
 		})
