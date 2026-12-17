@@ -446,7 +446,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			Mode: "struct_only",
 			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "packaging_check"}},
 		},
-		"stealth_radar":     dock.DefaultLayout("stealth_radar"),
+		"stealth_radar": dock.DefaultLayout("stealth_radar"),
 		"flight_fbw": {
 			Mode: "flight_fbw",
 			Root: &dock.Node{
@@ -561,6 +561,8 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	s.registerCommands()
 	s.initWave3Seams()
 	s.initWave4Seams()
+	s.initWave5Seams()
+	defer s.closeWave5Seams()
 	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}

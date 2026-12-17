@@ -96,5 +96,22 @@
   { "id": "save_project_as", "category": "FILE", "title": "Save Project As…", "shortcut": "Ctrl+Shift+S", "keywords": ["save", "as", "project", "file", "aperture"] },
   { "id": "plugins_manage", "category": "PLUGINS", "title": "Plugins: Manage User Plugins", "keywords": ["plugin", "plugins", "addons", "extensions", "observables", "optimize", "plm"] },
   { "id": "show_shortcuts", "category": "HELP", "title": "Keyboard Shortcuts Reference", "shortcut": "?", "keywords": ["shortcuts", "keys", "hotkeys", "keybindings", "help"] },
-  { "id": "license_settings", "category": "HELP", "title": "Offline License & Activation", "keywords": ["license", "activation", "nplic", "token", "pro", "enterprise", "watermark"] }
+  { "id": "license_settings", "category": "HELP", "title": "Offline License & Activation", "keywords": ["license", "activation", "nplic", "token", "pro", "enterprise", "watermark"] },
+  { "id": "run_evtol_transition", "category": "ANALYSIS", "title": "Run eVTOL Longitudinal Transition Corridor", "keywords": ["evtol", "rotorcraft", "tiltrotor", "transition", "hover", "corridor"] },
+  { "id": "toggle_rocket_pad_mode", "category": "FLIGHT", "title": "Toggle Rocket Launch-Rail 6-DOF Pad Mode", "keywords": ["rocket", "pad", "rail", "launch", "6dof", "apogee"] },
+  { "id": "run_coupled_viscous_aero", "category": "ANALYSIS", "title": "Run Coupled Slipstream & Viscous Strip VLM", "keywords": ["slipstream", "viscous", "strip", "stall", "vlm", "aero"] },
+  { "id": "toggle_wake_streamlines", "category": "VIEW", "title": "Toggle 3D Wake Streamlines & Tip Vortices", "keywords": ["wake", "streamlines", "vortex", "trefftz", "rollup"] },
+  { "id": "run_aeroelastic_flutter", "category": "ANALYSIS", "title": "Run 3D Aeroelastic Reversal & V-g/V-f Flutter", "keywords": ["aeroelastic", "flutter", "divergence", "reversal", "theodorsen"] },
+  { "id": "eval_parametric_equations", "category": "MODEL", "title": "Evaluate Parametric Equations DAG", "keywords": ["equations", "variables", "parametric", "dag", "bindings"] },
+  { "id": "export_cnc_nesting", "category": "FILE", "title": "Export 1:1 CNC/Laser Nested Kit (.dxf/.svg)...", "keywords": ["export", "nesting", "cnc", "laser", "dxf", "svg", "ribs"] },
+  { "id": "export_lwpla_3mf", "category": "FILE", "title": "Export Printable LW-PLA Split Shell (.3mf)...", "keywords": ["export", "lwpla", "3mf", "print", "slicer", "baffles"] },
+  { "id": "run_multistage_rocket", "category": "ANALYSIS", "title": "Run Multi-Stage Sounding Rocket & Dual-Deploy", "keywords": ["rocket", "staging", "multistage", "parachute", "apogee", "barrowman"] },
+  { "id": "toggle_guided_tutorials", "category": "HELP", "title": "Toggle Guided Onboarding Walkthroughs", "keywords": ["tutorial", "walkthrough", "onboarding", "guide", "help"] },
+  { "id": "start_tutorial_uav", "category": "HELP", "title": "Walkthrough: 2 m Electric UAV (5-Min Guide)", "keywords": ["tutorial", "walkthrough", "uav", "2m", "electric"] },
+  { "id": "start_tutorial_flying_wing", "category": "HELP", "title": "Walkthrough: Tailless Flying Wing (5-Min Guide)", "keywords": ["tutorial", "walkthrough", "flying", "wing", "tailless", "elevon"] },
+  { "id": "start_tutorial_rocket", "category": "HELP", "title": "Walkthrough: 4-Fin Sounding Rocket (5-Min Guide)", "keywords": ["tutorial", "walkthrough", "rocket", "4-fin", "barrowman"] },
+  { "id": "compute_revision_diff", "category": "MODEL", "title": "Compare Model Revision Diff & 3D Ghost Overlay", "keywords": ["diff", "revision", "compare", "ghost", "delta"] },
+  { "id": "run_batch_script", "category": "TOOLS", "title": "Run Batch Parametric Sweep Macro", "keywords": ["script", "macro", "batch", "sweep", "dsl"] },
+  { "id": "run_monte_carlo", "category": "ANALYSIS", "title": "Run Monte Carlo Dispersion Studio (64 Trials)", "keywords": ["monte", "carlo", "dispersion", "cep95", "uncertainty"] },
+  { "id": "import_trace_board", "category": "TRACE SYNC", "title": "Import & Audit Trace Avionics Bay (.np-board)...", "keywords": ["trace", "pcb", "avionics", "np-board", "harness", "thermal"] }
 ]

@@ -6,6 +6,10 @@ import (
 	"os"
 	"runtime"
 	"strings"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpu_d3d11"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpu_metal"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 )
 
 // Canonical cross-platform GPU and CPU viewport render backend identifiers (#149).
@@ -101,6 +105,74 @@ type RenderBackendSelection struct {
 	StatusLabel         string                  `json:"status_label"`
 	Reason              string                  `json:"reason,omitempty"`
 	Report              BackendCapabilityReport `json:"report"`
+}
+
+// DefaultPlatformBackendProbe binds Gongjang-core v1.30.0 cross-OS capability probes
+// (gpuvk on Linux, gpu_metal on macOS, gpu_d3d11 on Windows) into a MultiBackendProbe.
+func DefaultPlatformBackendProbe() MultiBackendProbe {
+	return MultiBackendProbe{
+		Vulkan: func() BackendCapabilityReport {
+			disabled := strings.TrimSpace(os.Getenv("NULLPUNKT_DISABLE_VULKAN"))
+			if disabled == "1" || strings.EqualFold(disabled, "true") {
+				return BackendCapabilityReport{
+					BackendID:         RenderBackendVulkan,
+					OS:                runtime.GOOS,
+					Arch:              runtime.GOARCH,
+					HardwareAvailable: false,
+					FallbackBackend:   RenderBackendSWRast,
+					Reason:            "disabled via NULLPUNKT_DISABLE_VULKAN",
+				}
+			}
+			avail := gpuvk.Available()
+			reason := ""
+			if !avail {
+				reason = "hardware Vulkan ICD unavailable"
+			}
+			return BackendCapabilityReport{
+				BackendID:         RenderBackendVulkan,
+				OS:                runtime.GOOS,
+				Arch:              runtime.GOARCH,
+				HardwareAvailable: avail,
+				MSAA:              4,
+				FallbackBackend:   RenderBackendSWRast,
+				Reason:            reason,
+			}
+		},
+		Metal: func() BackendCapabilityReport {
+			rep := gpu_metal.ProbeCapabilities()
+			return BackendCapabilityReport{
+				BackendID:         rep.Backend,
+				OS:                rep.GOOS,
+				Arch:              rep.GOARCH,
+				HardwareAvailable: rep.HardwareAvailable,
+				DeviceName:        rep.DeviceName,
+				DriverInfo:        rep.DriverInfo,
+				MSAA:              rep.PreferredMSAA,
+				FallbackBackend:   rep.FallbackBackend,
+				Reason:            rep.Reason,
+			}
+		},
+		D3D11: func() BackendCapabilityReport {
+			rep := gpu_d3d11.ProbeCapabilities()
+			return BackendCapabilityReport{
+				BackendID:         rep.Backend,
+				OS:                rep.GOOS,
+				Arch:              rep.GOARCH,
+				HardwareAvailable: rep.HardwareAvailable,
+				DeviceName:        rep.DeviceName,
+				DriverInfo:        rep.DriverInfo,
+				MSAA:              rep.PreferredMSAA,
+				FallbackBackend:   rep.FallbackBackend,
+				Reason:            rep.Reason,
+			}
+		},
+	}
+}
+
+// SelectDefaultRenderBackend resolves the host render backend using Gongjang-core v1.30.0
+// hardware capability probes (gpuvk, gpu_metal, gpu_d3d11) with deterministic swrast fallback.
+func SelectDefaultRenderBackend() RenderBackendSelection {
+	return SelectHostRenderBackend(DefaultPlatformBackendProbe())
 }
 
 // SelectHostRenderBackend resolves the active host OS/Arch render backend using
