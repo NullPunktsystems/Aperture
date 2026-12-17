@@ -326,6 +326,7 @@ func (s *ideShell) applyLoadedPreferences(prefs appbase.Preferences) {
 // SavePreferencesNow atomically persists theme, unit system, dock widths,
 // workspace mode, and recent project files via appbase.SavePreferences.
 func (s *ideShell) SavePreferencesNow() error {
+	s.FlushPreferencesAsync()
 	path, prefs, ok := s.snapshotPreferencesLocked()
 	if !ok {
 		return nil

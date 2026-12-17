@@ -15,12 +15,15 @@
       { "label": "Export NURBS STEP AP242…", "command_id": "export_step_nurbs" },
       { "label": "Export OpenVSP (.vsp3)…", "command_id": "export_vsp3" },
       { "label": "Export DLR CPACS (.xml)…", "command_id": "export_cpacs" },
+      { "label": "Export 1:1 CNC/Laser Nested Kit (.dxf/.svg)…", "command_id": "export_cnc_nesting" },
+      { "label": "Export Printable LW-PLA Shell (.3mf)…", "command_id": "export_lwpla_3mf" },
       { "divider": true },
       { "label": "Import DLR CPACS (.xml)…", "command_id": "import_cpacs" },
       { "label": "Import Keep-In Reference (STEP/STL)…", "command_id": "import_ref_keepin" },
       { "label": "Import Keep-Out Reference (STEP/STL)…", "command_id": "import_ref_keepout" },
       { "label": "Import Rocket Motor (.eng/.rse)…", "command_id": "import_rocket_motor" },
-      { "label": "Import PCB (.np-board)…", "command_id": "import_np_board" }
+      { "label": "Import PCB (.np-board)…", "command_id": "import_np_board" },
+      { "label": "Import & Audit Trace Avionics (.np-board)…", "command_id": "import_trace_board" }
     ]
   },
   {
@@ -98,6 +101,14 @@
     "items": [
       { "label": "Solve All Physics Now", "shortcut": "F5", "command_id": "solve_now" },
       { "divider": true },
+      { "label": "Coupled Slipstream & Viscous Strip VLM", "command_id": "run_coupled_viscous_aero" },
+      { "label": "Toggle 3D Wake Streamlines", "command_id": "toggle_wake_streamlines" },
+      { "label": "3D Aeroelastic Reversal & Flutter", "command_id": "run_aeroelastic_flutter" },
+      { "label": "eVTOL Transition Corridor", "command_id": "run_evtol_transition" },
+      { "label": "Multi-Stage Sounding Rocket & Recovery", "command_id": "run_multistage_rocket" },
+      { "label": "Monte Carlo Dispersion Studio", "command_id": "run_monte_carlo" },
+      { "divider": true },
+      { "label": "Toggle Rocket Launch-Rail Pad Mode", "command_id": "toggle_rocket_pad_mode" },
       { "label": "Trigger Pitch Doublet", "command_id": "sim_pitch_doublet" },
       { "label": "Reset Flight Trim", "command_id": "sim_reset_trim" }
     ]
@@ -106,6 +117,9 @@
     "label": "Tools",
     "items": [
       { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" },
+      { "label": "Evaluate Parametric Equations DAG", "command_id": "eval_parametric_equations" },
+      { "label": "Compare Model Revision Diff", "command_id": "compute_revision_diff" },
+      { "label": "Run Batch Parametric Sweep Macro", "command_id": "run_batch_script" },
       { "divider": true },
       { "label": "Import 3D Blueprint Plane…", "command_id": "import_blueprint_plane" },
       { "label": "Measure Distance", "shortcut": "M", "command_id": "tool_measure" },
@@ -116,6 +130,11 @@
   {
     "label": "Help",
     "items": [
+      { "label": "Guided Onboarding Walkthroughs", "command_id": "toggle_guided_tutorials" },
+      { "label": "Walkthrough: 2 m Electric UAV", "command_id": "start_tutorial_uav" },
+      { "label": "Walkthrough: Tailless Flying Wing", "command_id": "start_tutorial_flying_wing" },
+      { "label": "Walkthrough: 4-Fin Sounding Rocket", "command_id": "start_tutorial_rocket" },
+      { "divider": true },
       { "label": "Keyboard Shortcuts", "shortcut": "?", "command_id": "show_shortcuts" },
       { "label": "License & Activation...", "command_id": "license_settings" },
       { "divider": true },

@@ -440,9 +440,13 @@ func (s *ideShell) layoutWorkbenchCenter(
 		if activeLayout == nil {
 			activeLayout = s.layoutCache["cad_viewport_only"]
 		}
-		return s.layoutDockNode(gtx, activeLayout.Root)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.layoutWave5TutorialsOverlay(gtx, th) }),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.layoutDockNode(gtx, activeLayout.Root) }),
+		)
 	}
 	var rows []layout.FlexChild
+	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.layoutWave5TutorialsOverlay(gtx, th) }))
 	if len(curWS.SubTabs) > 1 {
 		if len(s.subTabClicks) < len(curWS.SubTabs) {
 			s.subTabClicks = make([]widget.Clickable, len(curWS.SubTabs))
