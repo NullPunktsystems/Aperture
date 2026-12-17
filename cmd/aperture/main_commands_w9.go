@@ -22,6 +22,7 @@ type enterpriseModalState struct {
 	activePanel dock.PanelID
 	title       string
 	backdropClk widget.Clickable
+	cardClk     widget.Clickable
 	closeClk    widget.Clickable
 }
 
@@ -98,6 +99,8 @@ func (s *ideShell) layoutEnterpriseModal(gtx layout.Context, th *theme.Theme, st
 			return layout.Dimensions{}
 		}
 	}
+	for st.cardClk.Clicked(gtx) {
+	}
 	for st.backdropClk.Clicked(gtx) {
 		s.closeEnterpriseModal()
 		return layout.Dimensions{}
@@ -118,37 +121,39 @@ func (s *ideShell) layoutEnterpriseModal(gtx layout.Context, th *theme.Theme, st
 			modalH := min(gtx.Dp(unit.Dp(580)), max(gtx.Dp(unit.Dp(320)), gtx.Constraints.Max.Y-gtx.Dp(unit.Dp(64))))
 			mgtx := gtx
 			mgtx.Constraints = layout.Exact(image.Pt(modalW, modalH))
-			return components.GlassSurface(mgtx, th, components.GlassOpts{
-				Radius:   th.RadiusCard,
-				Elevated: true,
-			}, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						hdrH := gtx.Dp(unit.Dp(34))
-						return components.HRow(gtx, hdrH, unit.Dp(12),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								lbl := components.Label(th, st.title)
-								lbl.TextSize = unit.Sp(12)
-								lbl.Font.Weight = font.SemiBold
-								lbl.Color = th.Pal.TextPrimary
-								return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return lbl.Layout(gtx, th)
-								})
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &st.closeClk, "Close [Esc]", components.ButtonGhost, components.ButtonCompact, false, func() {
-									s.closeEnterpriseModal()
-								})
-							}),
-						)
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if p, ok := s.registry[st.activePanel]; ok && p != nil {
-							return p.Layout(gtx, th)
-						}
-						return layout.Dimensions{Size: gtx.Constraints.Max}
-					}),
-				)
+			return st.cardClk.Layout(mgtx, func(gtx layout.Context) layout.Dimensions {
+				return components.GlassSurface(gtx, th, components.GlassOpts{
+					Radius:   th.RadiusCard,
+					Elevated: true,
+				}, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							hdrH := gtx.Dp(unit.Dp(34))
+							return components.HRow(gtx, hdrH, unit.Dp(12),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									lbl := components.Label(th, st.title)
+									lbl.TextSize = unit.Sp(12)
+									lbl.Font.Weight = font.SemiBold
+									lbl.Color = th.Pal.TextPrimary
+									return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return lbl.Layout(gtx, th)
+									})
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return components.Button(gtx, th, &st.closeClk, "Close [Esc]", components.ButtonGhost, components.ButtonCompact, false, func() {
+										s.closeEnterpriseModal()
+									})
+								}),
+							)
+						}),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							if p, ok := s.registry[st.activePanel]; ok && p != nil {
+								return p.Layout(gtx, th)
+							}
+							return layout.Dimensions{Size: gtx.Constraints.Max}
+						}),
+					)
+				})
 			})
 		}),
 	)
