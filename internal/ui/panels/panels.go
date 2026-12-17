@@ -122,6 +122,8 @@ type ViewportPanel struct {
 	ctrl        *app.Controller
 	renderMu    sync.Mutex
 	vk          *gpuvk.Renderer
+	backend     ViewportBackend
+	backendID   string
 	vkTried     bool
 	vkImg       *image.RGBA
 	fb          *swrast.Framebuffer
@@ -561,12 +563,7 @@ func newViewportPanel(ctrl *app.Controller) *ViewportPanel {
 func (p *ViewportPanel) Close() error {
 	p.renderMu.Lock()
 	defer p.renderMu.Unlock()
-	if p.vk != nil {
-		err := p.vk.Close()
-		p.vk = nil
-		return err
-	}
-	return nil
+	return p.closeBackendLocked()
 }
 
 func (p *ViewportPanel) ensureVulkan() {
@@ -574,15 +571,16 @@ func (p *ViewportPanel) ensureVulkan() {
 		return
 	}
 	p.vkTried = true
-	if r, err := gpuvk.New(); err == nil {
-		p.vk = r
-		if p.ctrl != nil {
-			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(r.StatusLabel())
+	res := newNativePlatformBackend()
+	p.backend = res.Renderer
+	p.vk = res.Vulkan
+	p.backendID = res.BackendID
+	if p.ctrl != nil {
+		if res.Renderer != nil {
+			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(res.StatusLabel)
+		} else if p.ctrl.RenderBackendLabel == "" {
+			p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel(res.StatusLabel)
 		}
-		return
-	}
-	if p.ctrl != nil && p.ctrl.RenderBackendLabel == "" {
-		p.ctrl.RenderBackendLabel = p.ctrl.FormatRenderBackendLabel("CPU: swrast (SSAA)")
 	}
 }
 
@@ -593,8 +591,8 @@ func (p *ViewportPanel) pickAt(x, y int) (uint32, uint32) {
 }
 
 func (p *ViewportPanel) pickAtLocked(x, y int) (uint32, uint32) {
-	if p.vk != nil {
-		return p.vk.PickAt(x, y)
+	if backend := p.activeBackendLocked(); backend != nil {
+		return backend.PickAt(x, y)
 	}
 	if p.fb != nil {
 		return p.fb.PickAt(x, y)
