@@ -8,14 +8,19 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/geom/compgeom"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/structures/composites"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
@@ -248,5 +253,126 @@ func TestW7_4_GizmoScaleUniformAndEdgeOnShaftCulling(t *testing.T) {
 	}
 	if !gScale.scaleTipOK[0] || !gScale.scaleTipOK[1] {
 		t.Fatalf("expected +X and +Y scale handles visible in top-down view: scaleTipOK=%v", gScale.scaleTipOK)
+	}
+}
+
+// TestW7_4_UniformScalePreservesUndoWave46AndShiftFineDrag verifies that uniform XYZ
+// scaling commits via CommitEditInteractive (preserving prior Undo entries and Wave 4-6
+// sidecar stores, supporting UndoAny/RedoAny) and that Shift toggles fine-drag without
+// cancelling an active GizmoHitScaleUniform drag.
+func TestW7_4_UniformScalePreservesUndoWave46AndShiftFineDrag(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	t.Cleanup(func() { ctrl.CancelAllAsyncWorkers() })
+	if err := ctrl.LoadReferenceAircraft("ref1_c172"); err != nil {
+		t.Fatalf("LoadReferenceAircraft: %v", err)
+	}
+
+	// Populate Wave 4-6 sidecar state + a prior Undo entry.
+	ctrl.SetWave4Fairings([]compgeom.FairingSpec{{ID: "keep_fairing", FilletRadiusM: 0.14}})
+	customLam := composites.NewQuasiIsotropicLaminate("keep_lam", "CFK_T700_UD", nil)
+	ctrl.SetWave6Laminate("main_wing", customLam)
+	depthBefore := ctrl.UndoDepth()
+	if depthBefore < 1 {
+		t.Fatalf("expected UndoDepth >= 1 before uniform scale, got %d", depthBefore)
+	}
+
+	// Select primary fuselage (compID == 1) in scale mode.
+	ctrl.SetSelection(1, "", true)
+	ctrl.ActiveTool = "scale"
+	origWidth := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[1].Width
+
+	const physW, physH = 1280, 720
+	vp := NewViewportPanel(ctrl)
+	vp.lastW, vp.lastH = physW, physH
+	g := vp.resolveActiveGizmoGeometry(ctrl.Camera, physW, physH)
+	if !g.valid {
+		t.Fatalf("expected valid gizmo geometry for fuselage")
+	}
+
+	// Simulate real user flow: Frame 1 registers canvas hit area; Frame 2 presses on
+	// GizmoHitScaleUniform (acquiring focusTag & starting uniform scale drag);
+	// Frame 3 registers the active-drag Shift filter; Frame 4/5 press & release Shift.
+	th := theme.New()
+	var router input.Router
+	runFrame := func(evs ...any) {
+		for _, raw := range evs {
+			switch ev := raw.(type) {
+			case pointer.Event:
+				router.Queue(ev)
+			case key.Event:
+				router.Queue(ev)
+			}
+		}
+		var ops op.Ops
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(physW, physH)),
+		}
+		vp.layoutSingle3DCanvas(gtx, th, physW, physH)
+		router.Frame(&ops)
+	}
+	runFrame()
+	g = vp.resolveActiveGizmoGeometry(ctrl.Camera, physW, physH)
+	runFrame(pointer.Event{
+		Kind:     pointer.Press,
+		Source:   pointer.Mouse,
+		Buttons:  pointer.ButtonPrimary,
+		Position: g.originPt,
+	})
+	if vp.gizmoAxis != viewport.GizmoHitScaleUniform {
+		t.Fatalf("expected gizmoAxis == GizmoHitScaleUniform after click, got %d", vp.gizmoAxis)
+	}
+	// Frame 3 registers the active-drag Shift key.Filter on focused focusTag.
+	runFrame()
+	runFrame(key.Event{Name: key.NameShift, State: key.Press})
+	if vp.gizmoAxis != viewport.GizmoHitScaleUniform {
+		t.Fatalf("Shift press cancelled uniform scale drag: gizmoAxis=%d", vp.gizmoAxis)
+	}
+	if !vp.gizmoFineDrag {
+		t.Fatalf("expected gizmoFineDrag == true on Shift press during uniform scale drag")
+	}
+	runFrame(key.Event{Name: key.NameShift, State: key.Release})
+	if vp.gizmoAxis != viewport.GizmoHitScaleUniform {
+		t.Fatalf("Shift release cancelled uniform scale drag: gizmoAxis=%d", vp.gizmoAxis)
+	}
+	if vp.gizmoFineDrag {
+		t.Fatalf("expected gizmoFineDrag == false on Shift release during uniform scale drag")
+	}
+
+	vp.gizmoAccumM = 0.5 // +50% uniform scale
+	vp.previewUniformScaleDrag()
+	vp.finishUniformScaleDrag(true)
+
+	scaledWidth := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[1].Width
+	if math.Abs(scaledWidth-origWidth) < 1e-3 {
+		t.Fatalf("expected fuselage width to change after uniform scale commit: orig=%.4f got=%.4f", origWidth, scaledWidth)
+	}
+	if ctrl.UndoDepth() != depthBefore+1 {
+		t.Fatalf("finishUniformScaleDrag wiped undoStack: got UndoDepth=%d want %d", ctrl.UndoDepth(), depthBefore+1)
+	}
+	if fairings := ctrl.Wave4Fairings(); len(fairings) != 1 || fairings[0].ID != "keep_fairing" {
+		t.Fatalf("finishUniformScaleDrag wiped Wave 4 fairings: %+v", fairings)
+	}
+	if lam, ok := ctrl.Wave6Laminate("main_wing"); !ok || lam.ID != "keep_lam" {
+		t.Fatalf("finishUniformScaleDrag wiped Wave 6 laminate: ok=%v lam=%+v", ok, lam)
+	}
+
+	// UndoAny reverts uniform scale; RedoAny reapplies it.
+	if err := ctrl.UndoAny(); err != nil {
+		t.Fatalf("UndoAny(uniform scale): %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[1].Width; math.Abs(got-origWidth) > 1e-6 {
+		t.Fatalf("UndoAny did not restore fuselage width: got=%.6f want=%.6f", got, origWidth)
+	}
+	if err := ctrl.RedoAny(); err != nil {
+		t.Fatalf("RedoAny(uniform scale): %v", err)
+	}
+	if got := ctrl.Store.Snapshot().Geometry.Fuselages[0].Sections[1].Width; math.Abs(got-scaledWidth) > 1e-6 {
+		t.Fatalf("RedoAny did not reapply fuselage width: got=%.6f want=%.6f", got, scaledWidth)
 	}
 }

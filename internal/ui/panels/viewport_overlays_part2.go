@@ -493,16 +493,47 @@ func (p *ViewportPanel) finishUniformScaleDrag(commit bool) {
 			sel := int(p.gizmoComp)
 			nFus := len(cur.Geometry.Fuselages)
 			if p.gizmoHasOrigFus && sel <= nFus {
-				if clone, err := cur.Clone(); err == nil {
-					clone.Geometry.Fuselages[sel-1] = applyUniformScaleFuselage(p.gizmoOrigFus, factor)
-					_ = p.ctrl.SetModel(clone)
-				}
+				fusIdx := sel - 1
+				beforeFus := p.gizmoOrigFus
+				afterFus := applyUniformScaleFuselage(p.gizmoOrigFus, factor)
+				_ = p.ctrl.CommitEditInteractive(&model.FuncCommand{
+					CmdID: "viewport.uniform_scale_fuselage",
+					Desc:  "Uniform scale fuselage",
+					Paths: []string{"geometry.fuselages"},
+					DoFn: func(m *model.AircraftModel) error {
+						if fusIdx >= 0 && fusIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fusIdx] = afterFus
+						}
+						return nil
+					},
+					UndoFn: func(m *model.AircraftModel) error {
+						if fusIdx >= 0 && fusIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fusIdx] = beforeFus
+						}
+						return nil
+					},
+				})
 			} else if p.gizmoHasOrigWng {
 				if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
-					if clone, err := cur.Clone(); err == nil {
-						clone.Geometry.Wings[wIdx] = applyUniformScaleWing(p.gizmoOrigWing, factor)
-						_ = p.ctrl.SetModel(clone)
-					}
+					beforeWing := p.gizmoOrigWing
+					afterWing := applyUniformScaleWing(p.gizmoOrigWing, factor)
+					_ = p.ctrl.CommitEditInteractive(&model.FuncCommand{
+						CmdID: "viewport.uniform_scale_wing",
+						Desc:  "Uniform scale wing",
+						Paths: []string{"geometry.wings"},
+						DoFn: func(m *model.AircraftModel) error {
+							if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = afterWing
+							}
+							return nil
+						},
+						UndoFn: func(m *model.AircraftModel) error {
+							if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = beforeWing
+							}
+							return nil
+						},
+					})
 				}
 			}
 		}

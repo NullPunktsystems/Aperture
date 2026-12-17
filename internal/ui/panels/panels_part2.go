@@ -521,6 +521,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		}
 	}
 	if p.isAnyHandleDragActive() || p.isPointHandleDragActive() {
+		_, _ = gtx.Event(key.FocusFilter{Target: &p.focusTag})
 		const optMods = key.ModShift | key.ModCtrl | key.ModAlt | key.ModSuper
 		for {
 			ev, ok := gtx.Event(
@@ -539,10 +540,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 				}
 				nextFine := ke.State == key.Press
 				p.gizmoShiftKeyHeld = nextFine
-				if p.gizmoAxis == gizmoHitScaleUniform {
-					gizmoDragDirty = false
-					p.finishUniformScaleDrag(false)
-				} else if p.gizmoAxis >= 0 {
+				if p.gizmoAxis >= 0 {
 					p.gizmoFineDrag = nextFine
 					if p.gizmoMode == "rotate" {
 						p.gizmoFreeRotate = nextFine
