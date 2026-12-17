@@ -139,11 +139,21 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	dihedrals := effectiveWingDihedrals(spec)
 	curLE := spec.OriginCAD
 
+	afs := make([]*airfoil.Section, len(spec.Sections))
+	totalRingPts := 0
 	for i, sec := range spec.Sections {
-		af, err := airfoil.FromSpec(sec.Airfoil, nAirfoilPts)
+		af, err := cachedAirfoilFromSpec(sec.Airfoil, nAirfoilPts)
 		if err != nil {
 			return nil, fmt.Errorf("component: wing %q section %d airfoil: %w", spec.ID, i, err)
 		}
+		afs[i] = af
+		totalRingPts += len(af.Points)
+	}
+	ringSlab := make([]math3d.Vec3, totalRingPts)
+	slabOff := 0
+
+	for i, sec := range spec.Sections {
+		af := afs[i]
 		sinD, cosD := math.Sincos(dihedrals[i])
 		if i > 0 {
 			prev := spec.Sections[i-1]
@@ -169,10 +179,13 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		twist := spec.Incidence + sec.TwistRad
 		// Rotate chord about LE by +twist (nose up => +zLocal at LE, -zLocal at TE in CAD frame)
 		st, ct := math.Sincos(twist)
-		ring := make([]math3d.Vec3, len(af.Points))
+		nPts := len(af.Points)
+		ring := ringSlab[slabOff : slabOff+nPts : slabOff+nPts]
+		slabOff += nPts
+		chord := sec.Chord
 		for j, p := range af.Points {
-			xc := p.X * sec.Chord
-			zc := p.Y * sec.Chord
+			xc := p.X * chord
+			zc := p.Y * chord
 			// Twist rotation in local X-Z plane: nose up means positive x goes downward (-zLocal)
 			xr := xc*ct + zc*st
 			zr := -xc*st + zc*ct
@@ -307,10 +320,14 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		}
 	} else if spec.Symmetric {
 		ringsL := make([][]math3d.Vec3, len(stations))
+		mirSlab := make([]math3d.Vec3, totalRingPts)
+		mirOff := 0
 		for i, st := range stations {
-			mir := make([]math3d.Vec3, len(st.Ring3D))
+			nPts := len(st.Ring3D)
+			mir := mirSlab[mirOff : mirOff+nPts : mirOff+nPts]
+			mirOff += nPts
 			for j, p := range st.Ring3D {
-				mir[j] = loft.MirrorPointY(p)
+				mir[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
 			}
 			ringsL[i] = mir
 		}

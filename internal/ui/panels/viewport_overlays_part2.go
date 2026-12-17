@@ -77,6 +77,29 @@ func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
 	return math3d.Vec3{}, false
 }
 
+type viewportGizmoCacheKey struct {
+	sceneVer      uint64
+	geomVer       uint64
+	selectedComp  uint32
+	selectedHWID  string
+	activeTool    string
+	localFrame    bool
+	showLoopEd    bool
+	activeStation int
+	gizmoAxis     int
+	gizmoMode     string
+	previewDelta  math3d.Vec3
+	cam           camera.State
+	physW         int
+	physH         int
+}
+
+type viewportGizmoCache struct {
+	valid bool
+	key   viewportGizmoCacheKey
+	geo   activeGizmoGeometry
+}
+
 // resolveActiveGizmoGeometry is the single shared geometry resolver used by BOTH
 // drawTransformGizmoOverlay and 2D pointer hit-testing/hover (works in Select,
 // Move, Scale, and Rotate tools even when sc.Gizmo == nil or !sc.Gizmo.Visible).
@@ -87,8 +110,31 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	if !p.ctrl.GizmoOverlayVisible() {
 		return activeGizmoGeometry{}
 	}
-	hasSel := p.ctrl.SelectionCount() > 0
-	if !hasSel {
+
+	sceneVer := p.ctrl.SceneVersion()
+	geomVer := p.ctrl.GeomVersion()
+	key := viewportGizmoCacheKey{
+		sceneVer:      sceneVer,
+		geomVer:       geomVer,
+		selectedComp:  p.ctrl.SelectedComp,
+		selectedHWID:  p.ctrl.SelectedHardwareID,
+		activeTool:    p.ctrl.ActiveTool,
+		localFrame:    p.ctrl.Viewport.LocalFrame,
+		showLoopEd:    p.ctrl.ShowLoopEditor,
+		activeStation: p.ctrl.ActiveStation,
+		gizmoAxis:     p.gizmoAxis,
+		gizmoMode:     p.gizmoMode,
+		previewDelta:  p.gizmoPreviewDelta,
+		cam:           cam,
+		physW:         physW,
+		physH:         physH,
+	}
+	if p.ov.gizmoCache.valid && p.ov.gizmoCache.key == key {
+		return p.ov.gizmoCache.geo
+	}
+
+	if p.ctrl.SelectionCount() == 0 {
+		p.ov.gizmoCache = viewportGizmoCache{valid: true, key: key}
 		return activeGizmoGeometry{}
 	}
 
@@ -107,6 +153,7 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	} else if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {
 		origin = info.Pivot
 	} else {
+		p.ov.gizmoCache = viewportGizmoCache{valid: true, key: key}
 		return activeGizmoGeometry{}
 	}
 
@@ -162,9 +209,10 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	}
 	cg := viewport.ResolveGizmoGeometry(spec, cam, physW, physH)
 	if !cg.Valid {
+		p.ov.gizmoCache = viewportGizmoCache{valid: true, key: key}
 		return activeGizmoGeometry{}
 	}
-	return activeGizmoGeometry{
+	geo := activeGizmoGeometry{
 		valid:         true,
 		core:          cg,
 		origin:        cg.Origin,
@@ -185,6 +233,8 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 		isRotate:      mode == "rotate",
 		mode:          mode,
 	}
+	p.ov.gizmoCache = viewportGizmoCache{valid: true, key: key, geo: geo}
+	return geo
 }
 
 func (p *ViewportPanel) selectedPartBoundsForScale(basis [3]math3d.Vec3) (math3d.Vec3, [3]float64, bool) {

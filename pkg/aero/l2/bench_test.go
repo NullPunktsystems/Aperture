@@ -85,3 +85,58 @@ func BenchmarkVLMSolveSweep(b *testing.B) {
 	}
 	benchSolSink = last
 }
+
+func BenchmarkVLMSinglePoint(b *testing.B) {
+	mesh := buildONERAM6Mesh(20, 6)
+	cfg := Config{
+		Formulation:   FormHorseshoe,
+		Mach:          0.50,
+		Alpha:         4.0 * math.Pi / 180.0,
+		ComputeDerivs: false,
+	}
+	ctx := context.Background()
+
+	var sol *Solution
+	var err error
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		sol, err = Solve(ctx, mesh, cfg)
+		if err != nil {
+			b.Fatalf("Solve single point: %v", err)
+		}
+	}
+	b.StopTimer()
+	if sol == nil || math.IsNaN(sol.CL) || math.IsInf(sol.CL, 0) || sol.CL <= 0 {
+		b.Fatalf("expected finite positive CL, got %v", sol)
+	}
+	benchSolSink = sol
+}
+
+func BenchmarkVLMPolarSweep(b *testing.B) {
+	mesh := buildONERAM6Mesh(16, 6)
+	alphasDeg := [12]float64{-4, -2, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18}
+	ctx := context.Background()
+
+	var last *Solution
+	var err error
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for _, aDeg := range alphasDeg {
+			last, err = Solve(ctx, mesh, Config{
+				Formulation: FormHorseshoe,
+				Mach:        0.50,
+				Alpha:       aDeg * math.Pi / 180.0,
+			})
+			if err != nil {
+				b.Fatalf("Solve polar alpha=%.1f: %v", aDeg, err)
+			}
+		}
+	}
+	b.StopTimer()
+	if last == nil || math.IsNaN(last.CL) || math.IsInf(last.CL, 0) || last.CL <= 0 {
+		b.Fatalf("expected finite positive CL at alpha=18 deg, got %v", last)
+	}
+	benchSolSink = last
+}

@@ -47,6 +47,7 @@ type AircraftAeroReport struct {
 	FieldMesh                    *aero.AeroFieldMesh
 	SpanLoad                     aero.SpanLoad
 	VLMMesh                      *aero.VLMMesh
+	VLMSolver                    *l2.Solver `json:"-"`
 }
 
 // BuildEvaluatedGeometry evaluates all wings and fuselages of an AircraftModel.
@@ -506,14 +507,19 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		Controls:    EffectiveControls(m),
 	})
 	aeroVLM := ConvertVLMMesh(m, gmVLM)
-	l2Sol, err := l2.Solve(ctx, aeroVLM, l2.Config{
+	l2Cfg := l2.Config{
 		Mach:          math.Min(0.82, flow.Mach),
 		Alpha:         flow.AlphaRad,
 		Beta:          flow.BetaRad,
 		Controls:      flow.Controls,
 		HeightAGL:     flow.HeightAGL,
 		ComputeDerivs: true,
-	})
+	}
+	l2Solver, err := l2.NewSolver(ctx, aeroVLM, l2Cfg)
+	if err != nil {
+		return nil, err
+	}
+	l2Sol, err := l2Solver.SolveConfig(l2Cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -601,6 +607,7 @@ func EvaluateAircraftAero(ctx context.Context, m *model.AircraftModel, flow Flow
 		FieldMesh: fieldMesh,
 		SpanLoad:  l2Sol.SpanLoad,
 		VLMMesh:   aeroVLM,
+		VLMSolver: l2Solver,
 	}, nil
 }
 

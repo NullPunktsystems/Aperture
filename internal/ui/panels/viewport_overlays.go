@@ -57,7 +57,21 @@ type viewportOverlayWidgets struct {
 	fuselageLastClickTime time.Time
 	fuselageLastClickPos  f32.Point
 	bpCachedImg           *image.NRGBA
-	bpImageOp         paint.ImageOp
+	bpImageOp             paint.ImageOp
+
+	// Retained per-viewport caches to eliminate per-frame allocations & redundant projections.
+	viewCubeAspect      float64
+	viewCubeCBInit      bool
+	viewCubeCB          coreoverlays.ViewCubeCallbacks
+	cubeBackdropVer     uint64
+	cubeBackdropScene   uint64
+	cubeBackdropSize    image.Point
+	cubeBackdropDark    bool
+	cubeBackdropAt      time.Time
+	snapCache           viewportSnapNodeCache
+	gizmoCache          viewportGizmoCache
+	pointCache          viewportPointHandleCache
+	cgnpCache           viewportCGNPCache
 }
 
 type cadOverlayPalette struct {
@@ -199,19 +213,34 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 		if p.floatingShell {
 			hudTopY = gtx.Dp(unit.Dp(52))
 		}
-		sharpImg, frostedImg, blurVer, blurSz := p.CachedBackdropSources()
-		cubeBackdrop := sharpImg
-		if cubeBackdrop == nil {
-			cubeBackdrop = frostedImg
-		}
+		sharpImg, blurVer, blurSz := p.cachedSharpBackdrop()
 		var blurOp paint.ImageOp
-		if cubeBackdrop == nil {
+		if sharpImg == nil {
 			blurOp, blurSz = p.CachedBackdrop()
+		}
+		// Throttle ViewCube Snell's Law Liquid Glass bezel re-renders during
+		// high-FPS continuous camera orbit while updating immediately on scene,
+		// theme, or viewport resize changes.
+		sceneVer := p.ctrl.SceneVersion()
+		now := gtx.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		if p.ov.cubeBackdropVer == 0 ||
+			p.ov.cubeBackdropScene != sceneVer ||
+			p.ov.cubeBackdropSize != blurSz ||
+			p.ov.cubeBackdropDark != th.Dark ||
+			now.Sub(p.ov.cubeBackdropAt) >= 120*time.Millisecond {
+			p.ov.cubeBackdropVer = blurVer
+			p.ov.cubeBackdropScene = sceneVer
+			p.ov.cubeBackdropSize = blurSz
+			p.ov.cubeBackdropDark = th.Dark
+			p.ov.cubeBackdropAt = now
 		}
 		p.ov.hud.Cube.SetBackdrop(coreoverlays.ViewCubeOpts{
 			BackdropOp:       blurOp,
-			BackdropImg:      cubeBackdrop,
-			BackdropVersion:  blurVer,
+			BackdropImg:      sharpImg,
+			BackdropVersion:  p.ov.cubeBackdropVer,
 			BackdropFullSize: blurSz,
 			RightOffsetPx:    p.rightInsetPx,
 			TopOffsetPx:      hudTopY,
@@ -232,23 +261,28 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 }
 
 func (p *ViewportPanel) viewCubeCallbacks(aspect float64) coreoverlays.ViewCubeCallbacks {
-	return coreoverlays.ViewCubeCallbacks{
-		OnSnapPreset: func(preset camera.Preset) {
-			p.ctrl.SnapCameraPreset(preset, aspect)
-		},
-		OnToggleProjection: func() {
-			p.ctrl.ToggleCameraProjection()
-		},
-		OnOrbit: func(dYaw, dPitch float64) {
-			p.ctrl.StopCameraGlide()
-			p.ctrl.StopViewportCameraGlide()
-			if p.ctrl.Camera.Proj == camera.Orthographic {
-				p.ctrl.Camera.Proj = camera.Perspective
-			}
-			p.ctrl.Camera.Orbit(dYaw, dPitch)
-			p.ctrl.MarkDirty(app.DirtyCamera)
-		},
+	p.ov.viewCubeAspect = aspect
+	if !p.ov.viewCubeCBInit {
+		p.ov.viewCubeCBInit = true
+		p.ov.viewCubeCB = coreoverlays.ViewCubeCallbacks{
+			OnSnapPreset: func(preset camera.Preset) {
+				p.ctrl.SnapCameraPreset(preset, p.ov.viewCubeAspect)
+			},
+			OnToggleProjection: func() {
+				p.ctrl.ToggleCameraProjection()
+			},
+			OnOrbit: func(dYaw, dPitch float64) {
+				p.ctrl.StopCameraGlide()
+				p.ctrl.StopViewportCameraGlide()
+				if p.ctrl.Camera.Proj == camera.Orthographic {
+					p.ctrl.Camera.Proj = camera.Perspective
+				}
+				p.ctrl.Camera.Orbit(dYaw, dPitch)
+				p.ctrl.MarkDirty(app.DirtyCamera)
+			},
+		}
 	}
+	return p.ov.viewCubeCB
 }
 
 // canvasCallbacks builds Gongjang-core CanvasCallbacks wired to Aperture's

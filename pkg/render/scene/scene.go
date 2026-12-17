@@ -76,7 +76,7 @@ var (
 	MergeBuffers               = gjscene.MergeBuffers
 	ComputeBounds              = gjscene.ComputeBounds
 	TransformBuffer            = gjscene.TransformBuffer
-	RecalcSmoothNormals        = gjscene.RecalcSmoothNormals
+	RecalcSmoothNormals        = recalcSmoothNormalsFast
 	SliceMeshByPlane           = gjscene.SliceMeshByPlane
 	BuildWireframeEdges        = gjscene.BuildWireframeEdges
 )
@@ -345,6 +345,21 @@ func appendQuadTagged(mb *MeshBuffer, p0, p1, p2, p3 math3d.Vec3, compID uint32,
 }
 
 func signPow(x, p float64) float64 {
+	if p == 1.0 {
+		return x
+	}
+	if p == 0.5 {
+		if x < 0 {
+			return -math.Sqrt(-x)
+		}
+		return math.Sqrt(x)
+	}
+	if p == 2.0 {
+		if x < 0 {
+			return -x * x
+		}
+		return x * x
+	}
 	if x < 0 {
 		return -math.Pow(-x, p)
 	}

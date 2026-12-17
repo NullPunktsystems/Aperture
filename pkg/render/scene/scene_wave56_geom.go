@@ -16,7 +16,6 @@ import (
 	coremesh "github.com/NullPunktsystems/Gongjang-core/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/cadmesh"
-	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 func buildKinematicsParts(
@@ -53,7 +52,7 @@ func buildKinematicsParts(
 			}
 			if mb.TriangleCount() > 0 {
 				mb.ComputeBBox()
-				gjscene.RecalcSmoothNormals(mb, 0)
+				recalcSmoothNormalsFast(mb, 0)
 				out = append(out, MovingPartMesh{
 					Mesh:     mb,
 					Role:     "w8_kinematics_joints",
@@ -81,7 +80,7 @@ func buildKinematicsParts(
 			}
 			if mb.TriangleCount() > 0 {
 				mb.ComputeBBox()
-				gjscene.RecalcSmoothNormals(mb, 0)
+				recalcSmoothNormalsFast(mb, 0)
 				out = append(out, MovingPartMesh{
 					Mesh:     mb,
 					Role:     "w8_kinematics_prop",
@@ -129,7 +128,7 @@ func buildKinematicsParts(
 		cadmesh.AppendPipePolyline(mb, []math3d.Vec3{p0, p1}, 0.032, *compID, &pid)
 		if mb.TriangleCount() > 0 {
 			mb.ComputeBBox()
-			gjscene.RecalcSmoothNormals(mb, 0)
+			recalcSmoothNormalsFast(mb, 0)
 			out = append(out, MovingPartMesh{
 				Mesh:      mb,
 				Role:      "w8_kinematics_tvc",
@@ -154,7 +153,7 @@ func buildKinematicsParts(
 		}
 		if mb.TriangleCount() > 0 {
 			mb.ComputeBBox()
-			gjscene.RecalcSmoothNormals(mb, 0)
+			recalcSmoothNormalsFast(mb, 0)
 			out = append(out, MovingPartMesh{
 				Mesh:     mb,
 				Role:     "w8_kinematics_propulsor",
@@ -186,7 +185,7 @@ func vlmMeshToMeshBuffer(vm *geommesh.VLMMesh, compID uint32) *MeshBuffer {
 		return nil
 	}
 	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
+	recalcSmoothNormalsFast(mb, 0)
 	return mb
 }
 
@@ -344,7 +343,7 @@ func tankMeshToMeshBuffer(tm tanks.TankMesh, compID uint32) *MeshBuffer {
 		return nil
 	}
 	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
+	recalcSmoothNormalsFast(mb, 0)
 	return mb
 }
 
@@ -450,7 +449,7 @@ func buildFOVFrustumMesh(cfg fov.SensorFOVConfig, compID uint32) *MeshBuffer {
 		return nil
 	}
 	mb.ComputeBBox()
-	gjscene.RecalcSmoothNormals(mb, 0)
+	recalcSmoothNormalsFast(mb, 0)
 	return mb
 }
 
@@ -506,7 +505,7 @@ func buildEnvelopeParts(envelopes []*cadimport.ReferenceEnvelope, compID *uint32
 				mb = nil
 			} else {
 				mb.ComputeBBox()
-				gjscene.RecalcSmoothNormals(mb, 0)
+				recalcSmoothNormalsFast(mb, 0)
 			}
 		} else if env.Bounds.IsFinite() {
 			if pm := coremesh.BuildBoxMesh(env.Bounds.Min, env.Bounds.Max, *compID, 1); pm != nil {

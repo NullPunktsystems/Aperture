@@ -34,6 +34,13 @@ type ViewportPointHandle struct {
 	OnCancel  func(origPos math3d.Vec3)
 }
 
+type viewportPointHandleCache struct {
+	valid    bool
+	sceneVer uint64
+	modelPtr *model.AircraftModel
+	handles  []ViewportPointHandle
+}
+
 // RegisterViewportPointHandles attaches an external 3D point-handle provider (such as
 // B4's ThrustPointCAD handle) onto p's shared pick/drag/cancel/commit pipeline (#70).
 func RegisterViewportPointHandles(p *ViewportPanel, provider func(*app.Controller) []ViewportPointHandle) {
@@ -44,6 +51,7 @@ func RegisterViewportPointHandles(p *ViewportPanel, provider func(*app.Controlle
 	panelB2Mu.Lock()
 	st.pointHandleProviders = append(st.pointHandleProviders, provider)
 	panelB2Mu.Unlock()
+	p.ov.pointCache.valid = false
 }
 
 // ClearViewportPointHandles removes all externally registered point-handle providers on p.
@@ -55,6 +63,7 @@ func ClearViewportPointHandles(p *ViewportPanel) {
 	panelB2Mu.Lock()
 	st.pointHandleProviders = nil
 	panelB2Mu.Unlock()
+	p.ov.pointCache.valid = false
 }
 
 // SelectedPointHandleID returns the currently selected mass/point handle ID (or "").
@@ -82,8 +91,34 @@ func (p *ViewportPanel) collectViewportPointHandles() []ViewportPointHandle {
 	if p == nil || p.ctrl == nil {
 		return nil
 	}
-	var handles []ViewportPointHandle
+	st := getPanelB2(p)
+	panelB2Mu.Lock()
+	nProv := len(st.pointHandleProviders)
+	var providers []func(*app.Controller) []ViewportPointHandle
+	if nProv > 0 {
+		providers = append(providers, st.pointHandleProviders...)
+	}
+	panelB2Mu.Unlock()
+
 	cur := p.ctrl.ActiveModelSnapshot()
+	sceneVer := p.ctrl.SceneVersion()
+
+	// Zero-allocation fast path when no external providers are registered:
+	// mass-item handles depend only on (sceneVer, cur).
+	if nProv == 0 {
+		if cur == nil || len(cur.MassItems) == 0 {
+			p.ov.pointCache.valid = true
+			p.ov.pointCache.sceneVer = sceneVer
+			p.ov.pointCache.modelPtr = cur
+			p.ov.pointCache.handles = p.ov.pointCache.handles[:0]
+			return nil
+		}
+		if p.ov.pointCache.valid && p.ov.pointCache.sceneVer == sceneVer && p.ov.pointCache.modelPtr == cur {
+			return p.ov.pointCache.handles
+		}
+	}
+
+	handles := p.ov.pointCache.handles[:0]
 	if cur != nil && len(cur.MassItems) > 0 {
 		for i, item := range cur.MassItems {
 			idx := i
@@ -116,11 +151,6 @@ func (p *ViewportPanel) collectViewportPointHandles() []ViewportPointHandle {
 		}
 	}
 
-	st := getPanelB2(p)
-	panelB2Mu.Lock()
-	providers := append([]func(*app.Controller) []ViewportPointHandle(nil), st.pointHandleProviders...)
-	panelB2Mu.Unlock()
-
 	for _, prov := range providers {
 		if prov == nil {
 			continue
@@ -134,6 +164,10 @@ func (p *ViewportPanel) collectViewportPointHandles() []ViewportPointHandle {
 			}
 		}
 	}
+	p.ov.pointCache.handles = handles
+	p.ov.pointCache.sceneVer = sceneVer
+	p.ov.pointCache.modelPtr = cur
+	p.ov.pointCache.valid = nProv == 0
 	return handles
 }
 

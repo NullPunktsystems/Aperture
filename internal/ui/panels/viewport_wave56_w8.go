@@ -36,6 +36,7 @@ type Wave56SceneHooks struct {
 
 type ctrlWave56State struct {
 	rev     atomic.Uint64
+	active  atomic.Bool
 	mu      sync.RWMutex
 	toggles scene.Wave56OverlayToggles
 }
@@ -86,6 +87,7 @@ func SetControllerWave56Toggles(c *app.Controller, toggles scene.Wave56OverlayTo
 	st.mu.Lock()
 	changed := st.toggles != toggles
 	st.toggles = toggles
+	st.active.Store(toggles.AnyActive())
 	st.mu.Unlock()
 	if changed {
 		NotifyViewportWave56Dirty(c)
@@ -114,30 +116,71 @@ type wave56OverlayCacheKey struct {
 	toggles      scene.Wave56OverlayToggles
 }
 
-type viewportWave56State struct {
-	mu          sync.RWMutex
-	toggles     scene.Wave56OverlayToggles
-	hooks       Wave56SceneHooks
-	rev         uint64
-	cacheValid  bool
-	cacheKey    wave56OverlayCacheKey
-	cachedScene *scene.Scene
-	hadOverlay  bool
-	hasL3Cp     bool
+const (
+	w56FlagPanelToggles uint32 = 1 << iota
+	w56FlagHasHooks
+	w56FlagHadOverlay
+	w56FlagHasL3Cp
+)
+
+func (h *Wave56SceneHooks) hasAnyToggleHook() bool {
+	return h.ShowControlMesh != nil || h.ShowKinematics != nil || h.ShowFOVCones != nil ||
+		h.ShowLandingGear != nil || h.ShowIntakes != nil || h.ShowWingboxTanks != nil ||
+		h.ShowEnvelopes != nil || h.ShowKarmanFairing != nil || h.ShowL3CpOverlay != nil ||
+		h.ShowDiffGhost != nil
 }
 
-var viewportWave56Store sync.Map // map[*ViewportPanel]*viewportWave56State
+type viewportWave56State struct {
+	fastFlags     atomic.Uint32
+	ctrlState     atomic.Pointer[ctrlWave56State]
+	mu            sync.RWMutex
+	toggles       scene.Wave56OverlayToggles
+	hooks         Wave56SceneHooks
+	hasToggleHook bool
+	rev           uint64
+	cacheValid    bool
+	cacheKey      wave56OverlayCacheKey
+	cachedScene   *scene.Scene
+	hadOverlay    bool
+	hasL3Cp       bool
+	summaryKey    scene.Wave56OverlayToggles
+	summaryStr    string
+}
+
+func (st *viewportWave56State) syncFastFlagsLocked() {
+	var flags uint32
+	if st.toggles.AnyActive() {
+		flags |= w56FlagPanelToggles
+	}
+	if st.hasToggleHook {
+		flags |= w56FlagHasHooks
+	}
+	if st.hadOverlay || st.hasL3Cp {
+		flags |= w56FlagHadOverlay
+	}
+	if st.hasL3Cp {
+		flags |= w56FlagHasL3Cp
+	}
+	st.fastFlags.Store(flags)
+}
 
 func getViewportWave56State(p *ViewportPanel) *viewportWave56State {
 	if p == nil {
 		return nil
 	}
-	if v, ok := viewportWave56Store.Load(p); ok {
-		return v.(*viewportWave56State)
+	return &p.wave56
+}
+
+func (p *ViewportPanel) getCtrlWave56() *ctrlWave56State {
+	if p == nil || p.ctrl == nil {
+		return nil
 	}
-	st := &viewportWave56State{}
-	actual, _ := viewportWave56Store.LoadOrStore(p, st)
-	return actual.(*viewportWave56State)
+	if cst := p.wave56.ctrlState.Load(); cst != nil {
+		return cst
+	}
+	cst := getCtrlWave56State(p.ctrl)
+	p.wave56.ctrlState.Store(cst)
+	return cst
 }
 
 // Wave56Toggles returns the viewport's current Wave 5-6 overlay toggle flags.
@@ -165,6 +208,7 @@ func (p *ViewportPanel) SetWave56Toggles(toggles scene.Wave56OverlayToggles) {
 	if changed {
 		st.rev++
 		st.cacheValid = false
+		st.syncFastFlagsLocked()
 	}
 	st.mu.Unlock()
 	if changed {
@@ -181,8 +225,10 @@ func (p *ViewportPanel) RegisterWave56Hooks(hooks Wave56SceneHooks) {
 	}
 	st.mu.Lock()
 	st.hooks = hooks
+	st.hasToggleHook = hooks.hasAnyToggleHook()
 	st.rev++
 	st.cacheValid = false
+	st.syncFastFlagsLocked()
 	st.mu.Unlock()
 	p.invalidateWave56RenderCache()
 }
@@ -289,43 +335,106 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 	if p == nil || p.ctrl == nil || base == nil {
 		return base, false
 	}
-	st := getViewportWave56State(p)
+	st := &p.wave56
+	cst := p.getCtrlWave56()
+
+	// O(1) lock-free fast path when no panel/controller/hook overlays are active
+	// and no prior overlay needs cleanup.
+	if st.fastFlags.Load() == 0 && (cst == nil || !cst.active.Load()) {
+		if !p.ctrl.Wave5Snapshot().ShowWakeStreamlines {
+			return base, false
+		}
+	}
+
 	w5 := p.ctrl.Wave5Snapshot()
-	toggles, hooks, panelRev := p.effectiveWave56Toggles(w5.ShowWakeStreamlines)
-	ctrlRev := Wave56DirtyRevision(p.ctrl)
+	var ctrlRev uint64
+	var ct scene.Wave56OverlayToggles
+	if cst != nil {
+		ctrlRev = cst.rev.Load()
+		if cst.active.Load() {
+			cst.mu.RLock()
+			ct = cst.toggles
+			cst.mu.RUnlock()
+		}
+	}
+
+	st.mu.RLock()
+	toggles := mergeWave56Toggles(st.toggles, ct)
+	if w5.ShowWakeStreamlines {
+		toggles.ShowWakeStreamlines = true
+	}
+	if st.hasToggleHook {
+		h := &st.hooks
+		if h.ShowControlMesh != nil && h.ShowControlMesh() {
+			toggles.ShowControlMesh = true
+		}
+		if h.ShowKinematics != nil && h.ShowKinematics() {
+			toggles.ShowKinematics = true
+		}
+		if h.ShowFOVCones != nil && h.ShowFOVCones() {
+			toggles.ShowFOVCones = true
+		}
+		if h.ShowLandingGear != nil && h.ShowLandingGear() {
+			toggles.ShowLandingGear = true
+		}
+		if h.ShowIntakes != nil && h.ShowIntakes() {
+			toggles.ShowIntakes = true
+		}
+		if h.ShowWingboxTanks != nil && h.ShowWingboxTanks() {
+			toggles.ShowWingboxTanks = true
+		}
+		if h.ShowEnvelopes != nil && h.ShowEnvelopes() {
+			toggles.ShowEnvelopes = true
+		}
+		if h.ShowKarmanFairing != nil && h.ShowKarmanFairing() {
+			toggles.ShowKarmanFairing = true
+		}
+		if h.ShowL3CpOverlay != nil && h.ShowL3CpOverlay() {
+			toggles.ShowL3CpOverlay = true
+		}
+		if h.ShowDiffGhost != nil && h.ShowDiffGhost() {
+			toggles.ShowDiffGhost = true
+		}
+	}
 
 	if !toggles.AnyActive() {
+		hadAny := st.hadOverlay || st.hasL3Cp
+		st.mu.RUnlock()
+		if !hadAny {
+			return base, false
+		}
 		st.mu.Lock()
 		changed := st.hadOverlay || st.hasL3Cp
 		st.hadOverlay = false
 		st.hasL3Cp = false
 		st.cacheValid = false
 		st.cachedScene = nil
+		st.syncFastFlagsLocked()
 		st.mu.Unlock()
 		return base, changed
 	}
 
 	var l3UpdatedNs int64
-	if toggles.ShowL3CpOverlay && hooks.L3CpUpdatedAt != nil {
-		l3UpdatedNs = hooks.L3CpUpdatedAt()
+	if toggles.ShowL3CpOverlay && st.hooks.L3CpUpdatedAt != nil {
+		l3UpdatedNs = st.hooks.L3CpUpdatedAt()
 	}
 
 	key := wave56OverlayCacheKey{
 		baseScene:    base,
 		sceneVersion: p.ctrl.SceneVersion(),
 		ctrlRev:      ctrlRev,
-		panelRev:     panelRev,
+		panelRev:     st.rev,
 		w5UpdatedNs:  w5.UpdatedAt.UnixNano(),
 		l3UpdatedNs:  l3UpdatedNs,
 		toggles:      toggles,
 	}
 
-	st.mu.RLock()
 	if st.cacheValid && st.cacheKey == key && st.cachedScene != nil {
 		cached := st.cachedScene
 		st.mu.RUnlock()
 		return cached, false
 	}
+	hooks := st.hooks
 	st.mu.RUnlock()
 
 	in := p.collectWave56OverlayInput(base, toggles, hooks, w5)
@@ -338,6 +447,7 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 	st.cacheValid = true
 	st.hadOverlay = !ov.IsEmpty()
 	st.hasL3Cp = toggles.ShowL3CpOverlay && ov.Aero != nil
+	st.syncFastFlagsLocked()
 	st.mu.Unlock()
 
 	return composed, true
@@ -346,14 +456,10 @@ func (p *ViewportPanel) applyWave56SceneOverlays(base *scene.Scene) (*scene.Scen
 // hasActiveWave56L3Cp reports whether the currently composed viewport scene
 // carries an active L3 surface Cp contour overlay (#124), with zero allocations.
 func (p *ViewportPanel) hasActiveWave56L3Cp() bool {
-	st := getViewportWave56State(p)
-	if st == nil {
+	if p == nil {
 		return false
 	}
-	st.mu.RLock()
-	on := st.hasL3Cp
-	st.mu.RUnlock()
-	return on
+	return p.wave56.fastFlags.Load()&w56FlagHasL3Cp != 0
 }
 
 func (p *ViewportPanel) collectWave56OverlayInput(
@@ -457,11 +563,26 @@ func (p *ViewportPanel) activeWave56OverlaySummary() string {
 	if p == nil || p.ctrl == nil {
 		return ""
 	}
+	st := &p.wave56
+	cst := p.getCtrlWave56()
+	if st.fastFlags.Load() == 0 && (cst == nil || !cst.active.Load()) {
+		if !p.ctrl.Wave5Snapshot().ShowWakeStreamlines {
+			return ""
+		}
+	}
 	w5 := p.ctrl.Wave5Snapshot()
 	t, _, _ := p.effectiveWave56Toggles(w5.ShowWakeStreamlines)
 	if !t.AnyActive() {
 		return ""
 	}
+	st.mu.RLock()
+	if st.summaryKey == t && st.summaryStr != "" {
+		s := st.summaryStr
+		st.mu.RUnlock()
+		return s
+	}
+	st.mu.RUnlock()
+
 	tags := make([]string, 0, 8)
 	if t.ShowWakeStreamlines {
 		tags = append(tags, "WAKE")
@@ -496,5 +617,10 @@ func (p *ViewportPanel) activeWave56OverlaySummary() string {
 	if t.ShowDiffGhost {
 		tags = append(tags, "GHOST")
 	}
-	return "3D OVERLAYS · " + strings.Join(tags, " · ")
+	s := "3D OVERLAYS · " + strings.Join(tags, " · ")
+	st.mu.Lock()
+	st.summaryKey = t
+	st.summaryStr = s
+	st.mu.Unlock()
+	return s
 }

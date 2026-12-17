@@ -24,6 +24,77 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
+type viewportSnapNodeCache struct {
+	valid    bool
+	sceneVer uint64
+	modelPtr *model.AircraftModel
+	nodes    []parenting.SnapNode
+
+	projValid bool
+	projCam   camera.State
+	projW     int
+	projH     int
+	projPts   []f32.Point
+	projOK    []bool
+
+	tagValid bool
+	tagID    string
+	tagDrag  bool
+	tagDistQ int
+	tagStr   string
+}
+
+func (p *ViewportPanel) cachedSnapNodes(cur *model.AircraftModel) []parenting.SnapNode {
+	if cur == nil {
+		return nil
+	}
+	sceneVer := uint64(0)
+	if p.ctrl != nil {
+		sceneVer = p.ctrl.SceneVersion()
+	}
+	sc := &p.ov.snapCache
+	if sc.valid && sc.sceneVer == sceneVer && sc.modelPtr == cur {
+		return sc.nodes
+	}
+	sc.nodes = parenting.GenerateSnapNodes(cur)
+	sc.sceneVer = sceneVer
+	sc.modelPtr = cur
+	sc.valid = true
+	sc.projValid = false
+	sc.tagValid = false
+	return sc.nodes
+}
+
+func (p *ViewportPanel) cachedProjectedSnapNodes(
+	cam camera.State,
+	cur *model.AircraftModel,
+	physW, physH int,
+) ([]parenting.SnapNode, []f32.Point, []bool) {
+	nodes := p.cachedSnapNodes(cur)
+	if len(nodes) == 0 {
+		return nil, nil, nil
+	}
+	sc := &p.ov.snapCache
+	if sc.projValid && sc.projCam == cam && sc.projW == physW && sc.projH == physH && len(sc.projPts) == len(nodes) {
+		return nodes, sc.projPts, sc.projOK
+	}
+	if cap(sc.projPts) < len(nodes) {
+		sc.projPts = make([]f32.Point, len(nodes))
+		sc.projOK = make([]bool, len(nodes))
+	} else {
+		sc.projPts = sc.projPts[:len(nodes)]
+		sc.projOK = sc.projOK[:len(nodes)]
+	}
+	for i, n := range nodes {
+		sc.projPts[i], sc.projOK[i] = projectWorldToScreen(cam, n.PositionCAD, physW, physH)
+	}
+	sc.projCam = cam
+	sc.projW = physW
+	sc.projH = physH
+	sc.projValid = true
+	return nodes, sc.projPts, sc.projOK
+}
+
 // NearestProjectedSnapNode projects all 3D NODES snap points of m into viewport
 // pixel space and returns the closest snap node within maxRadiusPx of screenPos,
 // skipping nodes belonging to excludeCompID.
@@ -168,22 +239,62 @@ func (p *ViewportPanel) drawAttachSnapNodesOverlay(
 	if cur == nil {
 		return
 	}
-	nodes := parenting.GenerateSnapNodes(cur)
+	nodes, projPts, projOK := p.cachedProjectedSnapNodes(cam, cur, physW, physH)
 	if len(nodes) == 0 {
 		return
 	}
 
 	excludeID := p.selectedComponentIDForSnap(cur)
 	draggingMove := p.gizmoAxis >= 0 && p.gizmoMode == "move"
-	var nearestID string
+	var nearestIdx = -1
 	var nearestDistM float64
-	if target, distM, ok := ResolveGizmoDragSnap(
-		cam, cur, excludeID, p.lastPos,
-		p.ov.gizmoPivotOrigin, p.ov.gizmoPivotValid,
-		draggingMove, physW, physH,
-	); ok {
-		nearestID = target.ID
-		nearestDistM = distM
+
+	// Find nearest snap node using the already-projected 2D points (zero NURBS/airfoil re-eval).
+	cursorPos := p.lastPos
+	searchProjected := func(maxR float64) int {
+		bestDistSq := maxR * maxR
+		best := -1
+		for i, n := range nodes {
+			if !projOK[i] || (excludeID != "" && n.ComponentID == excludeID) {
+				continue
+			}
+			dx := float64(projPts[i].X - cursorPos.X)
+			dy := float64(projPts[i].Y - cursorPos.Y)
+			dSq := dx*dx + dy*dy
+			if dSq <= bestDistSq {
+				bestDistSq = dSq
+				best = i
+			}
+		}
+		return best
+	}
+
+	if draggingMove {
+		if idx := searchProjected(48.0); idx >= 0 {
+			nearestIdx = idx
+			if p.ov.gizmoPivotValid {
+				nearestDistM = nodes[idx].PositionCAD.Sub(p.ov.gizmoPivotOrigin).Norm()
+			}
+		}
+	}
+	if nearestIdx < 0 && (cursorPos.X > 0 || cursorPos.Y > 0) {
+		if idx := searchProjected(28.0); idx >= 0 {
+			nearestIdx = idx
+			if p.ov.gizmoPivotValid {
+				nearestDistM = nodes[idx].PositionCAD.Sub(p.ov.gizmoPivotOrigin).Norm()
+			}
+		}
+	}
+	if nearestIdx < 0 && p.ov.gizmoPivotValid {
+		if target, distM, ok := parenting.FindNearestSnapNode(nodes, p.ov.gizmoPivotOrigin, excludeID, 1.5); ok {
+			for i := range nodes {
+				if nodes[i].ID == target.ID {
+					nearestIdx = i
+					nearestDistM = distM
+					break
+				}
+			}
+		}
 	}
 
 	haloCol := th.Pal.BgCanvas
@@ -195,16 +306,16 @@ func (p *ViewportPanel) drawAttachSnapNodesOverlay(
 	var activePt f32.Point
 	hasActive := false
 
-	for _, n := range nodes {
-		pt, ok := projectWorldToScreen(cam, n.PositionCAD, physW, physH)
-		if !ok {
+	for i, n := range nodes {
+		if !projOK[i] {
 			continue
 		}
+		pt := projPts[i]
 		if pt.X < 6 || pt.X > float32(physW-6) || pt.Y < 6 || pt.Y > float32(physH-6) {
 			continue
 		}
 		isSelf := excludeID != "" && n.ComponentID == excludeID
-		isTarget := n.ID == nearestID && nearestID != ""
+		isTarget := i == nearestIdx
 
 		fillCol := pal.steelBlue
 		radius := float32(4.2)
@@ -242,12 +353,24 @@ func (p *ViewportPanel) drawAttachSnapNodesOverlay(
 			}
 		}
 
-		tag := fmt.Sprintf("%s  U:%.2f W:%.2f", activeNode.Label, activeNode.U, activeNode.W)
-		if activeNode.AttachMode == parenting.AttachTip {
-			tag = fmt.Sprintf("%s  [TIP]", activeNode.Label)
-		}
-		if draggingMove {
-			tag = fmt.Sprintf("SNAP -> %s (%.2fm)", activeNode.Label, nearestDistM)
+		sc := &p.ov.snapCache
+		distQ := int(math.Round(nearestDistM * 100.0))
+		var tag string
+		if sc.tagValid && sc.tagID == activeNode.ID && sc.tagDrag == draggingMove && (!draggingMove || sc.tagDistQ == distQ) {
+			tag = sc.tagStr
+		} else {
+			tag = fmt.Sprintf("%s  U:%.2f W:%.2f", activeNode.Label, activeNode.U, activeNode.W)
+			if activeNode.AttachMode == parenting.AttachTip {
+				tag = fmt.Sprintf("%s  [TIP]", activeNode.Label)
+			}
+			if draggingMove {
+				tag = fmt.Sprintf("SNAP -> %s (%.2fm)", activeNode.Label, nearestDistM)
+			}
+			sc.tagValid = true
+			sc.tagID = activeNode.ID
+			sc.tagDrag = draggingMove
+			sc.tagDistQ = distQ
+			sc.tagStr = tag
 		}
 		macro := op.Record(gtx.Ops)
 		ngtx := gtx
