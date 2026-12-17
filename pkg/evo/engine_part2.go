@@ -24,7 +24,7 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 	taper0 := 0.30
 	twist0 := -2.0 * math.Pi / 180.0
 	dihed0 := 0.0
-	if idx := findWingByRoles(baseModel, "main_wing", "wing"); idx >= 0 {
+	if idx := findTargetWingIndex(baseModel, cfg.TargetWingID, "main_wing", "wing"); idx >= 0 {
 		w := baseModel.Geometry.Wings[idx]
 		if len(w.Sections) >= 2 {
 			last := w.Sections[len(w.Sections)-1]
@@ -61,11 +61,11 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
 			candTmp := Candidate{ID: id, Part: PartWingPlanform, Genome: g}
-			if err := mutateModelForCandidate(cp, candTmp); err != nil {
+			if err := mutateModelForCandidateWithConfig(cp, candTmp, cfg); err != nil {
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
 
-			wIdx := findWingByRoles(cp, "main_wing", "wing")
+			wIdx := findTargetWingIndex(cp, cfg.TargetWingID, "main_wing", "wing")
 			if wIdx < 0 {
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
@@ -100,10 +100,18 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			pm := mergeEvoPanelMeshes(mesh.BuildFullWingMeshes(ew, 1, 1))
 			frontalDBSM := evalFrontalSectorDBSM(pm, false)
 
-			// Minimum wing-area / wing-loading constraint relative to baseline
+			// Minimum wing-area / stall-speed / volume constraints
 			viol := 0.0
 			if baseSRef > 0 && cp.Ref.SRef < 0.94*baseSRef {
 				viol += ((0.94*baseSRef - cp.Ref.SRef) / baseSRef) * 150.0
+			}
+			vStall := estimateStallSpeedMS(cp, cp.Ref.SRef, tc)
+			wingVol := estimateWingVolumeM3(cp.Ref.SRef, cp.Ref.CRef, tc)
+			if cfg.MaxStallSpeedMS > 0 && vStall > cfg.MaxStallSpeedMS {
+				viol += (vStall - cfg.MaxStallSpeedMS) * 12.0
+			}
+			if cfg.MinFuelVolumeM3 > 0 && wingVol < cfg.MinFuelVolumeM3 {
+				viol += (cfg.MinFuelVolumeM3 - wingVol) * 80.0
 			}
 
 			// Structural wing mass estimate (Raymer fighter wing weight scaling with span^1.2 * S^0.6 / cos(sweep))
@@ -134,6 +142,8 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 					"frontal_rcs_dbsm": frontalDBSM,
 					"wing_mass_kg":     wingMassKg,
 					"sweep_deg":        g[1] * 180.0 / math.Pi,
+					"stall_speed_ms":   vStall,
+					"wing_volume_m3":   wingVol,
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,
@@ -298,7 +308,7 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 	sweep0Deg := 32.0
 	taper0 := 0.28
 	tc0 := 0.055
-	if idx := findWingByRoles(baseModel, "main_wing", "wing"); idx >= 0 {
+	if idx := findTargetWingIndex(baseModel, cfg.TargetWingID, "main_wing", "wing"); idx >= 0 {
 		w := baseModel.Geometry.Wings[idx]
 		if len(w.Sections) >= 2 {
 			last := w.Sections[len(w.Sections)-1]
@@ -344,10 +354,10 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			if err != nil {
 				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
 			}
-			if err := mutateModelForCandidate(cp, Candidate{ID: id, Part: PartFullAircraft, Genome: g}); err != nil {
+			if err := mutateModelForCandidateWithConfig(cp, Candidate{ID: id, Part: PartFullAircraft, Genome: g}, cfg); err != nil {
 				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
 			}
-			wIdx := findWingByRoles(cp, "main_wing", "wing")
+			wIdx := findTargetWingIndex(cp, cfg.TargetWingID, "main_wing", "wing")
 			if wIdx < 0 {
 				return invalidCandidate(id, PartFullAircraft, gen, g, 4)
 			}
@@ -445,6 +455,14 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			if cfg.MaxRCSdBsm != 0 && frontalDBSM > cfg.MaxRCSdBsm {
 				viol += (frontalDBSM - cfg.MaxRCSdBsm) * 15.0
 			}
+			vStall := estimateStallSpeedMS(cp, cp.Ref.SRef, tc)
+			wingVol := estimateWingVolumeM3(cp.Ref.SRef, cp.Ref.CRef, tc)
+			if cfg.MaxStallSpeedMS > 0 && vStall > cfg.MaxStallSpeedMS {
+				viol += (vStall - cfg.MaxStallSpeedMS) * 12.0
+			}
+			if cfg.MinFuelVolumeM3 > 0 && wingVol < cfg.MinFuelVolumeM3 {
+				viol += (cfg.MinFuelVolumeM3 - wingVol) * 80.0
+			}
 
 			// Agility index: higher wing area, lower static margin, forward/moderate sweep, high thrust/mass
 			agilityIdx := clamp(
@@ -486,6 +504,8 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 					"static_margin":    staticMargin,
 					"agility_index":    agilityIdx,
 					"range_index":      rangeIdx,
+					"stall_speed_ms":   vStall,
+					"wing_volume_m3":   wingVol,
 				},
 				ConstraintViol: viol,
 				ScalarScore:    score,

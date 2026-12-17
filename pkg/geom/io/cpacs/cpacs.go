@@ -9,11 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
+
+// MaxCPACSBytes caps incoming CPACS XML payload size to prevent memory exhaustion.
+const MaxCPACSBytes = 16 << 20 // 16 MiB
 
 // Document is the root DLR CPACS v3.5 XML document structure.
 type Document struct {
@@ -45,6 +51,7 @@ type AircraftModelXML struct {
 	Reference      ReferenceXML  `xml:"reference"`
 	Fuselages      *FuselagesXML `xml:"fuselages,omitempty"`
 	Wings          *WingsXML     `xml:"wings,omitempty"`
+	Controls       *ControlsXML  `xml:"controls,omitempty"`
 }
 
 type ReferenceXML struct {
@@ -65,11 +72,13 @@ type FuselagesXML struct {
 }
 
 type FuselageXML struct {
-	UID      string             `xml:"uID,attr"`
-	Name     string             `xml:"name"`
-	Role     string             `xml:"role,attr,omitempty"`
-	Origin   Point3XML          `xml:"transformation>translation"`
-	Sections []FuselageSecXML   `xml:"sections>section"`
+	UID      string           `xml:"uID,attr"`
+	Name     string           `xml:"name"`
+	Role     string           `xml:"role,attr,omitempty"`
+	Symmetry string           `xml:"symmetry,attr,omitempty"`
+	Origin   Point3XML        `xml:"transformation>translation"`
+	Rotation *Point3XML       `xml:"transformation>rotation,omitempty"`
+	Sections []FuselageSecXML `xml:"sections>section"`
 }
 
 type FuselageSecXML struct {
@@ -86,12 +95,33 @@ type WingsXML struct {
 }
 
 type WingXML struct {
-	UID       string          `xml:"uID,attr"`
-	Name      string          `xml:"name"`
-	Role      string          `xml:"role,attr,omitempty"`
-	Symmetry  string          `xml:"symmetry,attr,omitempty"`
-	Origin    Point3XML       `xml:"transformation>translation"`
-	Sections  []WingSecXML    `xml:"sections>section"`
+	UID          string       `xml:"uID,attr"`
+	Name         string       `xml:"name"`
+	Role         string       `xml:"role,attr,omitempty"`
+	Symmetry     string       `xml:"symmetry,attr,omitempty"`
+	RadialCount  int          `xml:"radialCount,attr,omitempty"`
+	IncidenceDeg float64      `xml:"incidenceDeg,attr,omitempty"`
+	Origin       Point3XML    `xml:"transformation>translation"`
+	Rotation     *Point3XML   `xml:"transformation>rotation,omitempty"`
+	Sections     []WingSecXML `xml:"sections>section"`
+}
+
+type ControlsXML struct {
+	Items []ControlSurfaceXML `xml:"controlSurface"`
+}
+
+type ControlSurfaceXML struct {
+	UID          string  `xml:"uID,attr"`
+	ParentUID    string  `xml:"parentUID,attr"`
+	Type         string  `xml:"type,attr"`
+	EtaIn        float64 `xml:"etaIn"`
+	EtaOut       float64 `xml:"etaOut"`
+	HingeFracIn  float64 `xml:"hingeFracIn"`
+	HingeFracOut float64 `xml:"hingeFracOut"`
+	MinDeflDeg   float64 `xml:"minDeflDeg"`
+	MaxDeflDeg   float64 `xml:"maxDeflDeg"`
+	Symmetric    bool    `xml:"symmetric,attr,omitempty"`
+	AntiSym      bool    `xml:"antiSym,attr,omitempty"`
 }
 
 type WingSecXML struct {
@@ -110,6 +140,9 @@ type WingSecXML struct {
 func ExportXML(m *model.AircraftModel) ([]byte, error) {
 	if m == nil {
 		return nil, errors.New("cpacs: nil aircraft model")
+	}
+	if !allFinite(m.Ref.SRef, m.Ref.CRef, m.Ref.BRef, m.Ref.MRCCAD.X, m.Ref.MRCCAD.Y, m.Ref.MRCCAD.Z) {
+		return nil, errors.New("cpacs: non-finite reference geometry")
 	}
 	uid := strings.TrimSpace(m.Meta.ID)
 	if uid == "" {
@@ -141,11 +174,21 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 					Shape:    s.Shape,
 				})
 			}
+			sym := ""
+			if f.Symmetric {
+				sym = "x-z-plane"
+			}
+			var rot *Point3XML
+			if f.RotationDeg.X != 0 || f.RotationDeg.Y != 0 || f.RotationDeg.Z != 0 {
+				rot = &Point3XML{X: f.RotationDeg.X, Y: f.RotationDeg.Y, Z: f.RotationDeg.Z}
+			}
 			fx.Items = append(fx.Items, FuselageXML{
 				UID:      f.ID,
 				Name:     f.Name,
 				Role:     f.Role,
+				Symmetry: sym,
 				Origin:   Point3XML{X: f.OriginCAD.X, Y: f.OriginCAD.Y, Z: f.OriginCAD.Z},
+				Rotation: rot,
 				Sections: secs,
 			})
 		}
@@ -174,16 +217,44 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 					AirfoilCode: s.Airfoil.Code,
 				})
 			}
+			var rot *Point3XML
+			if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
+				rot = &Point3XML{X: w.RotationDeg.X, Y: w.RotationDeg.Y, Z: w.RotationDeg.Z}
+			}
 			wx.Items = append(wx.Items, WingXML{
-				UID:      w.ID,
-				Name:     w.Name,
-				Role:     w.Role,
-				Symmetry: sym,
-				Origin:   Point3XML{X: w.OriginCAD.X, Y: w.OriginCAD.Y, Z: w.OriginCAD.Z},
-				Sections: secs,
+				UID:          w.ID,
+				Name:         w.Name,
+				Role:         w.Role,
+				Symmetry:     sym,
+				RadialCount:  w.RadialCount,
+				IncidenceDeg: w.Incidence * (180.0 / math.Pi),
+				Origin:       Point3XML{X: w.OriginCAD.X, Y: w.OriginCAD.Y, Z: w.OriginCAD.Z},
+				Rotation:     rot,
+				Sections:     secs,
 			})
 		}
 		am.Wings = wx
+	}
+
+	if len(m.Geometry.Controls) > 0 {
+		const rad2deg = 180.0 / math.Pi
+		cx := &ControlsXML{Items: make([]ControlSurfaceXML, 0, len(m.Geometry.Controls))}
+		for _, cs := range m.Geometry.Controls {
+			cx.Items = append(cx.Items, ControlSurfaceXML{
+				UID:          cs.ID,
+				ParentUID:    cs.ParentID,
+				Type:         cs.Type,
+				EtaIn:        cs.EtaIn,
+				EtaOut:       cs.EtaOut,
+				HingeFracIn:  cs.HingeFracIn,
+				HingeFracOut: cs.HingeFracOut,
+				MinDeflDeg:   cs.MinDeflRad * rad2deg,
+				MaxDeflDeg:   cs.MaxDeflRad * rad2deg,
+				Symmetric:    cs.Symmetric,
+				AntiSym:      cs.AntiSym,
+			})
+		}
+		am.Controls = cx
 	}
 
 	doc := Document{
@@ -211,6 +282,9 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("cpacs: empty xml payload")
 	}
+	if len(raw) > MaxCPACSBytes {
+		return nil, fmt.Errorf("cpacs: payload size %d exceeds %d byte limit", len(raw), MaxCPACSBytes)
+	}
 	var doc Document
 	if err := xml.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("cpacs: unmarshal xml: %w", err)
@@ -219,6 +293,9 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 		return nil, errors.New("cpacs: no aircraft model element found")
 	}
 	am := doc.Vehicles.Aircraft.Models[0]
+	if !allFinite(am.Reference.Area, am.Reference.Length, am.Reference.Span, am.Reference.Point.X, am.Reference.Point.Y, am.Reference.Point.Z) {
+		return nil, errors.New("cpacs: non-finite reference geometry")
+	}
 	out := &model.AircraftModel{
 		Schema: model.SchemaAircraft,
 		Meta: model.AircraftMetadata{
@@ -252,20 +329,36 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 			if !allFinite(f.Origin.X, f.Origin.Y, f.Origin.Z) {
 				return nil, fmt.Errorf("cpacs: non-finite fuselage origin in %q", f.UID)
 			}
+			var rot math3d.Vec3
+			if f.Rotation != nil {
+				if !allFinite(f.Rotation.X, f.Rotation.Y, f.Rotation.Z) {
+					return nil, fmt.Errorf("cpacs: non-finite fuselage rotation in %q", f.UID)
+				}
+				rot = math3d.Vec3{X: f.Rotation.X, Y: f.Rotation.Y, Z: f.Rotation.Z}
+			}
 			out.Geometry.Fuselages = append(out.Geometry.Fuselages, model.FuselageSpec{
-				ID:        f.UID,
-				Name:      f.Name,
-				Role:      f.Role,
-				OriginCAD: math3d.Vec3{X: f.Origin.X, Y: f.Origin.Y, Z: f.Origin.Z},
-				Sections:  secs,
+				ID:          f.UID,
+				Name:        f.Name,
+				Role:        f.Role,
+				Symmetric:   strings.EqualFold(f.Symmetry, "x-z-plane"),
+				OriginCAD:   math3d.Vec3{X: f.Origin.X, Y: f.Origin.Y, Z: f.Origin.Z},
+				RotationDeg: rot,
+				Sections:    secs,
 			})
 		}
 	}
 
 	if am.Wings != nil {
 		for _, w := range am.Wings.Items {
-			if !allFinite(w.Origin.X, w.Origin.Y, w.Origin.Z) {
-				return nil, fmt.Errorf("cpacs: non-finite wing origin in %q", w.UID)
+			if !allFinite(w.Origin.X, w.Origin.Y, w.Origin.Z, w.IncidenceDeg) {
+				return nil, fmt.Errorf("cpacs: non-finite wing origin/incidence in %q", w.UID)
+			}
+			var rot math3d.Vec3
+			if w.Rotation != nil {
+				if !allFinite(w.Rotation.X, w.Rotation.Y, w.Rotation.Z) {
+					return nil, fmt.Errorf("cpacs: non-finite wing rotation in %q", w.UID)
+				}
+				rot = math3d.Vec3{X: w.Rotation.X, Y: w.Rotation.Y, Z: w.Rotation.Z}
 			}
 			secs := make([]model.WingSection, 0, len(w.Sections))
 			for _, s := range w.Sections {
@@ -287,12 +380,37 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 				})
 			}
 			out.Geometry.Wings = append(out.Geometry.Wings, model.WingSpec{
-				ID:        w.UID,
-				Name:      w.Name,
-				Role:      w.Role,
-				Symmetric: strings.EqualFold(w.Symmetry, "x-z-plane"),
-				OriginCAD: math3d.Vec3{X: w.Origin.X, Y: w.Origin.Y, Z: w.Origin.Z},
-				Sections:  secs,
+				ID:          w.UID,
+				Name:        w.Name,
+				Role:        w.Role,
+				Symmetric:   strings.EqualFold(w.Symmetry, "x-z-plane"),
+				RadialCount: w.RadialCount,
+				Incidence:   w.IncidenceDeg * (math.Pi / 180.0),
+				OriginCAD:   math3d.Vec3{X: w.Origin.X, Y: w.Origin.Y, Z: w.Origin.Z},
+				RotationDeg: rot,
+				Sections:    secs,
+			})
+		}
+	}
+
+	if am.Controls != nil {
+		const deg2rad = math.Pi / 180.0
+		for _, cs := range am.Controls.Items {
+			if !allFinite(cs.EtaIn, cs.EtaOut, cs.HingeFracIn, cs.HingeFracOut, cs.MinDeflDeg, cs.MaxDeflDeg) {
+				return nil, fmt.Errorf("cpacs: non-finite control surface %q", cs.UID)
+			}
+			out.Geometry.Controls = append(out.Geometry.Controls, model.ControlSurfaceSpec{
+				ID:           cs.UID,
+				ParentID:     cs.ParentUID,
+				Type:         cs.Type,
+				EtaIn:        cs.EtaIn,
+				EtaOut:       cs.EtaOut,
+				HingeFracIn:  cs.HingeFracIn,
+				HingeFracOut: cs.HingeFracOut,
+				MinDeflRad:   cs.MinDeflDeg * deg2rad,
+				MaxDeflRad:   cs.MaxDeflDeg * deg2rad,
+				Symmetric:    cs.Symmetric,
+				AntiSym:      cs.AntiSym,
 			})
 		}
 	}
@@ -301,6 +419,46 @@ func ImportXML(raw []byte) (*model.AircraftModel, error) {
 		return nil, fmt.Errorf("cpacs: finalize imported aircraft: %w", err)
 	}
 	return out, nil
+}
+
+// ImportFile safely reads and parses a local .xml/.cpacs file with path traversal,
+// symlink, and 16 MiB size caps.
+func ImportFile(path string) (*model.AircraftModel, error) {
+	if err := safeio.ValidateSafePath(path); err != nil {
+		return nil, fmt.Errorf("cpacs: invalid path: %w", err)
+	}
+	clean := filepath.Clean(strings.TrimSpace(path))
+	ext := strings.ToLower(filepath.Ext(clean))
+	if ext != ".xml" && ext != ".cpacs" {
+		return nil, fmt.Errorf("cpacs: unsupported extension %q (expected .xml or .cpacs)", ext)
+	}
+	if err := safeio.RejectSymlinkAncestors(clean); err != nil {
+		return nil, fmt.Errorf("cpacs: symlink ancestor rejected: %w", err)
+	}
+	raw, err := safeio.ReadFileBounded(clean, MaxCPACSBytes)
+	if err != nil {
+		return nil, fmt.Errorf("cpacs: read file %q: %w", clean, err)
+	}
+	return ImportXML(raw)
+}
+
+// ExportFile writes an AircraftModel as CPACS v3.5 XML to a validated local path.
+func ExportFile(path string, m *model.AircraftModel) error {
+	if err := safeio.ValidateSafePath(path); err != nil {
+		return fmt.Errorf("cpacs: invalid path: %w", err)
+	}
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if err := safeio.RejectSymlinkAncestors(clean); err != nil {
+		return fmt.Errorf("cpacs: symlink ancestor rejected: %w", err)
+	}
+	raw, err := ExportXML(m)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(clean), 0o750); err != nil {
+		return fmt.Errorf("cpacs: mkdir: %w", err)
+	}
+	return os.WriteFile(clean, raw, 0o600)
 }
 
 func allFinite(vals ...float64) bool {

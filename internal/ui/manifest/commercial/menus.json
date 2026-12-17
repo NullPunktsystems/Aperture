@@ -46,7 +46,35 @@
         "command_id": "export_tdp"
       },
       {
+        "label": "Export NURBS STEP AP242\u2026",
+        "command_id": "export_step_nurbs"
+      },
+      {
+        "label": "Export OpenVSP (.vsp3)\u2026",
+        "command_id": "export_vsp3"
+      },
+      {
+        "label": "Export DLR CPACS (.xml)\u2026",
+        "command_id": "export_cpacs"
+      },
+      {
         "divider": true
+      },
+      {
+        "label": "Import DLR CPACS (.xml)\u2026",
+        "command_id": "import_cpacs"
+      },
+      {
+        "label": "Import Keep-In Reference (STEP/STL)\u2026",
+        "command_id": "import_ref_keepin"
+      },
+      {
+        "label": "Import Keep-Out Reference (STEP/STL)\u2026",
+        "command_id": "import_ref_keepout"
+      },
+      {
+        "label": "Import Rocket Motor (.eng/.rse)\u2026",
+        "command_id": "import_rocket_motor"
       },
       {
         "label": "Import PCB (.np-board)\u2026",

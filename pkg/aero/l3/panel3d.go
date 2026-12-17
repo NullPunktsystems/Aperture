@@ -125,15 +125,17 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 			var biSigma float64
 			for j := 0; j < n; j++ {
 				aj := pm.Areas[j]
-				if aj < 1e-14 {
-					continue
-				}
 				if i == j {
 					// Self-panel exact circular-disk analytical limit:
 					// C_ii = -0.5 (internal Dirichlet), B_ii = -(1/(4*pi)) * 2*pi*R = -0.5*sqrt(A/pi)
 					row[j] = -0.5
-					bii := -0.5 * math.Sqrt(aj/math.Pi)
-					biSigma += bii * sigma[j]
+					if aj >= 1e-14 {
+						bii := -0.5 * math.Sqrt(aj/math.Pi)
+						biSigma += bii * sigma[j]
+					}
+					continue
+				}
+				if aj < 1e-14 {
 					continue
 				}
 				pj := centroids[j]

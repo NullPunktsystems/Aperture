@@ -302,6 +302,9 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 							}
 						})
 					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layoutEvoSubsonicGuardNote(gtx, th, st)
+					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return p.layoutRunOrProgress(gtx, th, st)
@@ -450,4 +453,15 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 			return layout.Dimensions{Size: image.Pt(w, h)}
 		}),
 	)
+}
+
+func layoutEvoSubsonicGuardNote(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot) layout.Dimensions {
+	if st.TargetMach >= 0.85 {
+		return layout.Dimensions{}
+	}
+	lbl := panelLabel(th, "Subsonic regime (M < 0.85): existing airfoil family preserved automatically.")
+	lbl.TextSize = unit.Sp(12)
+	lbl.MaxLines = 1
+	lbl.Color = th.Pal.TextMuted
+	return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, lbl.Layout)
 }

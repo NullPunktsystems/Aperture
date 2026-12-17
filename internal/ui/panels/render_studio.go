@@ -22,6 +22,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -36,6 +37,20 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 )
 
+type studioResPreset struct {
+	label string
+	w, h  int
+}
+
+var (
+	studioResPresets = [3]studioResPreset{
+		{"720p", 1280, 720},
+		{"1080p", 1920, 1080},
+		{"4K", 3840, 2160},
+	}
+	studioSamplePresets = [4]int{32, 64, 128, 256}
+)
+
 type studioCacheKey struct {
 	sceneVersion uint64
 	camera       camera.State
@@ -45,14 +60,14 @@ type studioCacheKey struct {
 	interactive  bool
 }
 
-// RenderStudioPanel is the dedicated photorealistic PBR / Live GPU Path-Tracing
-// viewport tab, keeping the primary Design tab purely focused on CATIA-style CAD.
+// RenderStudioPanel is the dedicated photorealistic PBR / Live GPU Path-Tracing,
+// inline Cycles preview, and 360-degree MP4 turntable workspace tab.
 type RenderStudioPanel struct {
 	ctrl *app.Controller
 
 	renderMu   sync.Mutex
-	vk         *gpuvk.Renderer
-	vkInitDone bool
+	vkPool     *SharedVulkanPool
+	vkLeased   bool
 	vkImg      *image.RGBA
 	fb         *swrast.Framebuffer
 	lastImg    *image.RGBA
@@ -60,10 +75,16 @@ type RenderStudioPanel struct {
 	cacheKey   studioCacheKey
 	cacheValid bool
 
-	liveRT     bool
-	cam        camera.State
-	camInit    bool
-	lastAspect float64
+	liveRT       bool
+	cam          camera.State
+	camInit      bool
+	lastAspect   float64
+	resIdx       int
+	outWidth     int
+	outHeight    int
+	sampleIdx    int
+	outSamples   int
+	cyclesPreset cycles.Preset
 
 	dragTag    int
 	dragging   bool
@@ -76,37 +97,227 @@ type RenderStudioPanel struct {
 	camSide            widget.Clickable
 	camTop             widget.Clickable
 	camFit             widget.Clickable
+	resStepBtn         widget.Clickable
+	sampleStepBtn      widget.Clickable
 	liveryPrev         widget.Clickable
 	liveryNext         widget.Clickable
 	cyclesBtn          widget.Clickable
+	turntableBtn       widget.Clickable
 	savePNGBtn         widget.Clickable
 	btnActivateLicense widget.Clickable
 
+	// Inline Cycles overlay controls & cached preview texture.
+	ovPresets   [4]widget.Clickable
+	ovCancel    widget.Clickable
+	ovRerender  widget.Clickable
+	ovClose     widget.Clickable
+	ovImgPtr    *image.RGBA
+	ovImgOp     paint.ImageOp
 	lastSaveMsg string
 }
 
-// NewRenderStudioPanel constructs the dedicated Studio render viewport panel.
+// NewRenderStudioPanel constructs the dedicated Studio render viewport panel
+// backed by the shared Vulkan device pool.
 func NewRenderStudioPanel(ctrl *app.Controller) *RenderStudioPanel {
 	return &RenderStudioPanel{
-		ctrl:       ctrl,
-		cam:        camera.DefaultIso(),
-		lastAspect: 16.0 / 9.0,
+		ctrl:         ctrl,
+		vkPool:       defaultStudioVulkanPool,
+		cam:          camera.DefaultIso(),
+		lastAspect:   16.0 / 9.0,
+		resIdx:       1,
+		outWidth:     studioResPresets[1].w,
+		outHeight:    studioResPresets[1].h,
+		sampleIdx:    1,
+		outSamples:   studioSamplePresets[1],
+		cyclesPreset: cycles.PresetStudioDark,
 	}
 }
 
 func (p *RenderStudioPanel) ID() dock.PanelID { return "render_studio" }
 func (p *RenderStudioPanel) Title() string    { return "Render Studio" }
 
-// Close releases any dedicated Vulkan offscreen resources owned by the Studio panel.
+// AttachSharedVulkan attaches an externally owned *gpuvk.Renderer (e.g. from ViewportPanel)
+// so Studio renders on the exact same Vulkan device without re-initializing or double-closing.
+func (p *RenderStudioPanel) AttachSharedVulkan(vk *gpuvk.Renderer, mu *sync.Mutex) {
+	if vk == nil {
+		return
+	}
+	p.AttachSharedDevicePool(NewExternalSharedVulkanPool(vk, mu))
+}
+
+// AttachSharedDevicePool binds this Studio panel to the given SharedVulkanPool,
+// cleanly releasing any previous lease first.
+func (p *RenderStudioPanel) AttachSharedDevicePool(pool *SharedVulkanPool) {
+	p.renderMu.Lock()
+	var oldPool *SharedVulkanPool
+	if p.vkLeased && p.vkPool != nil {
+		oldPool = p.vkPool
+		p.vkLeased = false
+	}
+	p.vkPool = pool
+	p.cacheValid = false
+	p.renderMu.Unlock()
+	if oldPool != nil {
+		_ = oldPool.Release()
+	}
+}
+
+// Close releases this panel's lease on the shared Vulkan device idempotently.
 func (p *RenderStudioPanel) Close() error {
 	p.renderMu.Lock()
-	defer p.renderMu.Unlock()
-	if p.vk != nil {
-		err := p.vk.Close()
-		p.vk = nil
-		return err
+	var pool *SharedVulkanPool
+	if p.vkLeased && p.vkPool != nil {
+		pool = p.vkPool
+		p.vkLeased = false
+	}
+	p.renderMu.Unlock()
+	if pool != nil {
+		return pool.Release()
 	}
 	return nil
+}
+
+// StudioResolution returns the configured Studio Cycles/turntable output resolution.
+func (p *RenderStudioPanel) StudioResolution() (int, int) {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	return p.outWidth, p.outHeight
+}
+
+// SetStudioResolution sets the Studio output resolution after bounds validation.
+func (p *RenderStudioPanel) SetStudioResolution(w, h int) bool {
+	if w < 320 || w > 3840 || h < 240 || h > 2160 {
+		return false
+	}
+	p.renderMu.Lock()
+	p.outWidth = w &^ 1
+	p.outHeight = h &^ 1
+	for i, pr := range studioResPresets {
+		if pr.w == p.outWidth && pr.h == p.outHeight {
+			p.resIdx = i
+			break
+		}
+	}
+	p.renderMu.Unlock()
+	return true
+}
+
+// StudioSamples returns the configured Studio Cycles sample count.
+func (p *RenderStudioPanel) StudioSamples() int {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	return p.outSamples
+}
+
+// SetStudioSamples sets the Studio Cycles sample count after bounds validation.
+func (p *RenderStudioPanel) SetStudioSamples(spp int) bool {
+	if spp < 4 || spp > 512 {
+		return false
+	}
+	p.renderMu.Lock()
+	p.outSamples = spp
+	for i, v := range studioSamplePresets {
+		if v == spp {
+			p.sampleIdx = i
+			break
+		}
+	}
+	p.renderMu.Unlock()
+	return true
+}
+
+// StudioPreset returns the active Cycles lighting preset for Studio renders.
+func (p *RenderStudioPanel) StudioPreset() cycles.Preset {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	if p.cyclesPreset == "" {
+		return cycles.PresetStudioDark
+	}
+	return p.cyclesPreset
+}
+
+// SetStudioPreset updates the Cycles lighting preset used by Studio renders.
+func (p *RenderStudioPanel) SetStudioPreset(pr cycles.Preset) {
+	if pr == "" {
+		return
+	}
+	p.renderMu.Lock()
+	p.cyclesPreset = pr
+	p.renderMu.Unlock()
+}
+
+// StudioCamera returns a copy of the Studio panel's independent camera state.
+func (p *RenderStudioPanel) StudioCamera() camera.State {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	return p.cam
+}
+
+// SetStudioCamera sets the Studio panel's camera after finite-value validation.
+func (p *RenderStudioPanel) SetStudioCamera(cam camera.State) bool {
+	if !isFiniteQuadCamera(cam) {
+		return false
+	}
+	p.renderMu.Lock()
+	p.cam = cam
+	p.camInit = true
+	p.cacheValid = false
+	p.renderMu.Unlock()
+	return true
+}
+
+// StartCyclesRender launches an async Cycles render using Studio's camera, resolution,
+// samples, and active preset, opening the inline Cycles overlay.
+func (p *RenderStudioPanel) StartCyclesRender() {
+	if p.ctrl == nil {
+		return
+	}
+	p.ensureCameraFitted()
+	p.renderMu.Lock()
+	cfg := app.StudioRenderConfig{
+		Preset:    p.cyclesPreset,
+		Width:     p.outWidth,
+		Height:    p.outHeight,
+		Samples:   p.outSamples,
+		Camera:    p.cam,
+		HasCamera: true,
+		Denoise:   true,
+	}
+	p.renderMu.Unlock()
+	p.ctrl.StartStudioCyclesRender(cfg)
+}
+
+// CancelCyclesRender cancels any in-flight Cycles Studio render.
+func (p *RenderStudioPanel) CancelCyclesRender() {
+	if p.ctrl != nil {
+		p.ctrl.CancelCyclesRender()
+	}
+}
+
+// StartTurntableExport launches an async 360-degree MP4 turntable export to outPath.
+func (p *RenderStudioPanel) StartTurntableExport(outPath string) {
+	if p.ctrl == nil {
+		return
+	}
+	p.ensureCameraFitted()
+	p.renderMu.Lock()
+	cfg := app.DefaultStudioTurntableConfig()
+	cfg.Width = p.outWidth
+	cfg.Height = p.outHeight
+	cfg.Samples = min(p.outSamples, 64)
+	cfg.Preset = p.cyclesPreset
+	cfg.Camera = p.cam
+	cfg.HasCamera = true
+	cfg.OutPath = outPath
+	p.renderMu.Unlock()
+	p.ctrl.StartStudioTurntableExport(cfg)
+}
+
+// CancelTurntableExport cancels any in-flight 360-degree MP4 turntable export.
+func (p *RenderStudioPanel) CancelTurntableExport() {
+	if p.ctrl != nil {
+		p.ctrl.CancelStudioTurntableExport()
+	}
 }
 
 // SetLiveRT switches between Studio PBR 4x MSAA (false) and Live GPU Path Tracing (true).
@@ -121,24 +332,33 @@ func (p *RenderStudioPanel) SetLiveRT(on bool) {
 		return
 	}
 	p.renderMu.Lock()
-	if p.liveRT != on {
-		p.liveRT = on
+	changed := p.liveRT != on
+	p.liveRT = on
+	if changed {
 		p.cacheValid = false
-		if p.vk != nil {
-			p.vk.ResetPathTraceAccum()
-		}
 	}
+	pool := p.vkPool
+	leased := p.vkLeased
 	p.renderMu.Unlock()
+	if changed && leased && pool != nil {
+		_ = pool.WithDevice(func(dev StudioVulkanDevice) error {
+			if dev != nil {
+				dev.ResetPathTraceAccum()
+			}
+			return nil
+		})
+	}
 }
 
-func (p *RenderStudioPanel) ensureVulkanLocked() {
-	if p.vkInitDone {
-		return
+func (p *RenderStudioPanel) ensureVulkanLeaseLocked() *SharedVulkanPool {
+	if p.vkPool == nil {
+		return nil
 	}
-	p.vkInitDone = true
-	if vk, err := gpuvk.New(); err == nil {
-		p.vk = vk
+	if !p.vkLeased {
+		p.vkLeased = true
+		_, _ = p.vkPool.Acquire()
 	}
+	return p.vkPool
 }
 
 func (p *RenderStudioPanel) ensureCameraFitted() {
@@ -147,8 +367,10 @@ func (p *RenderStudioPanel) ensureCameraFitted() {
 	}
 	p.camInit = true
 	p.cam = camera.DefaultIso()
-	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-		p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+	if p.ctrl != nil {
+		if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
+			p.cam.FitBBoxAspect(sc.Primary.BBox, p.lastAspect)
+		}
 	}
 }
 
@@ -216,7 +438,6 @@ func (p *RenderStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.D
 	physH := max(1, gtx.Constraints.Max.Y)
 	stripH := gtx.Dp(unit.Dp(28))
 
-	// Render full-bleed Studio canvas with docked bottom control strip.
 	canvasH := max(1, physH-stripH)
 	if canvasH > 0 {
 		p.lastAspect = float64(physW) / float64(canvasH)
@@ -249,23 +470,38 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 	physH := max(1, gtx.Constraints.Max.Y)
 	p.lastAspect = float64(physW) / float64(physH)
 
+	cyclesOpen := p.ctrl.IsCyclesOverlayOpen()
+
 	area := clip.Rect{Max: image.Pt(physW, physH)}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.dragTag)
-	p.handlePointer(gtx, image.Pt(physW, physH))
+	if !cyclesOpen {
+		event.Op(gtx.Ops, &p.dragTag)
+		p.handlePointer(gtx, image.Pt(physW, physH))
+	}
 
 	interactive := p.dragging
 	effectiveShading := swrast.ShadingMatte
-	if p.liveRT && !interactive && evalgate.Allows(evalgate.FeatureStudioRender) {
+	if p.liveRT && !interactive && !cyclesOpen && evalgate.Allows(evalgate.FeatureStudioRender) {
 		effectiveShading = swrast.ShadingPathTrace
 	}
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
 
 	p.renderMu.Lock()
-	p.ensureVulkanLocked()
+	pool := p.ensureVulkanLeaseLocked()
+	hasGPU := pool != nil && pool.HasDevice()
 
 	usePathTrace := effectiveShading == swrast.ShadingPathTrace
-	if usePathTrace && p.vk != nil && (!p.cacheValid || !p.cacheKey.liveRT || p.cacheKey.interactive) {
-		p.vk.ResetPathTraceAccum()
+	ptSamples := 0
+	if usePathTrace && hasGPU {
+		_ = pool.WithDevice(func(dev StudioVulkanDevice) error {
+			if dev == nil {
+				return nil
+			}
+			if !p.cacheValid || !p.cacheKey.liveRT || p.cacheKey.interactive {
+				dev.ResetPathTraceAccum()
+			}
+			ptSamples = dev.PathTraceSampleCount()
+			return nil
+		})
 	}
 
 	key := studioCacheKey{
@@ -278,12 +514,8 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 		interactive:  interactive,
 	}
 
-	ptSamples := 0
-	if usePathTrace && p.vk != nil {
-		ptSamples = p.vk.PathTraceSampleCount()
-	}
-	needPTAccum := usePathTrace && p.vk != nil && ptSamples < LiveRTMaxSamples
-	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	needPTAccum := usePathTrace && hasGPU && ptSamples < LiveRTMaxSamples
+	needRender := !p.cacheValid || p.cacheKey != key || needPTAccum || (!hasGPU && p.fb == nil) || (hasGPU && p.vkImg == nil)
 
 	if needRender {
 		opts := swrast.Options{
@@ -294,23 +526,28 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 			ShowMarkers: false,
 			ShowTriad:   false,
 			DarkTheme:   th.Dark,
-			SSAA2x:      p.vk == nil && !interactive,
-			FXAA:        p.vk == nil && interactive,
+			SSAA2x:      !hasGPU && !interactive,
+			FXAA:        !hasGPU && interactive,
 		}
 		var outImg *image.RGBA
-		if p.vk != nil {
-			p.vk.SetViewportShadingMode(studioPBRMode())
-			if img, err := p.vk.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+		if hasGPU {
+			_ = pool.WithDevice(func(dev StudioVulkanDevice) error {
+				if dev == nil {
+					return nil
+				}
+				dev.SetViewportShadingMode(studioPBRMode())
+				img, err := dev.Render(p.vkImg, renderScene, opts, p.ctrl.SceneVersion())
+				if err != nil {
+					ptSamples = 0
+					return err
+				}
 				p.vkImg = img
 				outImg = img
 				if usePathTrace {
-					ptSamples = p.vk.PathTraceSampleCount()
+					ptSamples = dev.PathTraceSampleCount()
 				}
-			} else {
-				_ = p.vk.Close()
-				p.vk = nil
-				ptSamples = 0
-			}
+				return nil
+			})
 		}
 		if outImg == nil {
 			if p.fb == nil || p.fb.Width != physW || p.fb.Height != physH {
@@ -325,7 +562,6 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 		p.cacheValid = true
 	}
 	cachedOp := p.cachedOp
-	hasGPU := p.vk != nil
 	p.renderMu.Unlock()
 
 	if usePathTrace && hasGPU && ptSamples > 0 && ptSamples < LiveRTMaxSamples {
@@ -334,6 +570,10 @@ func (p *RenderStudioPanel) layoutCanvas(gtx layout.Context, th *theme.Theme) la
 
 	cachedOp.Add(gtx.Ops)
 	paint.PaintOp{}.Add(gtx.Ops)
+
+	if cyclesOpen && physW >= 300 && physH >= 200 {
+		p.layoutInlineCyclesOverlay(gtx, th, physW, physH)
+	}
 	area.Pop()
 
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
@@ -343,13 +583,31 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 	physW := max(1, gtx.Constraints.Max.X)
 	padX := gtx.Dp(unit.Dp(6))
 
-	// Query current RT sample count for inline progress readout.
 	p.renderMu.Lock()
 	ptSamples := 0
-	if p.liveRT && p.vk != nil {
-		ptSamples = p.vk.PathTraceSampleCount()
+	pool := p.vkPool
+	leased := p.vkLeased
+	liveRT := p.liveRT
+	resLabel := fmt.Sprintf("%dx%d", p.outWidth, p.outHeight)
+	for _, pr := range studioResPresets {
+		if pr.w == p.outWidth && pr.h == p.outHeight {
+			resLabel = pr.label
+			break
+		}
 	}
+	sampleLabel := fmt.Sprintf("%d spp", p.outSamples)
 	p.renderMu.Unlock()
+
+	if liveRT && leased && pool != nil {
+		_ = pool.WithDevice(func(dev StudioVulkanDevice) error {
+			if dev != nil {
+				ptSamples = dev.PathTraceSampleCount()
+			}
+			return nil
+		})
+	}
+
+	ttSnap := p.ctrl.StudioTurntableSnapshot()
 
 	liveries := manifest.Liveries()
 	activeLivID := ""
@@ -380,7 +638,6 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 		p.cacheValid = false
 	}
 
-	// Build left group: Renderer mode segmented toggle + inline RT sample progress + Camera presets.
 	leftMacro := op.Record(gtx.Ops)
 	lgtx := gtx
 	lgtx.Constraints.Min = image.Point{}
@@ -416,9 +673,7 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 		)
 	}
 	leftChildren = append(leftChildren,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolSep(gtx, th)
-		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.camIso, "Iso", components.ButtonGhost, components.ButtonCompact, false, func() {
 				p.cam = camera.DefaultIso()
@@ -463,15 +718,36 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 				}
 			})
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.resStepBtn, resLabel, components.ButtonGhost, components.ButtonCompact, false, func() {
+				p.renderMu.Lock()
+				p.resIdx = (p.resIdx + 1) % len(studioResPresets)
+				p.outWidth = studioResPresets[p.resIdx].w
+				p.outHeight = studioResPresets[p.resIdx].h
+				p.renderMu.Unlock()
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return components.Button(gtx, th, &p.sampleStepBtn, sampleLabel, components.ButtonGhost, components.ButtonCompact, false, func() {
+				p.renderMu.Lock()
+				p.sampleIdx = (p.sampleIdx + 1) % len(studioSamplePresets)
+				p.outSamples = studioSamplePresets[p.sampleIdx]
+				p.renderMu.Unlock()
+			})
+		}),
 	)
 	leftDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(lgtx, leftChildren...)
 	leftCall := leftMacro.Stop()
 
-	// Build right group: Livery scheme quick stepper + Cycles action + single primary Signal Orange CTA (Save PNG).
 	rightMacro := op.Record(gtx.Ops)
 	rgtx := gtx
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-12), stripH)
+	ttLabel := "360 MP4"
+	if ttSnap.Running {
+		ttLabel = fmt.Sprintf("Cancel %d/%d", ttSnap.Frame, ttSnap.TotalFrames)
+	}
 	rightChildren := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.liveryPrev, "<", components.ButtonGhost, components.ButtonCompact, false, func() { cycleLivery(-1) })
@@ -487,12 +763,20 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, &p.liveryNext, ">", components.ButtonGhost, components.ButtonCompact, false, func() { cycleLivery(1) })
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return components.ToolSep(gtx, th) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolSep(gtx, th)
+			return components.Button(gtx, th, &p.cyclesBtn, "Cycles", components.ButtonSecondary, components.ButtonCompact, p.ctrl.IsCyclesOverlayOpen(), func() {
+				p.StartCyclesRender()
+			})
 		}),
+		layout.Rigid(layout.Spacer{Width: unit.Dp(4)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.Button(gtx, th, &p.cyclesBtn, "Cycles", components.ButtonSecondary, components.ButtonCompact, false, func() {
-				p.ctrl.StartCyclesRender(cycles.PresetStudioDark)
+			return components.Button(gtx, th, &p.turntableBtn, ttLabel, components.ButtonSecondary, components.ButtonCompact, ttSnap.Running, func() {
+				if ttSnap.Running {
+					p.CancelTurntableExport()
+				} else {
+					p.exportTurntableMP4Dialog()
+				}
 			})
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
@@ -535,6 +819,33 @@ func (p *RenderStudioPanel) layoutControlStrip(gtx layout.Context, th *theme.The
 	r2Off.Pop()
 
 	return layout.Dimensions{Size: image.Pt(physW, totalH)}
+}
+
+func (p *RenderStudioPanel) exportTurntableMP4Dialog() {
+	if !evalgate.Allows(evalgate.FeatureStudioRender) {
+		p.ctrl.NotifyLicenseRequired("STUDIO", "Studio 360-deg MP4 turntable export requires an offline .nplic license.")
+		return
+	}
+	defaultName := fmt.Sprintf("aperture_turntable_%s.mp4", time.Now().Format("20060102_150405"))
+	go func() {
+		outPath, err := pickSaveFile("Export 360-deg Turntable (MP4)", defaultName, "MP4 Video (*.mp4)", "*.mp4")
+		if err != nil {
+			if errors.Is(err, filedialog.ErrCanceled) {
+				return
+			}
+			p.ctrl.LogConsole("STUDIO", "Turntable export picker failed: %v", err)
+			p.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("Turntable export failed: %v", err), 5*time.Second)
+			return
+		}
+		outPath = strings.TrimSpace(outPath)
+		if outPath == "" {
+			return
+		}
+		if !strings.EqualFold(filepath.Ext(outPath), ".mp4") {
+			outPath += ".mp4"
+		}
+		p.StartTurntableExport(outPath)
+	}()
 }
 
 func (p *RenderStudioPanel) saveSnapshotPNG() {

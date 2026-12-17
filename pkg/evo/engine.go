@@ -625,20 +625,23 @@ func runLocalNSGA2(
 // =============================================================================
 
 func buildProblemSpec(baseModel *model.AircraftModel, cfg EvolutionConfig) (*problemSpec, error) {
+	var prob *problemSpec
 	switch cfg.Part {
 	case PartAirfoilCST:
-		return buildAirfoilCSTProblem(baseModel, cfg), nil
+		prob = buildAirfoilCSTProblem(baseModel, cfg)
 	case PartWingPlanform:
-		return buildWingPlanformProblem(baseModel, cfg), nil
+		prob = buildWingPlanformProblem(baseModel, cfg)
 	case PartStealthChineTail:
-		return buildStealthTailProblem(baseModel, cfg), nil
+		prob = buildStealthTailProblem(baseModel, cfg)
 	case PartSDuctNozzle:
-		return buildSDuctNozzleProblem(baseModel, cfg), nil
+		prob = buildSDuctNozzleProblem(baseModel, cfg)
 	case PartFullAircraft:
-		return buildFullAircraftProblem(baseModel, cfg), nil
+		prob = buildFullAircraftProblem(baseModel, cfg)
 	default:
 		return nil, fmt.Errorf("evo: unsupported PartKind %q", cfg.Part)
 	}
+	applyVariableConstraints(prob, cfg.VariableConstraints)
+	return prob, nil
 }
 
 func buildAirfoilCSTProblem(baseModel *model.AircraftModel, cfg EvolutionConfig) *problemSpec {

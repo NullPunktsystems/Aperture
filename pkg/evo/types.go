@@ -87,10 +87,14 @@ type EvolutionConfig struct {
 	AlphaDeg           float64              `json:"alpha_deg"`                // Design AoA [deg]
 	MinThickness       float64              `json:"min_thickness"`            // Airfoil min t/c constraint
 	MaxThickness       float64              `json:"max_thickness"`            // Airfoil max t/c constraint
-	MinStaticMarginPct float64              `json:"min_static_margin_pct,omitempty"` // Optional static margin floor [% MAC]
-	MaxRCSdBsm         float64              `json:"max_rcs_dbsm,omitempty"`          // Optional frontal RCS ceiling [dBsm] (0 = disabled)
-	SIMPConfig       *topology.SIMPConfig `json:"simp_config,omitempty"`
-	TargetWingID     string             `json:"target_wing_id,omitempty"` // Optional wing ID override
+	MinStaticMarginPct      float64              `json:"min_static_margin_pct,omitempty"`   // Optional static margin floor [% MAC]
+	MaxRCSdBsm              float64              `json:"max_rcs_dbsm,omitempty"`            // Optional frontal RCS ceiling [dBsm] (0 = disabled)
+	MaxStallSpeedMS         float64              `json:"max_stall_speed_ms,omitempty"`      // Optional stall speed ceiling [m/s] (0 = disabled)
+	MinFuelVolumeM3         float64              `json:"min_fuel_volume_m3,omitempty"`      // Optional internal wing volume floor [m^3] (0 = disabled)
+	PreserveSubsonicAirfoil bool                 `json:"preserve_subsonic_airfoil,omitempty"` // Keep subsonic airfoil family during full-aircraft optimization
+	VariableConstraints     []VariableConstraint `json:"variable_constraints,omitempty"`    // Per-gene lock & [min, max] bounds
+	SIMPConfig              *topology.SIMPConfig `json:"simp_config,omitempty"`
+	TargetWingID            string               `json:"target_wing_id,omitempty"` // Optional wing ID override
 	ColabClient      *colab.Client      `json:"-"`                        // Optional injected Colab client for tests/UI
 
 	// Online Neural-Ensemble Surrogate-Assisted Evolution settings (pkg/evo/neural)
@@ -186,6 +190,12 @@ func (c EvolutionConfig) Normalized() EvolutionConfig {
 	}
 	if !isFiniteF64(c.MaxRCSdBsm) {
 		c.MaxRCSdBsm = 0
+	}
+	if !isFiniteF64(c.MaxStallSpeedMS) || c.MaxStallSpeedMS < 0 {
+		c.MaxStallSpeedMS = 0
+	}
+	if !isFiniteF64(c.MinFuelVolumeM3) || c.MinFuelVolumeM3 < 0 {
+		c.MinFuelVolumeM3 = 0
 	}
 	if !isFiniteF64(c.SurrogateBeta) || c.SurrogateBeta < 0 {
 		c.SurrogateBeta = 0
@@ -330,6 +340,10 @@ func changedPathsForPart(part PartKind) []string {
 }
 
 func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
+	return mutateModelForCandidateWithConfig(m, cand, EvolutionConfig{})
+}
+
+func mutateModelForCandidateWithConfig(m *model.AircraftModel, cand Candidate, cfg EvolutionConfig) error {
 	if m == nil {
 		return fmt.Errorf("evo: nil AircraftModel")
 	}
@@ -346,7 +360,7 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		half := len(cand.Genome) / 2
 		upper := append([]float64(nil), cand.Genome[:half]...)
 		lower := append([]float64(nil), cand.Genome[half:]...)
-		idx := findWingByRoles(m, "main_wing", "wing")
+		idx := findTargetWingIndex(m, cfg.TargetWingID, "main_wing", "wing")
 		if idx < 0 {
 			return fmt.Errorf("evo: no main_wing found in model")
 		}
@@ -366,7 +380,7 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		if len(cand.Genome) < 5 {
 			return fmt.Errorf("evo: invalid wing planform genome length %d", len(cand.Genome))
 		}
-		idx := findWingByRoles(m, "main_wing", "wing")
+		idx := findTargetWingIndex(m, cfg.TargetWingID, "main_wing", "wing")
 		if idx < 0 {
 			return fmt.Errorf("evo: no main_wing found in model")
 		}
@@ -537,7 +551,7 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 		cgFrac := cand.Genome[10]
 
 		// 1. Update main wing planform & thickness
-		if wIdx := findWingByRoles(m, "main_wing", "wing"); wIdx >= 0 {
+		if wIdx := findTargetWingIndex(m, cfg.TargetWingID, "main_wing", "wing"); wIdx >= 0 {
 			w := &m.Geometry.Wings[wIdx]
 			if len(w.Sections) >= 2 {
 				rootChord := w.Sections[0].Chord
@@ -551,7 +565,11 @@ func mutateModelForCandidate(m *model.AircraftModel, cand Candidate) error {
 					w.Sections[i].SpanY = halfSpan * eta
 					w.Sections[i].Chord = rootChord + (tipChord-rootChord)*eta
 					w.Sections[i].SweepRad = sweepRad
-					w.Sections[i].Airfoil = model.AirfoilSpec{Type: "biconvex", ThickMax: tc}
+					if shouldPreserveSubsonicAirfoil(w.Sections[i].Airfoil, cfg) {
+						w.Sections[i].Airfoil = updatePreservedAirfoilThickness(w.Sections[i].Airfoil, tc)
+					} else {
+						w.Sections[i].Airfoil = model.AirfoilSpec{Type: "biconvex", ThickMax: tc}
+					}
 				}
 				if ew, err := component.EvaluateWing(*w, 17); err == nil && ew.Metrics.PlanformArea > 0 {
 					m.Ref.SRef = ew.Metrics.PlanformArea
