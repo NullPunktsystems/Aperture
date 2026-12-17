@@ -65,22 +65,43 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 		cfg.NSpanPerSeg = 12
 	}
 
-	out := &VLMMesh{}
+	totalPanels := 0
+	for _, w := range wings {
+		if len(w.Stations) < 2 {
+			continue
+		}
+		nCopies := 1
+		if w.Spec.RadialCount >= 2 {
+			nCopies = w.Spec.RadialCount
+		} else if w.Spec.Symmetric {
+			nCopies = 2
+		}
+		totalPanels += nCopies * (len(w.Stations) - 1) * cfg.NSpanPerSeg * cfg.NChord
+	}
+
+	out := &VLMMesh{
+		Surfaces: make([]VLMSurface, 0, len(wings)),
+		Panels:   make([]VLMPanel, 0, totalPanels),
+	}
 	var nextPanelID uint32
 	var nextWakeIdx int32
 	nextStripIdx := 1
 
-	chordFrac := func(i, n int) float64 {
+	chordFracs := make([]float64, cfg.NChord+1)
+	for i := 0; i <= cfg.NChord; i++ {
 		if cfg.CosineChord {
-			return 0.5 * (1.0 - math.Cos(math.Pi*float64(i)/float64(n)))
+			chordFracs[i] = 0.5 * (1.0 - math.Cos(math.Pi*float64(i)/float64(cfg.NChord)))
+		} else {
+			chordFracs[i] = float64(i) / float64(cfg.NChord)
 		}
-		return float64(i) / float64(n)
 	}
-	spanFrac := func(j, n int) float64 {
+	spanFracs := make([]float64, cfg.NSpanPerSeg+1)
+	for j := 0; j <= cfg.NSpanPerSeg; j++ {
 		if cfg.CosineSpan {
-			return math.Sin(0.5 * math.Pi * float64(j) / float64(n))
+			spanFracs[j] = math.Sin(0.5 * math.Pi * float64(j) / float64(cfg.NSpanPerSeg))
+		} else {
+			spanFracs[j] = float64(j) / float64(cfg.NSpanPerSeg)
 		}
-		return float64(j) / float64(n)
 	}
 
 	for surfIdx, w := range wings {
@@ -127,16 +148,33 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 			}
 		}
 
+		// Precompute per-station camber profiles across chord stations once per wing
+		// instead of calling Airfoil.CamberAt 4x per (copy, spanStrip, chordPanel).
+		nStations := len(w.Stations)
+		stationCambers := make([][]float64, nStations)
+		if nStations > 0 {
+			allCam := make([]float64, nStations*(cfg.NChord+1))
+			for si, st := range w.Stations {
+				row := allCam[si*(cfg.NChord+1) : (si+1)*(cfg.NChord+1)]
+				for ci := 0; ci <= cfg.NChord; ci++ {
+					row[ci], _ = st.Airfoil.CamberAt(chordFracs[ci])
+				}
+				stationCambers[si] = row
+			}
+		}
+
 		for _, cp := range copies {
 			sideSign := cp.sideSign
 			for segIdx := 0; segIdx < len(w.Stations)-1; segIdx++ {
 				s0, s1 := w.Stations[segIdx], w.Stations[segIdx+1]
+				c0Arr := stationCambers[segIdx]
+				c1Arr := stationCambers[segIdx+1]
 				for j := 0; j < cfg.NSpanPerSeg; j++ {
 					stripIdx := nextStripIdx
 					nextStripIdx++
 
-					t0 := spanFrac(j, cfg.NSpanPerSeg)
-					t1 := spanFrac(j+1, cfg.NSpanPerSeg)
+					t0 := spanFracs[j]
+					t1 := spanFracs[j+1]
 
 					// For mirrored left side, swap inboard/outboard so normal points +Z upward.
 					ta, tb := t0, t1
@@ -170,15 +208,15 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 					etaMid := (s0.SpanY + (s1.SpanY-s0.SpanY)*0.5*(t0+t1)) / totalSpan
 
 					for i := 0; i < cfg.NChord; i++ {
-						xi0 := chordFrac(i, cfg.NChord)
-						xi1 := chordFrac(i+1, cfg.NChord)
+						xi0 := chordFracs[i]
+						xi1 := chordFracs[i+1]
 						xiMid := 0.5 * (xi0 + xi1)
 
 						// Add exact mean camber offset perpendicular to local lifting surface
-						yc0A, _ := s0.Airfoil.CamberAt(xi0)
-						yc0B, _ := s1.Airfoil.CamberAt(xi0)
-						yc1A, _ := s0.Airfoil.CamberAt(xi1)
-						yc1B, _ := s1.Airfoil.CamberAt(xi1)
+						yc0A := c0Arr[i]
+						yc0B := c1Arr[i]
+						yc1A := c0Arr[i+1]
+						yc1B := c1Arr[i+1]
 
 						camA0 := (yc0A + (yc0B-yc0A)*ta) * cA
 						camB0 := (yc0A + (yc0B-yc0A)*tb) * cB
@@ -200,8 +238,12 @@ func BuildVLMMesh(wings []*component.EvaluatedWing, cfg VLMConfig) *VLMMesh {
 						diag1 := p2.Sub(p0)
 						diag2 := p1.Sub(p3)
 						cross := diag1.Cross(diag2)
-						area := 0.5 * cross.Norm()
-						normal := cross.Normalized()
+						crossLen := cross.Norm()
+						area := 0.5 * crossLen
+						var normal math3d.Vec3
+						if crossLen > 1e-15 {
+							normal = cross.Scale(1.0 / crossLen)
+						}
 
 						wakeIdx := int32(-1)
 						if i == cfg.NChord-1 {

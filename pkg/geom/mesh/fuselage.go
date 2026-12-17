@@ -72,10 +72,15 @@ func ringCentroid(ring []math3d.Vec3) math3d.Vec3 {
 func appendPanelTri(m *PanelMesh, v0, v1, v2, compID, surfID uint32) {
 	p0, p1, p2 := m.Vertices[v0], m.Vertices[v1], m.Vertices[v2]
 	c := p1.Sub(p0).Cross(p2.Sub(p0))
+	cLen := c.Norm()
+	var n math3d.Vec3
+	if cLen > 1e-15 {
+		n = c.Scale(1.0 / cLen)
+	}
 	m.Faces = append(m.Faces, [4]uint32{v0, v1, v2, v2})
 	m.FaceIsTri = append(m.FaceIsTri, true)
-	m.Normals = append(m.Normals, c.Normalized())
-	m.Areas = append(m.Areas, 0.5*c.Norm())
+	m.Normals = append(m.Normals, n)
+	m.Areas = append(m.Areas, 0.5*cLen)
 	m.ComponentID = append(m.ComponentID, compID)
 	m.SurfaceID = append(m.SurfaceID, surfID)
 }
@@ -83,10 +88,15 @@ func appendPanelTri(m *PanelMesh, v0, v1, v2, compID, surfID uint32) {
 func appendPanelQuad(m *PanelMesh, v0, v1, v2, v3, compID, surfID uint32) {
 	p0, p1, p2, p3 := m.Vertices[v0], m.Vertices[v1], m.Vertices[v2], m.Vertices[v3]
 	c := p2.Sub(p0).Cross(p3.Sub(p1))
+	cLen := c.Norm()
+	var n math3d.Vec3
+	if cLen > 1e-15 {
+		n = c.Scale(1.0 / cLen)
+	}
 	m.Faces = append(m.Faces, [4]uint32{v0, v1, v2, v3})
 	m.FaceIsTri = append(m.FaceIsTri, false)
-	m.Normals = append(m.Normals, c.Normalized())
-	m.Areas = append(m.Areas, 0.5*c.Norm())
+	m.Normals = append(m.Normals, n)
+	m.Areas = append(m.Areas, 0.5*cLen)
 	m.ComponentID = append(m.ComponentID, compID)
 	m.SurfaceID = append(m.SurfaceID, surfID)
 }
@@ -125,8 +135,15 @@ func buildPoleLoftMesh(rings [][]math3d.Vec3, startPole, endPole bool, compID, s
 	}
 
 	innerCount := hi - lo
+	totalFaces := (innerCount-1)*nLoop + 2*nLoop
 	m := &PanelMesh{
-		Vertices: make([]math3d.Vec3, 0, innerCount*nLoop+2),
+		Vertices:    make([]math3d.Vec3, 0, innerCount*nLoop+2),
+		Faces:       make([][4]uint32, 0, totalFaces),
+		FaceIsTri:   make([]bool, 0, totalFaces),
+		Normals:     make([]math3d.Vec3, 0, totalFaces),
+		Areas:       make([]float64, 0, totalFaces),
+		ComponentID: make([]uint32, 0, totalFaces),
+		SurfaceID:   make([]uint32, 0, totalFaces),
 	}
 	ringBase := make([]uint32, innerCount)
 	for i := 0; i < innerCount; i++ {
