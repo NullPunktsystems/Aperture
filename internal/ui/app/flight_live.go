@@ -1,14 +1,20 @@
 package app
 
 import (
+	"context"
+	"math"
+	"strings"
+
+	"github.com/NullPunktsystems/Aperture/pkg/aero"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
+	"github.com/NullPunktsystems/Aperture/pkg/flight/sim6dof"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
-	"math"
-	"strings"
 )
 
 // LiveFlyInput holds continuous pilot stick/pedal/throttle and key-hold states.
@@ -16,7 +22,7 @@ type LiveFlyInput struct {
 	Pitch    float64 // [-1..+1], +1 = nose up (pull back)
 	Roll     float64 // [-1..+1], +1 = roll right
 	Yaw      float64 // [-1..+1], +1 = yaw right
-	Throttle float64 // [0..1.15], >1.0 = afterburner
+	Throttle float64 // [0..1.15], >1.0 = boost / afterburner
 	Flaps    float64 // [0..1]
 	Airbrake float64 // [0..1]
 	Gear     float64 // [0..1], 1 = deployed down
@@ -57,6 +63,21 @@ type LiveFlyTelemetry struct {
 	OnGround    bool
 	PosNM       float64
 	PosEM       float64
+
+	// Honest 60 Hz 6-DOF & Vertical Rocket Pad fields (#139).
+	AttitudeQuat    [4]float64
+	Stalled         bool
+	Departed        bool
+	RocketPadMode   bool
+	OnPadRail       bool
+	RailDistM       float64
+	RailCleared     bool
+	RailExitSpeedMS float64
+	MotorBurnout    bool
+	ApogeeReached   bool
+	ApogeeAltM      float64
+	StaticMarginCal float64
+	InputSourceName string
 }
 
 // RunwayGroundTransform describes the aircraft's relative pose over the runway/ground plane.
@@ -71,20 +92,33 @@ type RunwayGroundTransform struct {
 	RunwayOffsetM float64
 }
 
+type liveFlyAeroRefHolder struct {
+	ref model.ReferenceGeom
+}
+
 // LiveFlySession owns the interactive 60 Hz 6-DOF flight state, chase camera dynamics,
-// saved editor camera for clean exit, and latest telemetry snapshot.
+// saved editor camera for clean exit, pilot input sources, and latest telemetry snapshot.
 type LiveFlySession struct {
 	Initialized bool
-	StartMode   string // "airborne" | "runway"
+	StartMode   string // "airborne" | "runway" | "rocket_pad"
 	Input       LiveFlyInput
 	State       flight.State6DOF
 	Telemetry   LiveFlyTelemetry
 	Ground      RunwayGroundTransform
 	Deflections map[string]float64
 
+	// Honest geometry-coupled 60 Hz 6-DOF simulator & input devices (#139).
+	Sim              *sim6dof.Simulator
+	AeroDB           *db.AeroDB
+	MouseYoke        *sim6dof.MouseYokeSource
+	MouseYokeEnabled bool
+	Gamepad          sim6dof.InputSource
+	RocketPadMode    bool
+	RocketPadCfg     sim6dof.RocketPadConfig
+
 	// Saved editor camera restored on StopLiveFlight.
-	savedCam      camera.State
-	hasSavedCam   bool
+	savedCam        camera.State
+	hasSavedCam     bool
 	baseChaseDist   float64
 	chaseYawLag     float64
 	chasePitchLag   float64
@@ -101,11 +135,11 @@ type LiveFlySession struct {
 	mixerModelID    string
 	lastSW1Val      float64
 	lastSW2Val      float64
+	lastSyncedState flight.State6DOF
 
-	// Persistent 6-DOF aircraft physics instance.
+	// Compatibility mirrors kept synchronized with Sim.
 	ac6  flight.Aircraft6DOF
-	aero *liveFlyAeroModel
-	prop *liveFlyPropModel
+	aero *liveFlyAeroRefHolder
 }
 
 // EnsureControlMixer returns the active ControlMixer, initializing it from the active
@@ -218,8 +252,78 @@ func (c *Controller) SyncMixerToRig(axes map[kinematics.InputChannel]float64, dt
 	return defl
 }
 
-// StartLiveFlight enters interactive 3D Live Fly Mode at the airborne flight-test point,
-// saving the current editor camera for restoration on StopLiveFlight.
+// LiveFlightTelemetrySnapshot returns a thread-safe snapshot of the current 60 Hz flight HUD readout.
+func (c *Controller) LiveFlightTelemetrySnapshot() LiveFlyTelemetry {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.LiveFly.Telemetry
+}
+
+// LiveFlightSimSnapshot returns a thread-safe snapshot from the underlying sim6dof.Simulator.
+func (c *Controller) LiveFlightSimSnapshot() sim6dof.TelemetrySnapshot {
+	c.mu.RLock()
+	sim := c.LiveFly.Sim
+	c.mu.RUnlock()
+	if sim == nil {
+		return sim6dof.TelemetrySnapshot{}
+	}
+	return sim.Snapshot()
+}
+
+// EnableLiveFlyMouseYoke toggles virtual Mouse-Yoke flight control in Live Fly Mode.
+func (c *Controller) EnableLiveFlyMouseYoke(enabled bool) {
+	c.mu.Lock()
+	if c.LiveFly.MouseYoke == nil {
+		c.LiveFly.MouseYoke = sim6dof.NewMouseYokeSource(sim6dof.DefaultMouseYokeConfig())
+	}
+	c.LiveFly.MouseYokeEnabled = enabled
+	if !enabled {
+		c.LiveFly.MouseYoke.SetReleased()
+	}
+	c.mu.Unlock()
+}
+
+// SetLiveFlyMouseYokeCursor feeds normalized [-1, +1] cursor displacements into the Mouse-Yoke.
+func (c *Controller) SetLiveFlyMouseYokeCursor(normX, normY float64, held bool) {
+	c.mu.Lock()
+	if c.LiveFly.MouseYoke == nil {
+		c.LiveFly.MouseYoke = sim6dof.NewMouseYokeSource(sim6dof.DefaultMouseYokeConfig())
+	}
+	c.LiveFly.MouseYokeEnabled = true
+	yoke := c.LiveFly.MouseYoke
+	c.mu.Unlock()
+	yoke.SetCursorNormalized(normX, normY, held)
+}
+
+// AttachLiveFlyGamepad connects (or detaches when nil) a USB joystick/gamepad InputSource.
+func (c *Controller) AttachLiveFlyGamepad(src sim6dof.InputSource) {
+	c.mu.Lock()
+	c.LiveFly.Gamepad = src
+	if c.LiveFly.Sim != nil {
+		c.LiveFly.Sim.SetInputSource(src)
+	}
+	c.mu.Unlock()
+}
+
+// SetLiveFlightRocketPadMode enables or disables Vertical Rocket Pad Launch Mode.
+func (c *Controller) SetLiveFlightRocketPadMode(enabled bool, cfg *sim6dof.RocketPadConfig) {
+	c.mu.Lock()
+	c.LiveFly.RocketPadMode = enabled
+	if cfg != nil {
+		c.LiveFly.RocketPadCfg = cfg.Sanitize()
+	}
+	active := c.LiveFlyActive
+	c.mu.Unlock()
+	if active {
+		if enabled {
+			c.ResetLiveFlightRocketPad()
+		} else {
+			c.ResetLiveFlightAirborne()
+		}
+	}
+}
+
+// StartLiveFlight enters interactive 3D Live Fly Mode, saving the editor camera for StopLiveFlight.
 func (c *Controller) StartLiveFlight() {
 	c.mu.Lock()
 	if !c.LiveFly.hasSavedCam {
@@ -228,9 +332,16 @@ func (c *Controller) StartLiveFlight() {
 	}
 	c.LiveFlyActive = true
 	c.Animating = false
+	rocketMode := c.LiveFly.RocketPadMode
+	if !rocketMode && c.Store != nil {
+		if cur := c.Store.Snapshot(); geombridge.IsRocketModel(cur) {
+			rocketMode = true
+			c.LiveFly.RocketPadMode = true
+		}
+	}
 	needQuickStart := false
 	plant := c.ensureVehiclePlantLocked()
-	if !c.vehicleExplicitCold {
+	if !c.vehicleExplicitCold && !rocketMode {
 		anyRunning := false
 		for _, eng := range plant.Engines {
 			if eng != nil && eng.Running {
@@ -247,8 +358,13 @@ func (c *Controller) StartLiveFlight() {
 	if needQuickStart {
 		_ = c.VehicleQuickStart()
 	}
+	if rocketMode {
+		c.ResetLiveFlightRocketPad()
+		c.LogConsole("FLY", "Entered Live 3D Fly Mode (Vertical Rocket Pad Launch)")
+		return
+	}
 	c.ResetLiveFlightAirborne()
-	c.LogConsole("FLY", "Entered Live 3D Fly Mode (Airborne Flight Test: 1500m, 360 KT)")
+	c.LogConsole("FLY", "Entered Live 3D Fly Mode (Airborne Flight Test: 1500m)")
 }
 
 // StopLiveFlight exits interactive 3D Live Fly Mode and cleanly restores the saved editor camera.
@@ -290,15 +406,29 @@ func (c *Controller) ToggleLiveFlight() {
 }
 
 // ResetLiveFlightAirborne initializes the live 6-DOF state at a level trimmed airborne
-// flight-test point (Alt = 1500 m, TAS = 185 m/s ~ 360 kts).
+// flight-test point (Alt = 1500 m, TAS = 185 m/s or sustainable cruise speed).
 func (c *Controller) ResetLiveFlightAirborne() {
+	c.mu.Lock()
+	c.LiveFly.RocketPadMode = false
+	c.mu.Unlock()
 	c.initLiveFlightState("airborne", 1500.0, 185.0, 0.78, 0.0, 0.0, 0.0)
 }
 
 // ResetLiveFlightRunway initializes the live 6-DOF state parked on the runway threshold
 // ready for throttle-up and takeoff rotation (Alt = 0 m, TAS = 0 m/s, gear down, takeoff flaps).
 func (c *Controller) ResetLiveFlightRunway() {
+	c.mu.Lock()
+	c.LiveFly.RocketPadMode = false
+	c.mu.Unlock()
 	c.initLiveFlightState("runway", 0.0, 0.0, 0.20, 0.35, 0.0, 1.0)
+}
+
+// ResetLiveFlightRocketPad initializes Vertical Rocket Pad Launch Mode on the launch rail.
+func (c *Controller) ResetLiveFlightRocketPad() {
+	c.mu.Lock()
+	c.LiveFly.RocketPadMode = true
+	c.mu.Unlock()
+	c.initLiveFlightState("rocket_pad", 0.0, 0.0, 1.0, 0.0, 0.0, 0.0)
 }
 
 func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, flaps, airbrake, gear float64) {
@@ -312,7 +442,6 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 		c.LiveRig = kinematics.DefaultRigForModel(cur)
 	}
 
-	// Sync starter switches for airbrake & gear.
 	c.ControlMixer.SetSwitch(kinematics.ChannelSW1, airbrake > 0.5)
 	c.ControlMixer.SetSwitch(kinematics.ChannelSW2, gear > 0.5)
 	c.LiveFly.lastSW1Val = 0
@@ -324,64 +453,36 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 		c.LiveFly.lastSW2Val = 1.0
 	}
 
-	ac6, aeroM, propM, fuelKg := c.buildLiveFlyPhysicsLocked(cur)
+	sim, adb, ref, wetMassKg, dryMassKg, fuelKg, cgCAD := c.buildLiveFlySimulatorLocked(cur, mode)
 
-	// Compute a steady level-flight trim point (alphaTrim, Cm0 decalage, and trim thrust/PLA)
-	// so neutral stick (de = 0) holds 1g unaccelerated level flight instead of nose-diving.
-	cruiseAltM := altM
-	cruiseTAS := tasMS
-	if mode != "airborne" || cruiseTAS <= 20.0 {
-		cruiseAltM = 1500.0
-		cruiseTAS = 185.0
-	}
-	atmoCruise := flight.StandardAtmo{}.Sample(cruiseAltM)
-	weightN := ac6.MassKg * 9.80665
-	// Ensure airborne spawn speed stays comfortably above stall speed for high wing-loading designs.
-	vMinSafe := math.Sqrt((2.0 * weightN) / math.Max(atmoCruise.Rho*aeroM.ref.SRef*0.65, 1.0))
-	if mode == "airborne" && vMinSafe > cruiseTAS {
-		cruiseTAS = clampF64App(vMinSafe, cruiseTAS, 320.0)
-		tasMS = cruiseTAS
-	}
-	qCruise := 0.5 * atmoCruise.Rho * cruiseTAS * cruiseTAS
-	qSCruise := math.Max(qCruise*aeroM.ref.SRef, 1.0)
-	cruiseAlpha := 0.03
-	for iter := 0; iter < 8; iter++ {
-		cl := aeroM.cl0 + aeroM.clAlpha*cruiseAlpha
-		cd := aeroM.cd0 + aeroM.kInd*cl*cl
-		clNeed := weightN/qSCruise - cd*math.Tan(cruiseAlpha)
-		cruiseAlpha = clampF64App((clNeed-aeroM.cl0)/math.Max(aeroM.clAlpha, 1.5), -0.05, 0.16)
-	}
-	// Horizontal-tail trim decalage so Cm(cruiseAlpha, de=0) == 0 identically.
-	aeroM.cm0 = -aeroM.cmAlpha * cruiseAlpha
-
-	alphaTrim := 0.0
-	initThrustN := 0.0
-	if mode == "airborne" && tasMS > 20.0 {
-		alphaTrim = cruiseAlpha
-		if propM.maxMilThrustN > 1e-3 {
-			clTrim := aeroM.cl0 + aeroM.clAlpha*alphaTrim
-			cdTrim := aeroM.cd0 + aeroM.kInd*clTrim*clTrim
-			tNeed := (qSCruise * cdTrim) / math.Max(math.Cos(alphaTrim), 0.5)
-			machCruise := tasMS / math.Max(atmoCruise.SpeedOfSound, 1.0)
-			sigmaCruise := clampF64App(atmoCruise.Rho/1.225, 0.12, 1.15)
-			machFactor := 1.0 + 0.12*clampF64App(machCruise, 0, 1.6)
-			milThrustAtFlight := propM.maxMilThrustN * math.Pow(sigmaCruise, 0.7) * machFactor
-			throttle = clampF64App(tNeed/math.Max(milThrustAtFlight, 1.0), 0.02, 1.0)
-			initThrustN = math.Min(tNeed, milThrustAtFlight)
-		} else {
-			throttle = 0.0
-			initThrustN = 0.0
+	if mode == "rocket_pad" {
+		sim.ResetRocketPad()
+	} else {
+		// Trim level flight first so CmTrimBias is calibrated for hands-off 1g cruise/climbout.
+		trimAlt := altM
+		trimTAS := tasMS
+		if mode != "airborne" || trimTAS <= 20.0 {
+			trimAlt = 1500.0
+			trimTAS = 185.0
 		}
-	} else if propM.maxMilThrustN <= 1e-3 {
-		throttle = 0.0
-	}
-
-	// Level attitude with pitch = alphaTrim so velocity is horizontal in NED.
-	qInit := eulerToQuatFRD(0, alphaTrim, 0)
-	vBody := math3d.Vec3{
-		X: tasMS * math.Cos(alphaTrim),
-		Y: 0,
-		Z: tasMS * math.Sin(alphaTrim),
+		trimCmd, err := sim.TrimLevelFlight(trimAlt, trimTAS)
+		if mode == "airborne" && err == nil {
+			throttle = trimCmd.Throttle
+		} else if mode == "runway" {
+			sim.ResetState(sim6dof.State{
+				TimeS:      0,
+				PosNED:     math3d.Vec3{X: 0, Y: 0, Z: 0},
+				VelBody:    math3d.Vec3{},
+				OmegaBody:  math3d.Vec3{},
+				Quat:       math3d.IdentityQuat(),
+				ThrustN:    0,
+				FuelMassKg: fuelKg,
+				OnGround:   true,
+			})
+			if sim.ConfigSnapshot().Propulsion.MaxThrustSLN <= 1e-3 {
+				throttle = 0.0
+			}
+		}
 	}
 
 	baseDist := 20.0
@@ -394,12 +495,14 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 
 	c.LiveFly.Initialized = true
 	c.LiveFly.StartMode = mode
-	c.LiveFly.ac6 = ac6
-	c.LiveFly.aero = aeroM
-	c.LiveFly.prop = propM
-	c.LiveFly.baseMassKg = ac6.MassKg
-	c.LiveFly.dryMassKg = math.Max(1.0, ac6.MassKg-fuelKg)
-	c.LiveFly.baseCGCAD = ac6.CGCAD
+	c.LiveFly.Sim = sim
+	c.LiveFly.AeroDB = adb
+	c.LiveFly.aero = &liveFlyAeroRefHolder{ref: ref}
+	c.LiveFly.ac6.MassKg = wetMassKg
+	c.LiveFly.ac6.CGCAD = cgCAD
+	c.LiveFly.baseMassKg = wetMassKg
+	c.LiveFly.dryMassKg = dryMassKg
+	c.LiveFly.baseCGCAD = cgCAD
 	c.LiveFly.hasBaseFluid = false
 	if c.vehiclePlantSnap != nil {
 		c.LiveFly.baseFluidMassKg = c.vehiclePlantSnap.FluidMassKg
@@ -418,16 +521,11 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 		Airbrake: airbrake,
 		Gear:     gear,
 	}
-	c.LiveFly.State = flight.State6DOF{
-		TimeS:     0,
-		LatRad:    0,
-		LonRad:    0,
-		AltM:      altM,
-		VelBody:   vBody,
-		OmegaBody: math3d.Vec3{},
-		Quat:      qInit,
+	if c.LiveFly.MouseYoke == nil {
+		c.LiveFly.MouseYoke = sim6dof.NewMouseYokeSource(sim6dof.DefaultMouseYokeConfig())
 	}
-	c.updateLiveFlyTelemetryLocked(initThrustN, 0)
+
+	c.syncSimToControllerLocked(0)
 	c.Camera = c.chaseCameraLocked(c.Camera)
 	c.LiveFly.lastBuiltDefl = nil
 	axes := c.liveFlyAxes()
@@ -437,22 +535,25 @@ func (c *Controller) initLiveFlightState(mode string, altM, tasMS, throttle, fla
 	c.MarkDirty(DirtyCamera | DirtyTelemetry | DirtyLayout | DirtySceneGeom)
 }
 
-func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight.Aircraft6DOF, *liveFlyAeroModel, *liveFlyPropModel, float64) {
+func (c *Controller) buildLiveFlySimulatorLocked(
+	cur *model.AircraftModel,
+	mode string,
+) (*sim6dof.Simulator, *db.AeroDB, model.ReferenceGeom, float64, float64, float64, math3d.Vec3) {
 	var ref model.ReferenceGeom
 	if cur != nil {
 		ref = cur.Ref
 	}
-	if ref.SRef < 2.0 {
+	if ref.SRef < 0.02 {
 		ref.SRef = 27.87
 	}
-	if ref.BRef < 2.0 {
+	if ref.BRef < 0.10 {
 		ref.BRef = 9.45
 	}
-	if ref.CRef < 0.5 {
+	if ref.CRef < 0.05 {
 		ref.CRef = 3.45
 	}
 
-	// Coupled mass & inertia from LiveMass + LiveHWMass + explicit Model.MassItems.
+	// Coupled mass, fuel, and inertia tensor (Ixx, Iyy, Izz, Ixz).
 	massKg := c.LiveMass.MassKg
 	if c.LiveHWMass.TotalMassKg > massKg {
 		massKg = c.LiveHWMass.TotalMassKg
@@ -461,13 +562,13 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 	if cur != nil && len(cur.MassItems) > 0 {
 		modelMass := 0.0
 		for _, mi := range cur.MassItems {
-			if mi.MassKg > 0 && !math.IsNaN(mi.MassKg) && !math.IsInf(mi.MassKg, 0) {
+			if mi.MassKg > 0 && isFiniteApp(mi.MassKg) {
 				modelMass += mi.MassKg
 				if strings.EqualFold(strings.TrimSpace(mi.Category), "fuel") {
 					modelFuelKg += mi.MassKg
 				}
 			}
-			if mi.FuelMassKg > 0 && !math.IsNaN(mi.FuelMassKg) && !math.IsInf(mi.FuelMassKg, 0) {
+			if mi.FuelMassKg > 0 && isFiniteApp(mi.FuelMassKg) {
 				modelMass += mi.FuelMassKg
 				modelFuelKg += mi.FuelMassKg
 			}
@@ -476,60 +577,94 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 			massKg = modelMass
 		}
 	}
-	if (massKg <= 0 || math.IsNaN(massKg) || math.IsInf(massKg, 0)) && cur != nil {
+	if cur != nil {
+		for _, ps := range cur.Propulsion {
+			if ps.PropMassKg > 0 && isFiniteApp(ps.PropMassKg) {
+				cnt := ps.Count
+				if cnt < 1 {
+					cnt = 1
+				}
+				propFuel := ps.PropMassKg * float64(cnt)
+				if propFuel > modelFuelKg {
+					modelFuelKg = propFuel
+				}
+			}
+		}
+	}
+	if (!isFiniteApp(massKg) || massKg <= 0) && cur != nil {
 		hwMass := hardware.ComputeBuiltUpMass(cur, c.LiveHardware, "")
-		if hwMass.TotalMassKg > 0 && !math.IsNaN(hwMass.TotalMassKg) && !math.IsInf(hwMass.TotalMassKg, 0) {
+		if hwMass.TotalMassKg > 0 && isFiniteApp(hwMass.TotalMassKg) {
 			massKg = hwMass.TotalMassKg
 		}
-		if hwMass.FuelMassKg > modelFuelKg && !math.IsNaN(hwMass.FuelMassKg) && !math.IsInf(hwMass.FuelMassKg, 0) {
+		if hwMass.FuelMassKg > modelFuelKg && isFiniteApp(hwMass.FuelMassKg) {
 			modelFuelKg = hwMass.FuelMassKg
 		}
 	}
-	if massKg < 1.0 || math.IsNaN(massKg) || math.IsInf(massKg, 0) {
+	if !isFiniteApp(massKg) || massKg < 0.2 {
 		massKg = 1.0
 	}
 
-	ixx := math.Max(c.LiveMass.I.At(0, 0), math.Max(massKg*ref.BRef*ref.BRef*0.022, 1.0))
-	iyy := math.Max(c.LiveMass.I.At(1, 1), math.Max(massKg*ref.CRef*ref.CRef*0.35, 1.0))
-	izz := math.Max(c.LiveMass.I.At(2, 2), math.Max(ixx+iyy*0.85, 1.0))
-	iBody := math3d.Mat3{
-		ixx, 0, 0,
-		0, iyy, 0,
-		0, 0, izz,
+	fuelKg := math.Max(c.LiveHWMass.FuelMassKg, c.LiveMass.FuelKg)
+	if modelFuelKg > fuelKg {
+		fuelKg = modelFuelKg
 	}
-	iInv := math3d.Mat3{
-		1.0 / ixx, 0, 0,
-		0, 1.0 / iyy, 0,
-		0, 0, 1.0 / izz,
+	if c.LiveHardware != nil {
+		hwFuelKg := 0.0
+		for _, it := range c.LiveHardware.Items {
+			if it.FuelCapacityKg > 0 {
+				frac := c.FuelFraction
+				if frac <= 0 {
+					frac = 1.0
+				}
+				hwFuelKg += it.FuelCapacityKg * frac * float64(it.InstanceCount())
+			}
+		}
+		if hwFuelKg > fuelKg {
+			fuelKg = hwFuelKg
+		}
+	}
+	if !isFiniteApp(fuelKg) || fuelKg < 0 {
+		fuelKg = 0
+	}
+	if fuelKg >= massKg {
+		massKg = fuelKg + math.Max(0.5, 0.25*fuelKg)
+	}
+	dryMassKg := math.Max(0.1, massKg-fuelKg)
+
+	ixx := math.Max(c.LiveMass.I.At(0, 0), math.Max(massKg*ref.BRef*ref.BRef*0.022, 1e-2))
+	iyy := math.Max(c.LiveMass.I.At(1, 1), math.Max(massKg*ref.CRef*ref.CRef*0.35, 1e-2))
+	izz := math.Max(c.LiveMass.I.At(2, 2), math.Max(ixx+iyy*0.85, 1e-2))
+	ixz := -c.LiveMass.I.At(0, 2)
+	if !isFiniteApp(ixz) {
+		ixz = 0
 	}
 
-	// Aerodynamic parameters from LiveAero with safe finite bounds.
-	clAlpha := c.LiveAero.CLAlpha
-	if clAlpha < 2.0 || clAlpha > 8.0 || math.IsNaN(clAlpha) {
-		clAlpha = 4.6
-	}
-	cd0 := c.LiveAero.CD0Total
-	if cd0 < 0.010 || cd0 > 0.12 || math.IsNaN(cd0) {
-		cd0 = 0.022
-	}
-	oswaldE := c.LiveAero.OswaldE
-	if oswaldE < 0.45 || oswaldE > 0.98 || math.IsNaN(oswaldE) {
-		oswaldE = 0.80
-	}
-	ar := (ref.BRef * ref.BRef) / math.Max(ref.SRef, 1.0)
-	if ar < 1.5 {
-		ar = 3.2
+	cgWet := ref.MRCCAD
+	cgDry := ref.MRCCAD
+	isRocket := mode == "rocket_pad" || geombridge.IsRocketModel(cur)
+	if isRocket && cur != nil {
+		if wM, wX, dM, dX := geombridge.ComputeRocketWetDryCG(cur); wM > 0 {
+			cgWet = math3d.Vec3{X: wX}
+			cgDry = math3d.Vec3{X: dX}
+			if dM > 0.05 && wM > dM {
+				dryMassKg = dM
+				fuelKg = wM - dM
+				massKg = wM
+			}
+		}
 	}
 
-	// Coupled propulsion thrust strictly from real model propulsion, placed engine
-	// hardware, or LiveProp (never synthesizing a fake jet fallback on unpowered craft).
+	// Coupled propulsion thrust (strictly zero on unpowered blank vehicles).
 	unpowered := isUnpoweredModel(cur, c.ActiveRefID, c.LiveHardware)
 	maxThrustN := 0.0
+	densityExp := 0.70
+	tauSpool := 0.18
+	tsfc := 1.8e-5
 	if !unpowered {
-		if c.LiveProp.NetThrustKN > 0 && !math.IsNaN(c.LiveProp.NetThrustKN) && !math.IsInf(c.LiveProp.NetThrustKN, 0) {
+		if c.LiveProp.NetThrustKN > 0 && isFiniteApp(c.LiveProp.NetThrustKN) {
 			maxThrustN = c.LiveProp.NetThrustKN * 1000.0
 		}
-		if hwThrustN := c.LiveHWDeltas.TotalThrustSLkN * 1000.0; hwThrustN > maxThrustN && !math.IsNaN(hwThrustN) && !math.IsInf(hwThrustN, 0) {
+		if hwThrustN := c.LiveHWDeltas.TotalThrustSLkN * 1000.0; hwThrustN > maxThrustN && isFiniteApp(hwThrustN) {
 			maxThrustN = hwThrustN
 		}
 		if c.LiveHardware != nil {
@@ -553,72 +688,136 @@ func (c *Controller) buildLiveFlyPhysicsLocked(cur *model.AircraftModel) (flight
 				if ps.MaxThrustN > 0 {
 					specThrustN += ps.MaxThrustN * float64(cnt)
 				}
+				if strings.EqualFold(ps.Type, "rocket") {
+					densityExp = 0.0
+					tauSpool = 0.04
+					if ps.IspS > 10.0 {
+						tsfc = 1.0 / (ps.IspS * sim6dof.G0)
+					} else {
+						tsfc = 4.5e-4
+					}
+				} else if strings.Contains(strings.ToLower(ps.Type), "electric") {
+					tauSpool = 0.05
+				}
 			}
 			if specThrustN > maxThrustN {
 				maxThrustN = specThrustN
 			}
 		}
 	}
-	if math.IsNaN(maxThrustN) || math.IsInf(maxThrustN, 0) || maxThrustN < 0 {
+	if isRocket && !unpowered {
+		hasExplicitRocket := false
+		if cur != nil {
+			for _, ps := range cur.Propulsion {
+				if strings.EqualFold(ps.Type, "rocket") {
+					hasExplicitRocket = true
+					break
+				}
+			}
+		}
+		if !hasExplicitRocket {
+			densityExp = 0.0
+			tauSpool = 0.04
+			tsfc = 4.5e-4
+			if maxThrustN < 3.5*massKg*sim6dof.G0 {
+				maxThrustN = 4.5 * massKg * sim6dof.G0
+			}
+			if fuelKg <= 0 {
+				fuelKg = 0.25 * massKg
+				dryMassKg = massKg - fuelKg
+			}
+		}
+	}
+	if !isFiniteApp(maxThrustN) || maxThrustN < 0 {
 		maxThrustN = 0
 	}
 
-	// Actual fuel mass from hardware fuel tanks, LiveMass, or model fuel MassItems (0 if unpowered/no fuel).
-	fuelKg := math.Max(c.LiveHWMass.FuelMassKg, c.LiveMass.FuelKg)
-	if modelFuelKg > fuelKg {
-		fuelKg = modelFuelKg
-	}
-	if c.LiveHardware != nil {
-		hwFuelKg := 0.0
-		for _, it := range c.LiveHardware.Items {
-			if it.FuelCapacityKg > 0 {
-				frac := c.FuelFraction
-				if frac <= 0 {
-					frac = 1.0
-				}
-				hwFuelKg += it.FuelCapacityKg * frac * float64(it.InstanceCount())
+	// Build geometry-derived AeroDB (honoring explicit LiveAero overrides when present).
+	var adb *db.AeroDB
+	if c.LiveAero.CLAlpha >= 1.5 && c.LiveAero.CLAlpha <= 9.0 && isFiniteApp(c.LiveAero.CLAlpha) {
+		cd0 := c.LiveAero.CD0Total
+		if !isFiniteApp(cd0) || cd0 < 0.008 || cd0 > 0.25 {
+			cd0 = 0.022
+		}
+		oswaldE := c.LiveAero.OswaldE
+		if !isFiniteApp(oswaldE) || oswaldE < 0.35 || oswaldE > 0.99 {
+			oswaldE = 0.80
+		}
+		cmAlpha := c.LiveAero.CmAlpha
+		if !isFiniteApp(cmAlpha) || cmAlpha >= -0.05 {
+			cmAlpha = -0.45
+			if sm := c.LiveAero.StaticMarginPct / 100.0; isFiniteApp(sm) && sm > 0.03 && sm < 0.40 {
+				cmAlpha = clampF64App(-sm*c.LiveAero.CLAlpha, -0.95, -0.20)
 			}
 		}
-		if hwFuelKg > fuelKg {
-			fuelKg = hwFuelKg
-		}
+		adb, _ = sim6dof.BuildParametricAeroDB(sim6dof.ParametricAeroSpec{
+			Ref: aero.RefGeometry{
+				SRef:   ref.SRef,
+				BRef:   ref.BRef,
+				CRef:   ref.CRef,
+				MRCCAD: ref.MRCCAD,
+			},
+			CL0:           0.06,
+			CLAlpha:       c.LiveAero.CLAlpha,
+			CD0:           cd0,
+			OswaldE:       oswaldE,
+			Cm0:           c.LiveAero.Cm0,
+			CmAlpha:       cmAlpha,
+			CnBeta:        c.LiveAero.CnBeta,
+			ClBeta:        c.LiveAero.ClBeta,
+			AlphaStallRad: 20.0 * math.Pi / 180.0,
+		})
+	} else if cur != nil {
+		adb, _ = sim6dof.BuildGeometryAeroDB(context.Background(), cur, 1500.0)
 	}
-	if math.IsNaN(fuelKg) || math.IsInf(fuelKg, 0) || fuelKg < 0 {
-		fuelKg = 0
+	if adb == nil {
+		adb, _ = sim6dof.BuildParametricAeroDB(sim6dof.ParametricAeroSpec{
+			Ref: aero.RefGeometry{SRef: ref.SRef, BRef: ref.BRef, CRef: ref.CRef, MRCCAD: ref.MRCCAD},
+		})
 	}
 
-	cmAlpha := -0.45
-	if sm := c.LiveAero.StaticMarginPct / 100.0; !math.IsNaN(sm) && !math.IsInf(sm, 0) && sm > 0.03 && sm < 0.35 {
-		cmAlpha = clampF64App(-sm*clAlpha, -0.85, -0.22)
+	padCfg := c.LiveFly.RocketPadCfg
+	if !padCfg.Enabled && mode == "rocket_pad" {
+		padCfg = sim6dof.ExtractRocketPadConfig(cur, 12.0, 88.0, 0.0)
+	} else if mode == "rocket_pad" {
+		padCfg.Enabled = true
+		padCfg = padCfg.Sanitize()
 	}
 
-	aeroM := &liveFlyAeroModel{
-		ref:     ref,
-		cl0:     0.06,
-		clAlpha: clAlpha,
-		cd0:     cd0,
-		kInd:    1.0 / (math.Pi * ar * oswaldE),
-		cmAlpha: cmAlpha,
-	}
-	propM := &liveFlyPropModel{
-		maxMilThrustN: maxThrustN,
-		abMultiplier:  1.42,
+	fMode := sim6dof.ModeAircraft
+	if mode == "rocket_pad" {
+		fMode = sim6dof.ModeRocketPad
 	}
 
-	ac6 := flight.Aircraft6DOF{
-		Aero:     aeroM,
-		Atmo:     flight.StandardAtmo{},
-		Prop:     propM,
-		MassKg:   massKg,
-		CGCAD:    ref.MRCCAD,
-		IBody:    iBody,
-		IInvBody: iInv,
-		Flags: flight.SimIsolationFlags{
-			DisableEarthRotation: true,
-			FlatEarth:            true,
+	sim, _ := sim6dof.NewSimulator(sim6dof.Config{
+		Mode:   fMode,
+		AeroDB: adb,
+		Mass: sim6dof.MassInertia{
+			DryMassKg:  dryMassKg,
+			FuelMassKg: fuelKg,
+			Ixx:        ixx,
+			Iyy:        iyy,
+			Izz:        izz,
+			Ixz:        ixz,
+			CGWetCAD:   cgWet,
+			CGDryCAD:   cgDry,
 		},
+		Propulsion: sim6dof.PropulsionConfig{
+			MaxThrustSLN:    maxThrustN,
+			BoostMultiplier: 1.42,
+			TauSpoolS:       tauSpool,
+			DensityExponent: densityExp,
+			MachThrustCoeff: 0.12,
+			TSFCKgPerNs:     tsfc,
+			AvailScale:      1.0,
+		},
+		RocketPad:     padCfg,
+		GroundContact: true,
+	})
+	if c.LiveFly.Gamepad != nil {
+		sim.SetInputSource(c.LiveFly.Gamepad)
 	}
-	return ac6, aeroM, propM, fuelKg
+	return sim, adb, ref, dryMassKg + fuelKg, dryMassKg, fuelKg, cgWet
 }
 
 func (c *Controller) liveFlyAxes() map[kinematics.InputChannel]float64 {
@@ -632,4 +831,8 @@ func (c *Controller) liveFlyAxes() map[kinematics.InputChannel]float64 {
 		kinematics.ChannelAirbrake: in.Airbrake,
 		kinematics.ChannelGear:     in.Gear,
 	}
+}
+
+func isFiniteApp(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
