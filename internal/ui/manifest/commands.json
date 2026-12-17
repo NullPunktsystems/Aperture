@@ -113,5 +113,21 @@
   { "id": "compute_revision_diff", "category": "MODEL", "title": "Compare Model Revision Diff & 3D Ghost Overlay", "keywords": ["diff", "revision", "compare", "ghost", "delta"] },
   { "id": "run_batch_script", "category": "TOOLS", "title": "Run Batch Parametric Sweep Macro", "keywords": ["script", "macro", "batch", "sweep", "dsl"] },
   { "id": "run_monte_carlo", "category": "ANALYSIS", "title": "Run Monte Carlo Dispersion Studio (64 Trials)", "keywords": ["monte", "carlo", "dispersion", "cep95", "uncertainty"] },
-  { "id": "import_trace_board", "category": "TRACE SYNC", "title": "Import & Audit Trace Avionics Bay (.np-board)...", "keywords": ["trace", "pcb", "avionics", "np-board", "harness", "thermal"] }
+  { "id": "import_trace_board", "category": "TRACE SYNC", "title": "Import & Audit Trace Avionics Bay (.np-board)...", "keywords": ["trace", "pcb", "avionics", "np-board", "harness", "thermal"] },
+  { "id": "open_highlift_panel", "category": "VIEW", "title": "Open High-Lift, Spoilers & 3D Hinge Clearance Inspector", "keywords": ["highlift", "flaps", "slats", "fowler", "spoilers", "clearance"] },
+  { "id": "open_kinematics_panel", "category": "VIEW", "title": "Open 3D Kinematics, Variable-Sweep, Tilt/TVC & EDF Studio", "keywords": ["kinematics", "joints", "sweep", "fold", "tilt", "edf", "coaxial"] },
+  { "id": "open_fcs_mixer_panel", "category": "FLIGHT", "title": "Open FCS Flight Phases & Dynamic Control Mixer Studio", "keywords": ["fcs", "phases", "mixer", "differential", "ari", "qfeel"] },
+  { "id": "open_composites_panel", "category": "VIEW", "title": "Open CLT Composites & Volumetric Fuel-Slosh Tanks Studio", "keywords": ["composites", "clt", "cfk", "gfk", "tanks", "slosh", "plybook"] },
+  { "id": "phase_takeoff", "category": "FLIGHT", "title": "Switch Flight Phase: Takeoff", "keywords": ["phase", "takeoff", "flaps", "gear", "fcs"] },
+  { "id": "phase_cruise", "category": "FLIGHT", "title": "Switch Flight Phase: Cruise", "keywords": ["phase", "cruise", "retracted", "fcs"] },
+  { "id": "phase_landing", "category": "FLIGHT", "title": "Switch Flight Phase: Landing", "keywords": ["phase", "landing", "approach", "spoilers", "fcs"] },
+  { "id": "phase_transition", "category": "FLIGHT", "title": "Switch Flight Phase: Transition", "keywords": ["phase", "transition", "tilt", "vtol", "fcs"] },
+  { "id": "export_px4", "category": "FILE", "title": "Export PX4 Control Allocation Script...", "keywords": ["export", "px4", "autopilot", "mixer", "control", "allocation"] },
+  { "id": "export_ardupilot", "category": "FILE", "title": "Export ArduPilot Parameters (.param)...", "keywords": ["export", "ardupilot", "arduplane", "quadplane", "param", "autopilot"] },
+  { "id": "export_jsbsim", "category": "FILE", "title": "Export JSBSim v2.0 Flight Model (.xml)...", "keywords": ["export", "jsbsim", "fdm", "xml", "sim", "6dof"] },
+  { "id": "export_ply_book", "category": "BLUEPRINTS", "title": "Export ASME Y14.5 / ISO 128 Composite Ply-Book (.json)...", "keywords": ["export", "composite", "plybook", "tdp", "asme", "cut", "pattern"] },
+  { "id": "run_wave6_highlift_clearance", "category": "ANALYSIS", "title": "Run High-Lift Polar & 3D Hinge Clearance Check", "keywords": ["highlift", "fowler", "spoileron", "hinge", "clearance", "collision"] },
+  { "id": "run_wave6_gear_intake_drag", "category": "ANALYSIS", "title": "Run 3D Landing Gear Ground-Handling & Intake Drag", "keywords": ["gear", "oleo", "ground", "handling", "intake", "sduct", "spillage"] },
+  { "id": "run_wave6_tanks_composites", "category": "ANALYSIS", "title": "Run Volumetric Tank Slosh Burn & CLT Composite Sizing", "keywords": ["tanks", "slosh", "burn", "cg", "composites", "clt", "tsaiwu"] },
+  { "id": "run_wave6_ige_oei_fov_acoustics", "category": "ANALYSIS", "title": "Run Mirror-VLM Ground Effect, OEI V_MC, 3D FOV & Rotor Acoustics", "keywords": ["groundeffect", "ige", "oei", "vmc", "fov", "visibility", "acoustics", "dba"] }
 ]

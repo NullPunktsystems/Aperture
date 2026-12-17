@@ -53,7 +53,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	vp := newViewportPanel(ctrl)
 	studio := NewRenderStudioPanel(ctrl)
 	AttachSharedStudioVulkan(vp, studio)
-	return map[dock.PanelID]dock.Panel{
+	reg := map[dock.PanelID]dock.Panel{
 		"viewport":         vp,
 		"render_studio":    studio,
 		"loop_editor":      NewLoopEditorPanel(ctrl),
@@ -81,6 +81,8 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"trade_study":      NewTradeStudyPanel(ctrl),
 		"user_plugins":     NewUserPluginsPanel(ctrl),
 	}
+	RegisterWave6Panels(reg, ctrl)
+	return reg
 }
 
 type viewportCacheKey struct {

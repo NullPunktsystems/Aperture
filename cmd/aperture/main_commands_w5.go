@@ -320,7 +320,7 @@ func (s *ideShell) dispatchWave5Command(cmdID string) bool {
 		s.startWave5ImportTraceBoard()
 		return true
 	default:
-		return false
+		return s.dispatchWave6Command(cmdID)
 	}
 }
 

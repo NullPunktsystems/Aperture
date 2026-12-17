@@ -65,6 +65,10 @@
         "label": "Export Printable LW-PLA Shell (.3mf)\u2026",
         "command_id": "export_lwpla_3mf"
       },
+      { "label": "Export PX4 Control Allocation Script\u2026", "command_id": "export_px4" },
+      { "label": "Export ArduPilot Parameters (.param)\u2026", "command_id": "export_ardupilot" },
+      { "label": "Export JSBSim v2.0 Flight Model (.xml)\u2026", "command_id": "export_jsbsim" },
+      { "label": "Export ASME Y14.5 Composite Ply-Book (.json)\u2026", "command_id": "export_ply_book" },
       {
         "divider": true
       },
@@ -334,6 +338,16 @@
       { "label": "eVTOL Transition Corridor", "command_id": "run_evtol_transition" },
       { "label": "Multi-Stage Sounding Rocket & Recovery", "command_id": "run_multistage_rocket" },
       { "label": "Monte Carlo Dispersion Studio", "command_id": "run_monte_carlo" },
+      { "divider": true },
+      { "label": "High-Lift Polar & 3D Hinge Clearance", "command_id": "run_wave6_highlift_clearance" },
+      { "label": "3D Landing Gear Ground-Handling & Intake Drag", "command_id": "run_wave6_gear_intake_drag" },
+      { "label": "Volumetric Tank Slosh Burn & CLT Sizing", "command_id": "run_wave6_tanks_composites" },
+      { "label": "Mirror-VLM Ground Effect, OEI V_MC, FOV & Acoustics", "command_id": "run_wave6_ige_oei_fov_acoustics" },
+      { "divider": true },
+      { "label": "Flight Phase: Takeoff", "command_id": "phase_takeoff" },
+      { "label": "Flight Phase: Cruise", "command_id": "phase_cruise" },
+      { "label": "Flight Phase: Landing", "command_id": "phase_landing" },
+      { "label": "Flight Phase: Transition", "command_id": "phase_transition" },
       {
         "divider": true
       },
@@ -358,6 +372,11 @@
       { "label": "Evaluate Parametric Equations DAG", "command_id": "eval_parametric_equations" },
       { "label": "Compare Model Revision Diff", "command_id": "compute_revision_diff" },
       { "label": "Run Batch Parametric Sweep Macro", "command_id": "run_batch_script" },
+      { "divider": true },
+      { "label": "High-Lift & Hinge Clearance Studio", "command_id": "open_highlift_panel" },
+      { "label": "3D Kinematics & Ducted Propulsion Studio", "command_id": "open_kinematics_panel" },
+      { "label": "FCS Flight Phases & Control Mixer Studio", "command_id": "open_fcs_mixer_panel" },
+      { "label": "CLT Composites & Volumetric Tanks Studio", "command_id": "open_composites_panel" },
       {
         "divider": true
       },
