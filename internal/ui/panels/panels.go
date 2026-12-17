@@ -50,15 +50,21 @@ func SetRegistrySchema(reg map[dock.PanelID]dock.Panel, sc *schema.UISchema) {
 // NewRegistry builds all workbench panels wired to ctrl.
 func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 	defSchema, _ := schema.LoadDefault()
+	vp := newViewportPanel(ctrl)
+	studio := NewRenderStudioPanel(ctrl)
+	AttachSharedStudioVulkan(vp, studio)
 	return map[dock.PanelID]dock.Panel{
-		"viewport":         newViewportPanel(ctrl),
-		"render_studio":    NewRenderStudioPanel(ctrl),
+		"viewport":         vp,
+		"render_studio":    studio,
 		"loop_editor":      NewLoopEditorPanel(ctrl),
 		"ide_propgrid":     NewIDEPropertyGridPanel(ctrl, defSchema),
 		"aero_deck":        &AeroDeckPanel{ctrl: ctrl},
 		"aero_polars":      &AeroPolarPanel{ctrl: ctrl},
+		"airfoil_editor":   NewAirfoilEditorPanel(ctrl),
+		"mission_perf":     NewMissionPanel(ctrl),
 		"prop_schematic":   &PropSchematicPanel{ctrl: ctrl},
 		"struct_vn":        &StructVnPanel{ctrl: ctrl},
+		"packaging_check":  NewPackagingCheckPanel(ctrl),
 		"flight_pfd":       &FlightPFDPanel{ctrl: ctrl},
 		"cockpit_systems":  NewCockpitSystemsPanel(ctrl),
 		"fcs_graph":        &FCSGraphPanel{ctrl: ctrl},
@@ -72,6 +78,7 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"radar_bvr_audit":  &RadarBVRAuditPanel{ctrl: ctrl},
 		"lidar_stealth":    NewLiDARStealthPanel(ctrl),
 		"evo_studio":       &EvoStudioPanel{ctrl: ctrl},
+		"trade_study":      NewTradeStudyPanel(ctrl),
 		"user_plugins":     NewUserPluginsPanel(ctrl),
 	}
 }

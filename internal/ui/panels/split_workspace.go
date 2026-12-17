@@ -1,13 +1,9 @@
 package panels
 
 import (
-	"fmt"
 	"image"
-	"image/color"
-	"math"
-	"os"
 
-	"gioui.org/font"
+	"gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -16,13 +12,34 @@ import (
 	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
+
+// Quad CAD pane indices for the 4-pane interactive workspace.
+const (
+	QuadPaneIso   = 0
+	QuadPaneTop   = 1
+	QuadPanePort  = 2
+	QuadPaneFront = 3
+)
+
+type quadPaneSpec struct {
+	label  string
+	preset camera.Preset
+	ortho  bool
+	accent bool
+}
+
+var quadPaneSpecs = [4]quadPaneSpec{
+	{"ISO · PERSP", camera.PresetIso, false, true},
+	{"TOP · ORTHO", camera.PresetTop, true, false},
+	{"PORT · ORTHO", camera.PresetLeft, true, false},
+	{"FRONT · ORTHO", camera.PresetFront, true, false},
+}
 
 type quadPaneCache struct {
 	valid bool
@@ -32,8 +49,28 @@ type quadPaneCache struct {
 	op    paint.ImageOp
 }
 
+type quadPaneState struct {
+	cam          camera.State
+	camInit      bool
+	lastAspect   float64
+	lastW, lastH int
+
+	dragTag      int
+	maxClick     widget.Clickable
+	fitClick     widget.Clickable
+	dragging     bool
+	panMode      bool
+	pressOnEmpty bool
+	gizmoActive  bool
+	pressPos     f32.Point
+	lastPos      f32.Point
+	dragMovedPx  float64
+
+	cache quadPaneCache
+}
+
 // viewportWorkspaceWidgets holds retained Gio state for the viewport header
-// mode switcher, overlay toggles, live Cockpit split pane, and Quad CAD caches.
+// mode switcher, overlay toggles, live Cockpit split pane, and interactive Quad CAD panes.
 type viewportWorkspaceWidgets struct {
 	modeClicks [3]widget.Clickable
 
@@ -42,10 +79,15 @@ type viewportWorkspaceWidgets struct {
 	ovPipes   widget.Clickable
 	ovGizmo   widget.Clickable
 
-	splitRatio   float64
-	splitDrag    components.DragSplitter
-	cockpitPanel *CockpitSystemsPanel
-	quadPanes    [4]quadPaneCache
+	splitRatio     float64
+	splitDrag      components.DragSplitter
+	cockpitPanel   *CockpitSystemsPanel
+	quadPanes      [4]quadPaneState
+	activeQuadPane int
+	quadMaximized  bool
+	quadMaxIdx     int
+	lastVKPickPane int
+	lastVKPickKey  viewportCacheKey
 }
 
 func (p *ViewportPanel) ensureCockpitPanel() *CockpitSystemsPanel {
@@ -256,8 +298,9 @@ func (p *ViewportPanel) layoutSplitCockpitWorkspace(gtx layout.Context, th *them
 	)
 }
 
-// layoutQuadCADWorkspace renders a crisp 4-pane orthographic/3D CAD grid
-// (ISO | TOP / PORT | FRONT) separated by 1px hairlines.
+// layoutQuadCADWorkspace renders an interactive 4-pane orthographic/3D CAD grid
+// (ISO | TOP / PORT | FRONT) with independent per-pane cameras, pan/zoom/pick/gizmo
+// routing, and 1-click pane maximize/restore.
 func (p *ViewportPanel) layoutQuadCADWorkspace(gtx layout.Context, th *theme.Theme, bodyW, bodyH int) {
 	if bodyW < 320 || bodyH < 200 {
 		p.layoutSingle3DCanvas(gtx, th, bodyW, bodyH)
@@ -270,181 +313,22 @@ func (p *ViewportPanel) layoutQuadCADWorkspace(gtx layout.Context, th *theme.The
 	}
 	gridH := max(120, bodyH-secH)
 
-	type quadSpec struct {
-		label  string
-		preset camera.Preset
-		ortho  bool
-		accent bool
-	}
-	specs := [4]quadSpec{
-		{"ISO · PERSP", camera.PresetIso, false, true},
-		{"TOP · ORTHO", camera.PresetTop, true, false},
-		{"PORT · ORTHO", camera.PresetLeft, true, false},
-		{"FRONT · ORTHO", camera.PresetFront, true, false},
-	}
-
 	pal := makeCADOverlayPalette(th)
 	renderScene := p.ctrl.SceneWithFocus(p.ctrl.Scene())
 
-	ggtx := gtx
-	ggtx.Constraints = layout.Exact(image.Pt(bodyW, gridH))
-	viewport.LayoutQuadGrid(ggtx, th, func(pGtx layout.Context, i, pw, ph int) {
-		if pw < 16 || ph < 16 {
-			return
-		}
-		sp := specs[i]
-		cam := p.buildQuadPaneCamera(sp.preset, sp.ortho, float64(pw)/float64(ph))
-		imgOp := p.renderQuadPane(i, renderScene, cam, pw, ph, th.Dark)
-		imgOp.Add(pGtx.Ops)
-		paint.PaintOp{}.Add(pGtx.Ops)
-
-		if p.ctrl.SliceActive {
-			p.drawSectionCutCanvasPlane(pGtx, th, cam, pal, pw, ph)
-		}
-		if p.ctrl.Viewport.ShowVectors {
-			p.drawPhysicsVectorsOverlay(pGtx, th, cam, pal, pw, ph)
-		}
-		if p.ctrl.Viewport.ShowCGNP {
-			p.drawCGNPOverlay(pGtx, th, cam, pal, pw, ph)
-		}
-
-		tagAccent := pal.plateBorder
-		if sp.accent {
-			tagAccent = pal.signalOrange
-		}
-		drawQuadPaneBadge(pGtx, th, pal, sp.label, tagAccent)
-	})
+	if maxIdx := p.MaximizedQuadPane(); maxIdx >= 0 {
+		mgtx := gtx
+		mgtx.Constraints = layout.Exact(image.Pt(bodyW, gridH))
+		p.layoutSingleQuadPane(mgtx, th, pal, renderScene, maxIdx, bodyW, gridH, true)
+	} else {
+		ggtx := gtx
+		ggtx.Constraints = layout.Exact(image.Pt(bodyW, gridH))
+		viewport.LayoutQuadGrid(ggtx, th, func(pGtx layout.Context, i, pw, ph int) {
+			p.layoutSingleQuadPane(pGtx, th, pal, renderScene, i, pw, ph, false)
+		})
+	}
 
 	if secH > 0 {
 		p.layoutSectionCutBar(gtx, th, bodyW, bodyH)
 	}
-}
-
-func (p *ViewportPanel) buildQuadPaneCamera(preset camera.Preset, ortho bool, aspect float64) camera.State {
-	cam := camera.DefaultIso()
-	cam.Snap(preset)
-	if sc := p.ctrl.Scene(); sc != nil && sc.Primary != nil {
-		cam.FitBBoxAspect(sc.Primary.BBox, aspect)
-		cam.Snap(preset)
-	}
-	if ortho {
-		fovRad := cam.FOVDeg * math.Pi / 180.0
-		if fovRad <= 0.05 {
-			fovRad = 40.0 * math.Pi / 180.0
-		}
-		cam.OrthoHalfH = cam.Distance * math.Tan(fovRad*0.5) * 0.92
-		cam.Proj = camera.Orthographic
-	} else {
-		cam.Proj = camera.Perspective
-	}
-	return cam
-}
-
-func (p *ViewportPanel) renderQuadPane(
-	idx int,
-	renderScene *scene.Scene,
-	cam camera.State,
-	pw, ph int,
-	darkTheme bool,
-) paint.ImageOp {
-	p.renderMu.Lock()
-	defer p.renderMu.Unlock()
-
-	pane := &p.ws.quadPanes[idx]
-	effectiveShading := p.ctrl.Shading
-	if effectiveShading == swrast.ShadingPathTrace {
-		// Use fast crisp PBR raster in 4-pane Quad CAD so all 4 panes stay fluid.
-		effectiveShading = swrast.ShadingMatte
-	}
-	key := viewportCacheKey{
-		sceneVersion:    p.ctrl.SceneVersion(),
-		camera:          cam,
-		shading:         effectiveShading,
-		viewportShading: p.ctrl.ViewportShading,
-		colormap:        p.ctrl.Colormap,
-		showMachCone:    p.ctrl.ShowMachCone,
-		showRCSOverlay:  p.ctrl.ShowRCSOverlay,
-		sliceActive:     p.ctrl.SliceActive,
-		sliceX:          p.ctrl.SliceX,
-		physW:           pw,
-		physH:           ph,
-		darkTheme:       darkTheme,
-	}
-	if pane.valid && pane.key == key {
-		return pane.op
-	}
-
-	var slicePtr *[4]float32
-	if p.ctrl.SliceActive {
-		sp := [4]float32{1, 0, 0, -p.ctrl.SliceX}
-		slicePtr = &sp
-	}
-	opts := swrast.Options{
-		Width:        pw,
-		Height:       ph,
-		Camera:       cam,
-		Shading:      effectiveShading,
-		ColormapName: p.ctrl.Colormap,
-		ShowColorbar: false,
-		ShowMarkers:  false,
-		ShowTriad:    true,
-		SlicePlane:   slicePtr,
-		DarkTheme:    darkTheme,
-		HalfRes:      false,
-		SSAA2x:       false,
-		FXAA:         p.vk == nil,
-	}
-
-	var outImg *image.RGBA
-	if p.vk != nil {
-		p.vk.SetViewportShadingMode(p.ctrl.ViewportShading)
-		if img, err := p.vk.Render(pane.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
-			pane.img = img
-			outImg = img
-		} else {
-			fmt.Fprintf(os.Stderr, "[aperture/gpuvk] quad pane fallback to CPU swrast: %v\n", err)
-		}
-	}
-	if outImg == nil {
-		if pane.fb == nil || pane.fb.Width != pw || pane.fb.Height != ph {
-			pane.fb = swrast.NewFramebuffer(pw, ph)
-		}
-		swrast.Render(pane.fb, renderScene, opts)
-		outImg = pane.fb.Image
-	}
-
-	pane.op = paint.NewImageOp(outImg)
-	pane.key = key
-	pane.valid = true
-	return pane.op
-}
-
-func drawQuadPaneBadge(gtx layout.Context, th *theme.Theme, pal cadOverlayPalette, title string, accent color.NRGBA) {
-	off := op.Offset(image.Pt(gtx.Dp(unit.Dp(8)), gtx.Dp(unit.Dp(8)))).Push(gtx.Ops)
-	tgtx := gtx
-	tgtx.Constraints.Min = image.Point{}
-	tgtx.Constraints.Max = image.Pt(220, gtx.Dp(unit.Dp(26)))
-	components.GlassSurface(tgtx, th, components.GlassOpts{
-		Radius:   th.RadiusPill,
-		NoShadow: true,
-		Padding:  layout.Inset{Left: unit.Dp(8), Right: unit.Dp(9), Top: unit.Dp(3), Bottom: unit.Dp(3)},
-	}, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				dot := max(4, gtx.Dp(unit.Dp(6)))
-				paint.FillShape(gtx.Ops, accent, clip.UniformRRect(image.Rect(0, 0, dot, dot), dot/2).Op(gtx.Ops))
-				return layout.Dimensions{Size: image.Pt(dot, dot)}
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, title)
-				lbl.TextSize = unit.Sp(12)
-				lbl.Font.Weight = font.SemiBold
-				lbl.Color = pal.inkPrimary
-				lbl.MaxLines = 1
-				return lbl.Layout(gtx)
-			}),
-		)
-	})
-	off.Pop()
 }

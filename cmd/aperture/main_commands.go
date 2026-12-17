@@ -583,7 +583,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.LogConsole("DIAG", "Model=%s Rev=%s Fus=%d Wings=%d Manifest=%s",
 			snap.Meta.Name, snap.Revision, len(snap.Geometry.Fuselages), len(snap.Geometry.Wings), s.appManifest.SourceLabel())
 	default:
-		if !s.dispatchB3Command(cmdID) {
+		if !s.dispatchB3Command(cmdID) && !s.dispatchWave4Command(cmdID) {
 			s.execResearchCmd(cmdID)
 		}
 	}

@@ -433,9 +433,19 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			Mode: "render_studio",
 			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
 		},
-		"aero":              dock.DefaultLayout("aero"),
-		"prop":              dock.DefaultLayout("prop"),
-		"struct_only":       dock.DefaultLayout("struct_only"),
+		"aero": {
+			Mode: "aero",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisHorizontal, Ratio: 0.45,
+				First:  &dock.Node{ID: "deck", Tabs: []dock.PanelID{"aero_deck", "airfoil_editor", "mission_perf"}},
+				Second: &dock.Node{ID: "polars", Tabs: []dock.PanelID{"aero_polars"}},
+			},
+		},
+		"prop": dock.DefaultLayout("prop"),
+		"struct_only": {
+			Mode: "struct_only",
+			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "packaging_check"}},
+		},
 		"stealth_radar":     dock.DefaultLayout("stealth_radar"),
 		"flight_fbw": {
 			Mode: "flight_fbw",
@@ -449,7 +459,10 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				Second: &dock.Node{ID: "bottom", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
 			},
 		},
-		"evo":        dock.DefaultLayout("evo"),
+		"evo": {
+			Mode: "evo",
+			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study"}},
+		},
 		"blueprint":  dock.DefaultLayout("blueprint"),
 		"export_plm": dock.DefaultLayout("export_plm"),
 	}
@@ -547,6 +560,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	s.cmdPalette = panels.NewCommandPalette(ctrl, s.dispatchCommand)
 	s.registerCommands()
 	s.initWave3Seams()
+	s.initWave4Seams()
 	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}

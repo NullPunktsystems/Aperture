@@ -322,15 +322,17 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			name = id
 		}
 		net, hasNURBS := wingNURBSControlNet(w)
+		nurbsPatches, _ := BuildWingMultiSegmentNURBSPatches(w, nil, false)
 		ew, err := component.EvaluateWing(w, 41)
 		if err != nil {
 			if hasNURBS {
 				parts = append(parts, cadexport.AssemblyPart{
-					ID:           id,
-					Name:         name,
-					MaterialSpec: m.Structure.MaterialSpec,
-					ControlNet:   net,
-					HasNURBS:     true,
+					ID:            id,
+					Name:          name,
+					MaterialSpec:  m.Structure.MaterialSpec,
+					ControlNet:    net,
+					HasNURBS:      true,
+					NURBSSurfaces: nurbsPatches,
 				})
 			}
 			continue
@@ -338,11 +340,12 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		shells := mesh.BuildFullWingMeshes(ew, uint32(i+1), uint32(i+1))
 		if len(shells) == 0 && hasNURBS {
 			parts = append(parts, cadexport.AssemblyPart{
-				ID:           id,
-				Name:         name,
-				MaterialSpec: m.Structure.MaterialSpec,
-				ControlNet:   net,
-				HasNURBS:     true,
+				ID:            id,
+				Name:          name,
+				MaterialSpec:  m.Structure.MaterialSpec,
+				ControlNet:    net,
+				HasNURBS:      true,
+				NURBSSurfaces: nurbsPatches,
 			})
 			continue
 		}
@@ -353,6 +356,10 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			}
 			pID, pName := id, name
 			pNet, pHasNURBS := net, hasNURBS
+			var pSurfs []cadexport.NURBSSurface
+			if si == 0 {
+				pSurfs = nurbsPatches
+			}
 			if si > 0 {
 				if w.RadialCount >= 2 {
 					pID = fmt.Sprintf("%s_fin_%d", id, si+1)
@@ -364,12 +371,13 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 				pHasNURBS = false
 			}
 			parts = append(parts, cadexport.AssemblyPart{
-				ID:           pID,
-				Name:         pName,
-				MaterialSpec: m.Structure.MaterialSpec,
-				ControlNet:   pNet,
-				HasNURBS:     pHasNURBS,
-				Triangles:    tris,
+				ID:            pID,
+				Name:          pName,
+				MaterialSpec:  m.Structure.MaterialSpec,
+				ControlNet:    pNet,
+				HasNURBS:      pHasNURBS,
+				NURBSSurfaces: pSurfs,
+				Triangles:     tris,
 			})
 		}
 	}

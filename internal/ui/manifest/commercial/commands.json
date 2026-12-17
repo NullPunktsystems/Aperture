@@ -773,6 +773,54 @@
     ]
   },
   {
+    "id": "export_step_nurbs",
+    "category": "FILE",
+    "title": "Export NURBS STEP AP242...",
+    "keywords": ["export", "step", "ap242", "nurbs", "cad"]
+  },
+  {
+    "id": "export_vsp3",
+    "category": "FILE",
+    "title": "Export OpenVSP (.vsp3)...",
+    "keywords": ["export", "openvsp", "vsp3", "cad"]
+  },
+  {
+    "id": "export_cpacs",
+    "category": "FILE",
+    "title": "Export DLR CPACS (.xml)...",
+    "keywords": ["export", "cpacs", "xml", "dlr"]
+  },
+  {
+    "id": "import_cpacs",
+    "category": "FILE",
+    "title": "Import DLR CPACS (.xml)...",
+    "keywords": ["import", "cpacs", "xml", "dlr"]
+  },
+  {
+    "id": "import_ref_keepin",
+    "category": "FILE",
+    "title": "Import Keep-In Reference (STEP/STL)...",
+    "keywords": ["import", "keep-in", "step", "stl", "envelope", "packaging"]
+  },
+  {
+    "id": "import_ref_keepout",
+    "category": "FILE",
+    "title": "Import Keep-Out Reference (STEP/STL)...",
+    "keywords": ["import", "keep-out", "step", "stl", "envelope", "packaging"]
+  },
+  {
+    "id": "import_rocket_motor",
+    "category": "FILE",
+    "title": "Import Rocket Motor (.eng/.rse)...",
+    "keywords": ["import", "rocket", "motor", "eng", "rse", "mission"]
+  },
+  {
+    "id": "run_l3_panel",
+    "category": "ANALYSIS",
+    "title": "Run L3 3D Morino Panel Solver",
+    "keywords": ["l3", "panel", "morino", "aero", "cp"]
+  },
+  {
     "id": "toggle_theme",
     "category": "THEME",
     "title": "Toggle Dark/Daylight",

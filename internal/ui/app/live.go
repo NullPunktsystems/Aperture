@@ -732,6 +732,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.DFMFindings = dfmFindings
 	c.mu.Unlock()
 
+	_, _ = c.RefreshCompGeom(m)
 	c.RebuildScene()
 }
 

@@ -549,6 +549,7 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 	pal cadOverlayPalette,
 	physW, physH, bottomReservedPx int,
 ) {
+	p.drawAttachSnapNodesOverlay(gtx, th, cam, pal, physW, physH)
 	g := p.resolveActiveGizmoGeometry(cam, physW, physH)
 	if !g.valid {
 		return
