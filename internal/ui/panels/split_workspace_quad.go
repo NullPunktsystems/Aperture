@@ -268,7 +268,7 @@ func (p *ViewportPanel) pickQuadPaneAt(idx, x, y, pw, ph int) (uint32, uint32) {
 		if p.ws.lastVKPickPane != idx || !pane.cache.valid || p.ws.lastVKPickKey != pane.cache.key {
 			opts := p.quadRenderOpts(cam, pw, ph, false)
 			backend.SetViewportShadingMode(p.ctrl.ViewportShading)
-			if img, err := backend.Render(pane.cache.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+			if img, err := backend.Render(pane.cache.img, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
 				pane.cache.img = img
 				p.ws.lastVKPickPane = idx
 				p.ws.lastVKPickKey = pane.cache.key
@@ -560,6 +560,19 @@ func (p *ViewportPanel) renderQuadPane(
 	if effectiveShading == swrast.ShadingPathTrace {
 		effectiveShading = swrast.ShadingMatte
 	}
+	var fComp, fSym uint32
+	fDimQ := uint16(1000)
+	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
+		fComp = renderScene.FocusCompID
+		fSym = renderScene.FocusSymCompID
+		q := int(math.Round(float64(renderScene.FocusDimAlpha) * 1000.0))
+		if q < 0 {
+			q = 0
+		} else if q > 1000 {
+			q = 1000
+		}
+		fDimQ = uint16(q)
+	}
 	key := viewportCacheKey{
 		sceneVersion:    p.ctrl.SceneVersion(),
 		camera:          cam,
@@ -570,6 +583,9 @@ func (p *ViewportPanel) renderQuadPane(
 		showRCSOverlay:  p.ctrl.ShowRCSOverlay,
 		sliceActive:     p.ctrl.SliceActive,
 		sliceX:          p.ctrl.SliceX,
+		focusCompID:     fComp,
+		focusSymCompID:  fSym,
+		focusDimQuant:   fDimQ,
 		physW:           pw,
 		physH:           ph,
 		darkTheme:       darkTheme,
@@ -583,7 +599,7 @@ func (p *ViewportPanel) renderQuadPane(
 	var outImg *image.RGBA
 	if backend := p.activeBackendLocked(); backend != nil {
 		backend.SetViewportShadingMode(p.ctrl.ViewportShading)
-		if img, err := backend.Render(pane.img, renderScene, opts, p.ctrl.SceneVersion()); err == nil {
+		if img, err := backend.Render(pane.img, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
 			pane.img = img
 			outImg = img
 			p.ws.lastVKPickPane = idx

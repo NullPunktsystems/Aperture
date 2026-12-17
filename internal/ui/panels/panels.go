@@ -135,6 +135,7 @@ type ViewportPanel struct {
 	cachedOp       paint.ImageOp
 	blurCache        swrast.BackdropBlurCache
 	blurSeq          uint64
+	cachedBlurImgSeq uint64
 	cachedBlurOpSeq  uint64
 	cachedSharpImg   *image.RGBA
 	cachedBlurImg    *image.RGBA
@@ -264,8 +265,9 @@ type ViewportPanel struct {
 	hwPrev          hwPreview3D
 
 	// Workstation viewport overlays (ViewCube, Section Cut, Gizmo nudge) & split/quad modes.
-	ov viewportOverlayWidgets
-	ws viewportWorkspaceWidgets
+	ov     viewportOverlayWidgets
+	ws     viewportWorkspaceWidgets
+	wave56 viewportWave56State
 }
 
 // SetAddMenuOpen opens or closes the floating + Add Part popover (used by tests & UI).
@@ -607,6 +609,32 @@ func (p *ViewportPanel) ID() dock.PanelID { return "viewport" }
 
 func (p *ViewportPanel) Title() string { return "3D Viewport" }
 
+// ensureFrostedBackdropLocked lazily computes the 1/2-res frosted backdrop blur
+// only when a Liquid Glass consumer actually requests it, eliminating ~0.8ms of
+// CPU Kawase blur per orbit frame when only the sharp framebuffer is needed.
+func (p *ViewportPanel) ensureFrostedBackdropLocked() {
+	if p.cachedSharpImg != nil && p.cachedBlurImgSeq != p.blurSeq {
+		if frosted := p.blurCache.GetLightFrosted(p.cachedSharpImg, p.blurSeq); frosted != nil {
+			p.cachedBlurImg = frosted
+			p.cachedBlurImgSeq = p.blurSeq
+		}
+	}
+}
+
+// cachedSharpBackdrop returns only the zero-copy sharp viewport framebuffer
+// without triggering CPU frosted blur computation (used by ViewCube).
+func (p *ViewportPanel) cachedSharpBackdrop() (*image.RGBA, uint64, image.Point) {
+	if p == nil {
+		return nil, 0, image.Point{}
+	}
+	p.renderMu.Lock()
+	sharp := p.cachedSharpImg
+	ver := p.blurSeq
+	sz := p.cachedBlurSize
+	p.renderMu.Unlock()
+	return sharp, ver, sz
+}
+
 // CachedBackdrop returns the cached 1/4-res blurred viewport backdrop and its
 // full viewport pixel size for zero-cost Liquid Glass overlay compositing.
 func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
@@ -614,6 +642,7 @@ func (p *ViewportPanel) CachedBackdrop() (paint.ImageOp, image.Point) {
 		return paint.ImageOp{}, image.Point{}
 	}
 	p.renderMu.Lock()
+	p.ensureFrostedBackdropLocked()
 	if p.cachedBlurImg != nil && p.cachedBlurOpSeq != p.blurSeq {
 		p.cachedBlurOp = paint.NewImageOp(p.cachedBlurImg)
 		p.cachedBlurOpSeq = p.blurSeq
@@ -632,6 +661,7 @@ func (p *ViewportPanel) CachedBackdropRGBA() (*image.RGBA, uint64, image.Point) 
 		return nil, 0, image.Point{}
 	}
 	p.renderMu.Lock()
+	p.ensureFrostedBackdropLocked()
 	img := p.cachedBlurImg
 	ver := p.blurSeq
 	sz := p.cachedBlurSize
@@ -648,6 +678,7 @@ func (p *ViewportPanel) CachedBackdropSources() (sharp, frosted *image.RGBA, ver
 		return nil, nil, 0, image.Point{}
 	}
 	p.renderMu.Lock()
+	p.ensureFrostedBackdropLocked()
 	sharp = p.cachedSharpImg
 	frosted = p.cachedBlurImg
 	version = p.blurSeq

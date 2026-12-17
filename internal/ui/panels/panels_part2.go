@@ -736,10 +736,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		p.cachedOp = paint.NewImageOp(outImg)
 		p.blurSeq++
 		p.cachedSharpImg = outImg
-		if frosted := p.blurCache.GetLightFrosted(outImg, p.blurSeq); frosted != nil {
-			p.cachedBlurImg = frosted
-			p.cachedBlurSize = image.Pt(physW, physH)
-		}
+		p.cachedBlurSize = image.Pt(physW, physH)
 		p.cacheKey = key
 		p.cacheValid = true
 	}
