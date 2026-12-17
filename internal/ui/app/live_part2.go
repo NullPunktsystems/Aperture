@@ -270,11 +270,20 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		if rep.VLMMesh == nil {
 			continue
 		}
-		sol, err := l2.Solve(ctx, rep.VLMMesh, l2.Config{
+		aCfg := l2.Config{
 			Mach:          vlmMach,
 			Alpha:         aDeg * math.Pi / 180.0,
 			ComputeDerivs: false,
-		})
+		}
+		var (
+			sol *l2.Solution
+			err error
+		)
+		if rep.VLMSolver != nil {
+			sol, err = rep.VLMSolver.SolveConfig(aCfg)
+		} else {
+			sol, err = l2.Solve(ctx, rep.VLMMesh, aCfg)
+		}
 		if err != nil || sol == nil {
 			continue
 		}
@@ -289,7 +298,7 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 	}
 
 	if rep.VLMMesh != nil {
-		if trimRes, err := geombridge.SolveStaticTrimWithMesh(ctx, rep.VLMMesh, cd0+cdw, geombridge.FlowCondition{
+		if trimRes, err := geombridge.SolveStaticTrimWithSolver(ctx, rep.VLMMesh, rep.VLMSolver, cd0+cdw, geombridge.FlowCondition{
 			Mach:      mach,
 			AltitudeM: altM,
 			AlphaRad:  4.0 * math.Pi / 180.0,

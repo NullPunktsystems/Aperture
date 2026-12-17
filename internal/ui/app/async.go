@@ -176,7 +176,7 @@ func (c *Controller) asyncRunner() *async.Runner {
 
 // IsComputing reports whether a background physics solver refresh is currently running.
 func (c *Controller) IsComputing() bool {
-	return c.bgComputing.Load() || c.asyncRunner().IsRunning(asyncTaskPhysics)
+	return c.bgComputing.Load()
 }
 
 // CommitEditInteractive applies a reversible model.Command immediately on the UI thread,
@@ -270,32 +270,15 @@ func (c *Controller) UpdateHardwareItems(desc string, mut func(*hardware.Hardwar
 }
 
 // ScheduleBackgroundRefresh debounces and executes heavy physics solvers
-// (Aero VLM, Structures, Radar RCS, Blueprint TDP, PLM) via Gongjang-core/pkg/app/async.
+// (Aero VLM, Structures, Radar RCS, Blueprint TDP, PLM) via a 1-slot latest-only
+// coalescer that reuses its debounce timer and immediately cancels stale runs.
 func (c *Controller) ScheduleBackgroundRefresh(debounce time.Duration) {
-	if debounce <= 0 {
-		debounce = 150 * time.Millisecond
-	}
-	c.bgComputing.Store(true)
-	c.asyncRunner().Submit(async.TaskSpec{
-		ID:       asyncTaskPhysics,
-		Label:    "Live Physics Refresh",
-		Debounce: debounce,
-		Run: func(ctx context.Context, _ async.ProgressReporter) error {
-			c.InitEvoDefaults()
-			c.RefreshLivePhysics(ctx)
-			return ctx.Err()
-		},
-		OnDone: func(_ async.TaskProgress, _ error) {
-			c.bgComputing.Store(false)
-			c.MarkDirty(DirtyLayout | DirtySceneAero | DirtyCharts)
-		},
-	})
+	c.scheduleBackgroundPhysicsCoalesced(debounce)
 }
 
 // CancelBackgroundRefresh cancels any pending or in-flight background physics refresh.
 func (c *Controller) CancelBackgroundRefresh() {
-	c.asyncRunner().Cancel(asyncTaskPhysics)
-	c.bgComputing.Store(false)
+	c.cancelBackgroundPhysicsCoalesced()
 	c.CancelBlueprintAsync()
 }
 
