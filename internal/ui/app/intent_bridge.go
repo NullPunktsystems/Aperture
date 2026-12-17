@@ -524,21 +524,21 @@ func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 
 	ls := c.LiveStruct
 	c.mu.RUnlock()
 
-	st[intentStateCLCruise] = finiteOr(la.CruiseCL, 0.45)
+	st[intentStateCLCruise] = intentFiniteOr(la.CruiseCL, 0.45)
 	cdTot := la.CD0Total + la.CruiseCDi
 	if cdTot <= 1e-4 {
 		cdTot = 0.025
 	}
-	st[intentStateCDTotal] = finiteOr(cdTot, 0.025)
+	st[intentStateCDTotal] = intentFiniteOr(cdTot, 0.025)
 	ld := la.LDMax
 	if ld <= 0 && st[intentStateCDTotal] > 1e-4 {
 		ld = st[intentStateCLCruise] / st[intentStateCDTotal]
 	}
-	st[intentStateLDRatio] = finiteOr(ld, 14.0)
-	st[intentStateStaticMarginPct] = finiteOr(la.StaticMarginPct, 8.0)
+	st[intentStateLDRatio] = intentFiniteOr(ld, 14.0)
+	st[intentStateStaticMarginPct] = intentFiniteOr(la.StaticMarginPct, 8.0)
 	st[intentStateFrontalRCS] = 0.0
 	st[intentStateEdgeScatter] = 0.0
-	st[intentStateTSFCDry] = finiteOr(lp.TSFCgPerKNs/1000.0, 0.065)
+	st[intentStateTSFCDry] = intentFiniteOr(lp.TSFCgPerKNs/1000.0, 0.065)
 
 	massKg := lm.MassKg
 	if massKg <= 1 {
@@ -548,19 +548,19 @@ func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 
 	if thrustN <= 0 && m != nil && len(m.Propulsion) > 0 {
 		thrustN = m.Propulsion[0].MaxThrustN * float64(max(m.Propulsion[0].Count, 1))
 	}
-	st[intentStateThrustToWeight] = finiteOr(thrustN/(massKg*9.80665), 0.35)
+	st[intentStateThrustToWeight] = intentFiniteOr(thrustN/(massKg*9.80665), 0.35)
 
 	sf := 1.5
 	if m != nil && m.Structure.SafetyFactor > 0 {
 		sf = m.Structure.SafetyFactor
 	}
-	st[intentStateSparMarginSF] = finiteOr(sf, 1.5)
+	st[intentStateSparMarginSF] = intentFiniteOr(sf, 1.5)
 	flutterMargin := 28.0
 	if ls != nil && ls.Flutter.MarginPct > 0 {
 		flutterMargin = ls.Flutter.MarginPct
 	}
 	st[intentStateFlutterMargin] = clampFinite(flutterMargin, 0.0, 100.0, 28.0)
-	st[intentStateCGOffsetM] = finiteOr(la.XCG-m.Ref.MRCCAD.X, 0.0)
+	st[intentStateCGOffsetM] = intentFiniteOr(la.XCG-m.Ref.MRCCAD.X, 0.0)
 	st[intentStateBayTempMarginC] = 22.0
 	return st
 }
@@ -814,7 +814,7 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	return reg, nil
 }
 
-func finiteOr(v, fallback float64) float64 {
+func intentFiniteOr(v, fallback float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return fallback
 	}

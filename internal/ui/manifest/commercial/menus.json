@@ -366,6 +366,11 @@
     "label": "Tools",
     "items": [
       {
+        "label": "Aero Intent Bar",
+        "shortcut": "Ctrl+I",
+        "command_id": "toggle_intent_bar"
+      },
+      {
         "label": "AI Sweep-Opt Proposal (MCP)",
         "command_id": "mcp_propose_sweep"
       },
@@ -388,6 +393,21 @@
         "label": "Measure Distance",
         "shortcut": "M",
         "command_id": "tool_measure"
+      },
+      {
+        "divider": true
+      },
+      {
+        "label": "Enterprise: Collab Reviews & Audit Log...",
+        "command_id": "open_enterprise_reviews"
+      },
+      {
+        "label": "Enterprise: Cryptographic Design Sign-Off...",
+        "command_id": "open_enterprise_signoff"
+      },
+      {
+        "label": "Enterprise: Org Component & Airfoil Library...",
+        "command_id": "open_enterprise_library"
       },
       {
         "divider": true

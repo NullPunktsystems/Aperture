@@ -657,6 +657,9 @@ func (s *ideShell) activeModalSlot() workbench.SlotFunc {
 			return s.layoutPluginsModal(gtx)
 		}
 	}
+	if em := s.activeEnterpriseModalSlot(); em != nil {
+		return em
+	}
 	if s.shortcutsModal.IsOpen() {
 		return func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 			return s.shortcutsModal.Layout(gtx, th, "APERTURE KEYBOARD SHORTCUTS", s.appManifest.Commands)

@@ -77,9 +77,12 @@ func NewRegistry(ctrl *app.Controller) map[dock.PanelID]dock.Panel {
 		"radar_rcs_polar":  &RadarRCSPolarPanel{ctrl: ctrl},
 		"radar_bvr_audit":  &RadarBVRAuditPanel{ctrl: ctrl},
 		"lidar_stealth":    NewLiDARStealthPanel(ctrl),
-		"evo_studio":       &EvoStudioPanel{ctrl: ctrl},
-		"trade_study":      NewTradeStudyPanel(ctrl),
-		"user_plugins":     NewUserPluginsPanel(ctrl),
+		"evo_studio":         &EvoStudioPanel{ctrl: ctrl},
+		"trade_study":        NewTradeStudyPanel(ctrl),
+		"user_plugins":       NewUserPluginsPanel(ctrl),
+		"enterprise_reviews": NewEnterpriseReviewsPanel(ctrl),
+		"enterprise_signoff": NewEnterpriseSignOffPanel(ctrl),
+		"enterprise_library": NewEnterpriseLibraryPanel(ctrl),
 	}
 	RegisterWave6Panels(reg, ctrl)
 	RegisterWave8Panels(reg, ctrl)

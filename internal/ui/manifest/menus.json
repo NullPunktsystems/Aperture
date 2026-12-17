@@ -132,6 +132,7 @@
   {
     "label": "Tools",
     "items": [
+      { "label": "Aero Intent Bar", "shortcut": "Ctrl+I", "command_id": "toggle_intent_bar" },
       { "label": "AI Sweep-Opt Proposal (MCP)", "command_id": "mcp_propose_sweep" },
       { "label": "Evaluate Parametric Equations DAG", "command_id": "eval_parametric_equations" },
       { "label": "Compare Model Revision Diff", "command_id": "compute_revision_diff" },
@@ -144,6 +145,10 @@
       { "divider": true },
       { "label": "Import 3D Blueprint Plane…", "command_id": "import_blueprint_plane" },
       { "label": "Measure Distance", "shortcut": "M", "command_id": "tool_measure" },
+      { "divider": true },
+      { "label": "Enterprise: Collab Reviews & Audit Log...", "command_id": "open_enterprise_reviews" },
+      { "label": "Enterprise: Cryptographic Design Sign-Off...", "command_id": "open_enterprise_signoff" },
+      { "label": "Enterprise: Org Component & Airfoil Library...", "command_id": "open_enterprise_library" },
       { "divider": true },
       { "label": "Plugins Manager...", "command_id": "plugins_manage" }
     ]
