@@ -470,61 +470,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		"export_plm": dock.DefaultLayout("export_plm"),
 	}
 	// Responsive vertical-stack layouts for narrow tiled center panes (< 680dp)
-	narrowLayoutCache := map[string]*dock.WorkspaceLayout{
-		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
-		"render_studio": {
-			Mode: "render_studio",
-			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
-		},
-		"aero": {
-			Mode: "aero_narrow",
-			Root: &dock.Node{
-				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
-				First:  &dock.Node{ID: "top", Tabs: []dock.PanelID{"aero_deck", "high_lift"}},
-				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"aero_polars"}},
-			},
-		},
-		"prop": {
-			Mode: "prop_narrow",
-			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics"}},
-		},
-		"struct_only": {
-			Mode: "struct_narrow",
-			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites"}},
-		},
-		"stealth_radar": {
-			Mode: "stealth_narrow",
-			Root: &dock.Node{
-				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
-				First:  &dock.Node{ID: "rcs_polar", Tabs: []dock.PanelID{"radar_rcs_polar"}},
-				Second: &dock.Node{ID: "bvr_audit", Tabs: []dock.PanelID{"radar_bvr_audit"}},
-			},
-		},
-		"flight_fbw": {
-			Mode: "flight_narrow",
-			Root: &dock.Node{
-				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.56,
-				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
-				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
-			},
-		},
-		"evo": {
-			Mode: "evo_narrow",
-			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio"}},
-		},
-		"blueprint": {
-			Mode: "blueprint_narrow",
-			Root: &dock.Node{
-				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.62,
-				First:  &dock.Node{ID: "sheet", Tabs: []dock.PanelID{"blueprint_sheet"}},
-				Second: &dock.Node{ID: "dfm", Tabs: []dock.PanelID{"blueprint_dfm"}},
-			},
-		},
-		"export_plm": {
-			Mode: "plm_narrow",
-			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements"}},
-		},
-	}
+	narrowLayoutCache := buildNarrowLayoutCache()
 
 	s := &ideShell{
 		w:                 w,
@@ -610,6 +556,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 			}
 			start := time.Now()
 			gtx := gioapp.NewContext(&ops, e)
+			pumpGioTransferFileDrops(gtx, s, s.DnDRouter())
 			fps, idleAt, scheduleIdle := s.fps.OnFrame(start)
 			s.smoothedFPS = fps
 			if scheduleIdle {
@@ -703,6 +650,66 @@ func run(w *gioapp.Window, opts launchOpts) error {
 				DirtyFlags: dirty,
 			})
 			e.Frame(gtx.Ops)
+		default:
+			dispatchOSWindowEventToDnD(s.DnDRouter(), e)
 		}
+	}
+}
+
+func buildNarrowLayoutCache() map[string]*dock.WorkspaceLayout {
+	return map[string]*dock.WorkspaceLayout{
+		"cad_viewport_only": dock.DefaultLayout("cad_viewport_only"),
+		"render_studio": {
+			Mode: "render_studio",
+			Root: &dock.Node{ID: "studio", Tabs: []dock.PanelID{"render_studio"}},
+		},
+		"aero": {
+			Mode: "aero_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
+				First:  &dock.Node{ID: "top", Tabs: []dock.PanelID{"aero_deck", "high_lift", "airfoil_editor", "mission_perf"}},
+				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"aero_polars"}},
+			},
+		},
+		"prop": {
+			Mode: "prop_narrow",
+			Root: &dock.Node{ID: "prop", Tabs: []dock.PanelID{"prop_schematic", "kinematics"}},
+		},
+		"struct_only": {
+			Mode: "struct_narrow",
+			Root: &dock.Node{ID: "struct", Tabs: []dock.PanelID{"struct_vn", "composites", "packaging_check"}},
+		},
+		"stealth_radar": {
+			Mode: "stealth_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.48,
+				First:  &dock.Node{ID: "rcs_polar", Tabs: []dock.PanelID{"radar_rcs_polar"}},
+				Second: &dock.Node{ID: "bvr_audit", Tabs: []dock.PanelID{"radar_bvr_audit"}},
+			},
+		},
+		"flight_fbw": {
+			Mode: "flight_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.56,
+				First:  &dock.Node{ID: "pfd", Tabs: []dock.PanelID{"flight_pfd", "fcs_mixer", "cockpit_systems", "fcs_graph", "ironbird_studio"}},
+				Second: &dock.Node{ID: "bot", Tabs: []dock.PanelID{"flight_telemetry", "flight_splane"}},
+			},
+		},
+		"evo": {
+			Mode: "evo_narrow",
+			Root: &dock.Node{ID: "evo", Tabs: []dock.PanelID{"evo_studio", "trade_study"}},
+		},
+		"blueprint": {
+			Mode: "blueprint_narrow",
+			Root: &dock.Node{
+				ID: "root", IsSplit: true, Axis: dock.AxisVertical, Ratio: 0.62,
+				First:  &dock.Node{ID: "sheet", Tabs: []dock.PanelID{"blueprint_sheet"}},
+				Second: &dock.Node{ID: "dfm", Tabs: []dock.PanelID{"blueprint_dfm"}},
+			},
+		},
+		"export_plm": {
+			Mode: "plm_narrow",
+			Root: &dock.Node{ID: "plm", Tabs: []dock.PanelID{"plm_requirements"}},
+		},
 	}
 }

@@ -37,6 +37,7 @@
       { "label": "Redo", "shortcut": "Ctrl+Y", "command_id": "redo" },
       { "divider": true },
       { "label": "Delete Selected", "shortcut": "Del", "command_id": "delete_selected" },
+      { "label": "Lock / Unlock Selected", "shortcut": "Shift+L", "command_id": "toggle_lock_selected" },
       { "divider": true },
       { "label": "Auto-Repair DFM Findings", "command_id": "auto_repair_dfm" }
     ]
@@ -62,6 +63,7 @@
       { "label": "Camera: Front", "command_id": "cam_front" },
       { "label": "Camera: Side Profile", "command_id": "cam_side" },
       { "label": "Camera: Fit to Aircraft", "shortcut": "F", "command_id": "cam_fit" },
+      { "label": "Isolate Selected Part", "shortcut": "Shift+I", "command_id": "toggle_isolate_selected" },
       { "divider": true },
       { "label": "Toggle X-Slice Plane", "command_id": "toggle_slice" },
       { "label": "Toggle Supersonic Mach Cone", "command_id": "toggle_mach" },

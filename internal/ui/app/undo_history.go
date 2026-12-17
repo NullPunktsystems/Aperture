@@ -42,6 +42,9 @@ type b5EditPayload struct {
 
 	boardBefore boardSyncSnapshot
 	boardAfter  boardSyncSnapshot
+
+	undoFn func()
+	redoFn func()
 }
 
 type boardSyncSnapshot struct {
@@ -559,6 +562,14 @@ func (c *Controller) applyB5Payload(p *b5EditPayload, isUndo bool) {
 		c.mu.Unlock()
 		c.RebuildScene()
 		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	case "custom":
+		if isUndo {
+			if p.undoFn != nil {
+				p.undoFn()
+			}
+		} else if p.redoFn != nil {
+			p.redoFn()
+		}
 	}
 }
 

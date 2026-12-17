@@ -4,11 +4,19 @@ import (
 	"context"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l2"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
+)
+
+const (
+	asyncTaskAeroSweep   = "aperture.aero.sweep"
+	asyncTaskCoupledTrim = "aperture.aero.coupled_trim"
+	asyncTaskRocketSweep = "aperture.aero.rocket_sweep"
 )
 
 // AeroSweepParams holds user-editable interactive aerodynamic sweep inputs (#98).
@@ -47,10 +55,14 @@ func DefaultAeroSweepParams() AeroSweepParams {
 }
 
 type aeroSweepSession struct {
-	params     AeroSweepParams
-	lastSweep  *geombridge.AeroPolarSweepResult
-	lastTrim   *geombridge.CoupledTrimResult
-	lastWingAF *geombridge.WingAirfoilLabResult
+	params          AeroSweepParams
+	lastSweep       *geombridge.AeroPolarSweepResult
+	lastTrim        *geombridge.CoupledTrimResult
+	lastWingAF      *geombridge.WingAirfoilLabResult
+	lastRocketSweep *geombridge.RocketPolarSweep
+	lastSweepErr    string
+	lastTrimErr     string
+	lastRocketErr   string
 }
 
 var (
@@ -184,8 +196,60 @@ func (c *Controller) RunAeroSweep(ctx context.Context) (*geombridge.AeroPolarSwe
 	sess := getAeroSweepSession(c)
 	aeroSweepMu.Lock()
 	sess.lastSweep = res
+	sess.lastSweepErr = ""
+	if res != nil && res.RocketSweep != nil {
+		sess.lastRocketSweep = res.RocketSweep
+		sess.lastRocketErr = ""
+	}
 	aeroSweepMu.Unlock()
 	return res, nil
+}
+
+// StartAeroSweepAsync dispatches RunAeroSweep on the background async runner
+// so the UI thread never blocks on multi-alpha VLM/Barrowman sweeps (#98).
+func (c *Controller) StartAeroSweepAsync() {
+	if c == nil {
+		return
+	}
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:       asyncTaskAeroSweep,
+		Label:    "Interactive Aero Polar Sweep",
+		Debounce: 40 * time.Millisecond,
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			_, err := c.RunAeroSweep(ctx)
+			if err != nil {
+				sess := getAeroSweepSession(c)
+				aeroSweepMu.Lock()
+				sess.lastSweepErr = err.Error()
+				aeroSweepMu.Unlock()
+			}
+			return err
+		},
+		OnDone: func(_ async.TaskProgress, _ error) {
+			c.MarkDirty(DirtyLayout | DirtyCharts)
+		},
+	})
+}
+
+// IsAeroSweepRunning reports whether an asynchronous aero polar sweep is active.
+func (c *Controller) IsAeroSweepRunning() bool {
+	if c == nil {
+		return false
+	}
+	return c.asyncRunner().IsRunning(asyncTaskAeroSweep)
+}
+
+// LastAeroSweepError returns the last error string from an async aero sweep, if any.
+func (c *Controller) LastAeroSweepError() string {
+	if c == nil {
+		return ""
+	}
+	aeroSweepMu.RLock()
+	defer aeroSweepMu.RUnlock()
+	if sess, ok := aeroSweepSessions[c]; ok {
+		return sess.lastSweepErr
+	}
+	return ""
 }
 
 // LastAeroSweepSnapshot returns the most recent RunAeroSweep result for UI/export consumers.
@@ -262,8 +326,134 @@ func (c *Controller) RunCoupled1gTrim(ctx context.Context, massKg, airspeedMS fl
 	sess := getAeroSweepSession(c)
 	aeroSweepMu.Lock()
 	sess.lastTrim = res
+	sess.lastTrimErr = ""
 	aeroSweepMu.Unlock()
 	return res, nil
+}
+
+// StartCoupled1gTrimAsync dispatches RunCoupled1gTrim on the background async
+// runner so solving L = W and Cm = 0 never blocks the UI thread (#94).
+func (c *Controller) StartCoupled1gTrimAsync(massKg, airspeedMS float64) {
+	if c == nil {
+		return
+	}
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:       asyncTaskCoupledTrim,
+		Label:    "Coupled 1g Trim (L=W, Cm=0)",
+		Debounce: 40 * time.Millisecond,
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			_, err := c.RunCoupled1gTrim(ctx, massKg, airspeedMS)
+			if err != nil {
+				sess := getAeroSweepSession(c)
+				aeroSweepMu.Lock()
+				sess.lastTrimErr = err.Error()
+				aeroSweepMu.Unlock()
+			}
+			return err
+		},
+		OnDone: func(_ async.TaskProgress, _ error) {
+			c.MarkDirty(DirtyLayout | DirtyCharts)
+		},
+	})
+}
+
+// IsCoupledTrimRunning reports whether an asynchronous coupled 1g trim solve is active.
+func (c *Controller) IsCoupledTrimRunning() bool {
+	if c == nil {
+		return false
+	}
+	return c.asyncRunner().IsRunning(asyncTaskCoupledTrim)
+}
+
+// LastCoupledTrimError returns the last error string from coupled 1g trim, if any.
+func (c *Controller) LastCoupledTrimError() string {
+	if c == nil {
+		return ""
+	}
+	aeroSweepMu.RLock()
+	defer aeroSweepMu.RUnlock()
+	if sess, ok := aeroSweepSessions[c]; ok {
+		return sess.lastTrimErr
+	}
+	return ""
+}
+
+// RunRocketPolarSweep computes Rocket CN(alpha), CD(M), and X_CP(M) curves
+// on the active aircraft model (#99).
+func (c *Controller) RunRocketPolarSweep(ctx context.Context) (*geombridge.RocketPolarSweep, error) {
+	if c == nil || c.Store == nil {
+		return nil, nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	m, _ := c.ActiveAircraftForPhysics()
+	if m == nil {
+		return nil, nil
+	}
+	p := c.AeroSweepParamsSnapshot()
+	alphas := buildAlphaGrid(p.AlphaMinDeg, p.AlphaMaxDeg, p.AlphaStepDeg)
+	res, ok := geombridge.EvaluateRocketPolarSweep(m, p.AltitudeM, alphas, nil)
+	if !ok || res == nil {
+		return nil, nil
+	}
+	sess := getAeroSweepSession(c)
+	aeroSweepMu.Lock()
+	sess.lastRocketSweep = res
+	sess.lastRocketErr = ""
+	aeroSweepMu.Unlock()
+	return res, nil
+}
+
+// StartRocketPolarSweepAsync dispatches RunRocketPolarSweep off the UI thread (#99).
+func (c *Controller) StartRocketPolarSweepAsync() {
+	if c == nil {
+		return
+	}
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:       asyncTaskRocketSweep,
+		Label:    "Rocket CN(alpha) / CD(M) / X_CP(M) Sweep",
+		Debounce: 40 * time.Millisecond,
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			_, err := c.RunRocketPolarSweep(ctx)
+			if err != nil {
+				sess := getAeroSweepSession(c)
+				aeroSweepMu.Lock()
+				sess.lastRocketErr = err.Error()
+				aeroSweepMu.Unlock()
+			}
+			return err
+		},
+		OnDone: func(_ async.TaskProgress, _ error) {
+			c.MarkDirty(DirtyLayout | DirtyCharts)
+		},
+	})
+}
+
+// LastRocketSweepSnapshot returns the latest RocketPolarSweep result (#99).
+func (c *Controller) LastRocketSweepSnapshot() *geombridge.RocketPolarSweep {
+	if c == nil {
+		return nil
+	}
+	aeroSweepMu.RLock()
+	defer aeroSweepMu.RUnlock()
+	if sess, ok := aeroSweepSessions[c]; ok {
+		if sess.lastRocketSweep != nil {
+			return sess.lastRocketSweep
+		}
+		if sess.lastSweep != nil && sess.lastSweep.RocketSweep != nil {
+			return sess.lastSweep.RocketSweep
+		}
+	}
+	return nil
+}
+
+// IsRocketSweepRunning reports whether an asynchronous rocket sweep is active.
+func (c *Controller) IsRocketSweepRunning() bool {
+	if c == nil {
+		return false
+	}
+	return c.asyncRunner().IsRunning(asyncTaskRocketSweep)
 }
 
 // RunActiveWingAirfoilLab runs l1.SolvePolar on the active wing's root and tip airfoils (#100).

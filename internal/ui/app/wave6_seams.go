@@ -135,6 +135,12 @@ type wave6AppState struct {
 	phases      *flightfcs.PhaseBook
 	mixer       flightfcs.MixerConfig
 	laminates   map[string]composites.Laminate
+	highLift    Wave6HighLiftBundle
+	kinematics  Wave6KinematicsBundle
+	landingGear *gear.GearSystemConfig
+	intakes     Wave6IntakesBundle
+	tanks       Wave6TanksBundle
+	fov         Wave6FOVBundle
 	snap        Wave6StateSnapshot
 }
 
@@ -214,6 +220,7 @@ func (c *Controller) Wave6Laminate(componentKey string) (composites.Laminate, bo
 
 // SetWave6Laminate updates the active composite laminate for componentKey (mirroring "main_wing"/"wing")
 // so OML mass rollups and ASME Y14.5 TDP ply-book exports reflect live UI layup edits.
+// Recorded on undoStack and marks the project dirty.
 func (c *Controller) SetWave6Laminate(componentKey string, lam composites.Laminate) {
 	if c == nil || len(lam.Plies) == 0 {
 		return
@@ -222,17 +229,72 @@ func (c *Controller) SetWave6Laminate(componentKey string, lam composites.Lamina
 		componentKey = "main_wing"
 	}
 	cp := cloneWave6Laminate(lam)
+	isWingAlias := componentKey == "main_wing" || componentKey == "wing"
+
 	st := c.wave6State()
 	st.mu.Lock()
 	if st.laminates == nil {
 		st.laminates = make(map[string]composites.Laminate, 4)
 	}
+	prevVal, hadPrev := st.laminates[componentKey]
+	prevMain, hadMain := st.laminates["main_wing"]
+	prevWing, hadWing := st.laminates["wing"]
+	prevVal = cloneWave6Laminate(prevVal)
+	prevMain = cloneWave6Laminate(prevMain)
+	prevWing = cloneWave6Laminate(prevWing)
+
 	st.laminates[componentKey] = cp
-	if componentKey == "main_wing" || componentKey == "wing" {
+	if isWingAlias {
 		st.laminates["main_wing"] = cp
 		st.laminates["wing"] = cp
 	}
 	st.mu.Unlock()
+
+	c.mu.Lock()
+	c.pushB5EditLocked("Set composite laminate "+componentKey, &b5EditPayload{
+		category: "custom",
+		undoFn: func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			if s.laminates == nil {
+				s.laminates = make(map[string]composites.Laminate, 4)
+			}
+			if isWingAlias {
+				if hadMain {
+					s.laminates["main_wing"] = cloneWave6Laminate(prevMain)
+				} else {
+					delete(s.laminates, "main_wing")
+				}
+				if hadWing {
+					s.laminates["wing"] = cloneWave6Laminate(prevWing)
+				} else {
+					delete(s.laminates, "wing")
+				}
+			} else if hadPrev {
+				s.laminates[componentKey] = cloneWave6Laminate(prevVal)
+			} else {
+				delete(s.laminates, componentKey)
+			}
+			s.mu.Unlock()
+			c.MarkDirty(DirtyLayout)
+		},
+		redoFn: func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			if s.laminates == nil {
+				s.laminates = make(map[string]composites.Laminate, 4)
+			}
+			redoCP := cloneWave6Laminate(cp)
+			s.laminates[componentKey] = redoCP
+			if isWingAlias {
+				s.laminates["main_wing"] = redoCP
+				s.laminates["wing"] = redoCP
+			}
+			s.mu.Unlock()
+			c.MarkDirty(DirtyLayout)
+		},
+	})
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 }
 
@@ -261,6 +323,7 @@ func (c *Controller) Wave6MixerConfig() flightfcs.MixerConfig {
 }
 
 // SetWave6MixerConfig updates the controller's active dynamic control mixer after validation.
+// Recorded on undoStack and marks the project dirty.
 func (c *Controller) SetWave6MixerConfig(cfg flightfcs.MixerConfig) error {
 	if c == nil {
 		return errors.New("wave6: nil Controller")
@@ -270,8 +333,29 @@ func (c *Controller) SetWave6MixerConfig(cfg flightfcs.MixerConfig) error {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
+	prev := st.mixer
 	st.mixer = cfg
 	st.mu.Unlock()
+
+	c.mu.Lock()
+	c.pushB5EditLocked("Update flight control mixer", &b5EditPayload{
+		category: "custom",
+		undoFn: func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.mixer = prev
+			s.mu.Unlock()
+			c.MarkDirty(DirtyLayout)
+		},
+		redoFn: func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.mixer = cfg
+			s.mu.Unlock()
+			c.MarkDirty(DirtyLayout)
+		},
+	})
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 	return nil
 }
@@ -681,6 +765,10 @@ func (c *Controller) EvaluateWave6PhaseCoupled(
 func (c *Controller) ExportWave6AutopilotConfig(target string) ([]byte, string, error) {
 	if c == nil {
 		return nil, "", errors.New("wave6: nil Controller")
+	}
+	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
+		c.recordWave6Outcome(err, nil)
+		return nil, "", err
 	}
 	m, _ := c.ModelAndHardwareSnapshot()
 	if m == nil {

@@ -29,12 +29,14 @@ type L3PanelStateSnapshot struct {
 }
 
 type wave4AppState struct {
-	mu          sync.RWMutex
-	compGeom    *compgeom.CompGeomResult
-	compGeomRev model.RevisionID
-	l3Seq       uint64
-	l3Snap      L3PanelStateSnapshot
-	envListener func([]*cadimport.ReferenceEnvelope)
+	mu             sync.RWMutex
+	compGeom       *compgeom.CompGeomResult
+	compGeomRev    model.RevisionID
+	l3Seq          uint64
+	l3Snap         L3PanelStateSnapshot
+	envListener    func([]*cadimport.ReferenceEnvelope)
+	parentingSpecs []parenting.AttachmentSpec
+	fairings       []compgeom.FairingSpec
 }
 
 var wave4AppStore sync.Map // map[*Controller]*wave4AppState
@@ -54,7 +56,11 @@ func (c *Controller) CompGeomSnapshot() *compgeom.CompGeomResult {
 	if c == nil {
 		return nil
 	}
-	st := c.wave4State()
+	v, ok := wave4AppStore.Load(c)
+	if !ok || v == nil {
+		return nil
+	}
+	st := v.(*wave4AppState)
 	st.mu.RLock()
 	res := st.compGeom
 	st.mu.RUnlock()
@@ -107,7 +113,8 @@ func (c *Controller) RefreshCompGeom(m *model.AircraftModel) (*compgeom.CompGeom
 }
 
 // ApplyParentingAttachments resolves and applies a set of hierarchical component
-// attachments onto a cloned model, rejecting parent cycles cleanly.
+// attachments onto a cloned model via a reversible model.Command so prior Undo
+// entries are preserved, rejecting parent cycles cleanly.
 func (c *Controller) ApplyParentingAttachments(specs []parenting.AttachmentSpec) (*parenting.ResolvedHierarchy, error) {
 	if c == nil || len(specs) == 0 {
 		return nil, nil
@@ -120,7 +127,39 @@ func (c *Controller) ApplyParentingAttachments(specs []parenting.AttachmentSpec)
 	if err != nil {
 		return nil, err
 	}
-	c.SetModel(next)
+	prevSnap, err := cur.Clone()
+	if err != nil {
+		return nil, err
+	}
+	nextSnap, err := next.Clone()
+	if err != nil {
+		return nil, err
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "wave4.apply_parenting",
+		Desc:  "Apply component parenting attachments",
+		Paths: []string{"geometry"},
+		DoFn: func(m *model.AircraftModel) error {
+			cp, err := nextSnap.Clone()
+			if err != nil {
+				return err
+			}
+			*m = *cp
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			cp, err := prevSnap.Clone()
+			if err != nil {
+				return err
+			}
+			*m = *cp
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return nil, err
+	}
+	c.SetWave4ParentingSpecs(specs)
 	c.RefreshCompGeomAsync()
 	return resolved, nil
 }
@@ -169,7 +208,11 @@ func (c *Controller) NotifyReferenceEnvelopesChanged() {
 	if c == nil {
 		return
 	}
-	st := c.wave4State()
+	v, ok := wave4AppStore.Load(c)
+	if !ok || v == nil {
+		return
+	}
+	st := v.(*wave4AppState)
 	st.mu.RLock()
 	fn := st.envListener
 	st.mu.RUnlock()

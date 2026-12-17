@@ -65,9 +65,16 @@ type CopilotBugsCard struct {
 
 // NewCopilotBugsCard creates a retained-state AI Copilot & Spatial Bug-Finder card.
 func NewCopilotBugsCard(ctrl *app.Controller) *CopilotBugsCard {
+	var cmts *airframevcs.CommentStore
+	if ctrl != nil {
+		cmts = ctrl.CommentStore()
+	}
+	if cmts == nil {
+		cmts = airframevcs.NewCommentStore()
+	}
 	return &CopilotBugsCard{
 		ctrl:          ctrl,
-		comments:      airframevcs.NewCommentStore(),
+		comments:      cmts,
 		fixClicks:     make(map[string]*widget.Clickable),
 		focusClicks:   make(map[string]*widget.Clickable),
 		resolveClicks: make(map[string]*widget.Clickable),
@@ -88,13 +95,13 @@ func (c *CopilotBugsCard) RefreshNow() {
 	if c.ctrl == nil || c.ctrl.Store == nil {
 		return
 	}
-	cur := c.ctrl.Store.Snapshot()
+	cur, hw := c.ctrl.ModelAndHardwareSnapshot()
 	if cur == nil {
 		return
 	}
 	cfg := airframevcs.ScanConfig{
 		Model:    cur,
-		Layout:   c.ctrl.LiveHardware,
+		Layout:   hw,
 		Comments: c.comments,
 	}
 	c.lastScan = airframevcs.ScanAirframeBugs(cfg)

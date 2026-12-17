@@ -146,21 +146,44 @@ func (s *Server) registerCatalog() {
 	for _, res := range StaticResources() {
 		r := res
 		_ = s.core.RegisterResource(r, func(ctx context.Context, uri string) ([]ResourceContent, error) {
+			if rpcErr := s.checkMCPLicense(); rpcErr != nil {
+				return nil, rpcErr
+			}
 			return s.readResource(ctx, uri)
 		})
 	}
 	for _, tmpl := range ResourceTemplates() {
 		t := tmpl
 		_ = s.core.RegisterResourceTemplate(t, func(ctx context.Context, uri string, _ map[string]string) ([]ResourceContent, error) {
+			if rpcErr := s.checkMCPLicense(); rpcErr != nil {
+				return nil, rpcErr
+			}
 			return s.readResource(ctx, uri)
 		})
 	}
 	for _, pr := range BuiltinPrompts() {
 		p := pr
 		_ = s.core.RegisterPrompt(p, func(_ context.Context, args map[string]string) (*PromptGetResult, error) {
+			if rpcErr := s.checkMCPLicense(); rpcErr != nil {
+				return nil, rpcErr
+			}
 			return renderPrompt(p.Name, args)
 		})
 	}
+}
+
+func (s *Server) checkMCPLicense() *RPCError {
+	if s.allowLocalCLIDispatch {
+		return nil
+	}
+	if err := evalgate.CheckFeature(license.FeatureMCP); err != nil {
+		st := evalgate.Active()
+		return &RPCError{
+			Code:    CodeLicenseRequired,
+			Message: fmt.Sprintf("%s: %v", st.Code, err),
+		}
+	}
+	return nil
 }
 
 // SetNotifier binds a transport-level notification callback (for progress & resource updates).

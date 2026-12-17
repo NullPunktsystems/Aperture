@@ -91,6 +91,8 @@
   { "id": "toggle_bottom_dock", "category": "DOCK", "title": "Toggle Bottom Console Drawer", "keywords": ["console", "drawer", "bottom", "problems", "events"] },
   { "id": "undo", "category": "EDIT", "title": "Undo Last Edit", "shortcut": "Ctrl+Z", "keywords": ["undo", "revert"] },
   { "id": "redo", "category": "EDIT", "title": "Redo Edit", "shortcut": "Ctrl+Y", "keywords": ["redo", "reapply"] },
+  { "id": "toggle_isolate_selected", "category": "VIEW", "title": "Isolate Selected Part", "shortcut": "Shift+I", "keywords": ["isolate", "solo", "focus", "hide", "selected"] },
+  { "id": "toggle_lock_selected", "category": "EDIT", "title": "Lock / Unlock Selected Part", "shortcut": "Shift+L", "keywords": ["lock", "unlock", "freeze", "protect", "selected"] },
   { "id": "open_project", "category": "FILE", "title": "Open Project…", "shortcut": "Ctrl+O", "keywords": ["open", "project", "load", "file", "aperture"] },
   { "id": "save_project", "category": "FILE", "title": "Save Project", "shortcut": "Ctrl+S", "keywords": ["save", "project", "vault"] },
   { "id": "save_project_as", "category": "FILE", "title": "Save Project As…", "shortcut": "Ctrl+Shift+S", "keywords": ["save", "as", "project", "file", "aperture"] },

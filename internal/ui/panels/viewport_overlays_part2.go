@@ -1,9 +1,12 @@
 package panels
 
 import (
+	"image"
+	"image/color"
+	"math"
+
 	"gioui.org/f32"
 	"gioui.org/font"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -11,14 +14,14 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"image"
-	"image/color"
-	"math"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )
 
 func (p *ViewportPanel) selectedGizmoOrigin() (math3d.Vec3, bool) {
@@ -141,75 +144,47 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 		}
 	}
 
-	oPt, ok := projectWorldToScreen(cam, origin, physW, physH)
-	if !ok {
+	coreMode := viewport.GizmoMove
+	switch mode {
+	case "scale":
+		coreMode = viewport.GizmoScale
+	case "rotate":
+		coreMode = viewport.GizmoRotate
+	}
+	spec := viewport.GizmoSpec{
+		Origin:       origin,
+		AxisLen:      axisLen,
+		Basis:        basis,
+		Mode:         coreMode,
+		HasBounds:    okScaleBounds,
+		BoundsCenter: scaleBoxCenter,
+		BoundsHalf:   scaleHalf,
+	}
+	cg := viewport.ResolveGizmoGeometry(spec, cam, physW, physH)
+	if !cg.Valid {
 		return activeGizmoGeometry{}
 	}
-	g := activeGizmoGeometry{
-		valid:    true,
-		origin:   origin,
-		originPt: oPt,
-		axisLen:  axisLen,
-		basis:    basis,
-		isScale:  mode == "scale",
-		isRotate: mode == "rotate",
-		mode:     mode,
+	return activeGizmoGeometry{
+		valid:         true,
+		core:          cg,
+		origin:        cg.Origin,
+		originPt:      cg.OriginPt,
+		axisLen:       cg.AxisLen,
+		basis:         cg.Basis,
+		tipPts:        cg.TipPts,
+		tipOK:         cg.TipOK,
+		badgePts:      cg.BadgePts,
+		badgeOK:       cg.BadgeOK,
+		scaleBasePts:  cg.ScaleBasePts,
+		scaleBaseOK:   cg.ScaleBaseOK,
+		scaleTipPts:   cg.ScaleTipPts,
+		scaleTipOK:    cg.ScaleTipOK,
+		scaleBadgePts: cg.ScaleBadgePts,
+		scaleBadgeOK:  cg.ScaleBadgeOK,
+		isScale:       mode == "scale",
+		isRotate:      mode == "rotate",
+		mode:          mode,
 	}
-
-	for i := 0; i < 3; i++ {
-		tipWorld := origin.Add(basis[i].Scale(axisLen))
-		tPt, ok := projectWorldToScreen(cam, tipWorld, physW, physH)
-		if !ok {
-			continue
-		}
-		g.tipPts[i] = tPt
-		g.tipOK[i] = true
-		dx := tPt.X - oPt.X
-		dy := tPt.Y - oPt.Y
-		d := float32(math.Hypot(float64(dx), float64(dy)))
-		if d > 10 {
-			nx, ny := dx/d, dy/d
-			g.badgePts[i] = f32.Pt(tPt.X+nx*16, tPt.Y+ny*16)
-			g.badgeOK[i] = true
-		}
-	}
-
-	if g.isScale {
-		boxCenter := scaleBoxCenter
-		half := scaleHalf
-		handleLen := clampF64(axisLen*0.58, 0.35, 1.35)
-		for k := 0; k < 6; k++ {
-			ax := k % 3
-			sign := 1.0
-			if k >= 3 {
-				sign = -1.0
-			}
-			dir := basis[ax].Scale(sign)
-			baseWorld := boxCenter.Add(dir.Scale(half[ax]))
-			tipWorld := baseWorld.Add(dir.Scale(handleLen))
-			bPt, bOK := projectWorldToScreen(cam, baseWorld, physW, physH)
-			tPt, tOK := projectWorldToScreen(cam, tipWorld, physW, physH)
-			if !bOK || !tOK {
-				continue
-			}
-			g.scaleBasePts[k] = bPt
-			g.scaleBaseOK[k] = true
-			g.scaleTipPts[k] = tPt
-			g.scaleTipOK[k] = true
-			dx := tPt.X - bPt.X
-			dy := tPt.Y - bPt.Y
-			d := float32(math.Hypot(float64(dx), float64(dy)))
-			if d > 4 {
-				nx, ny := dx/d, dy/d
-				g.scaleBadgePts[k] = f32.Pt(tPt.X+nx*16, tPt.Y+ny*16)
-				g.scaleBadgeOK[k] = true
-			} else {
-				g.scaleBadgePts[k] = tPt
-				g.scaleBadgeOK[k] = true
-			}
-		}
-	}
-	return g
 }
 
 func (p *ViewportPanel) selectedPartBoundsForScale(basis [3]math3d.Vec3) (math3d.Vec3, [3]float64, bool) {
@@ -390,158 +365,191 @@ func pointInConvexQuad2D(p f32.Point, q [4]f32.Point) bool {
 	return (pos == 4 || neg == 4) || (pos > 0 && neg == 0) || (neg > 0 && pos == 0)
 }
 
-// hitTestActiveGizmo tests the active 3D transform gizmo in screen space against
-// projected shafts + circular X/Y/Z tip badges (20px radius), XY/XZ/YZ planar
-// squares, and 3D rotation rings (14px radius in Rotate mode).
+// hitTestActiveGizmo delegates screen-space gizmo hit-testing to Gongjang-core
+// viewport.HitTestGizmo (supporting GizmoHitScaleUniform, edge-on shaft culling
+// |dot| > 0.94, depth-sorted planar squares, and 3D rotation rings).
 func (p *ViewportPanel) hitTestActiveGizmo(cam camera.State, pos f32.Point, physW, physH int) (int, bool) {
 	g := p.resolveActiveGizmoGeometry(cam, physW, physH)
 	if !g.valid {
 		return gizmoHitNone, false
 	}
-	px, py := float64(pos.X), float64(pos.Y)
-
-	if g.isRotate {
-		const ringHitRadiusPx = 14.0
-		const segs = 40
-		radius := g.axisLen * 0.88
-		bestHit := gizmoHitNone
-		bestDist := ringHitRadiusPx + 1.0
-		for i := 0; i < 3; i++ {
-			u := g.basis[(i+1)%3]
-			v := g.basis[(i+2)%3]
-			var prev f32.Point
-			hasPrev := false
-			for s := 0; s <= segs; s++ {
-				ang := float64(s) * 2.0 * math.Pi / segs
-				pt3 := g.origin.Add(u.Scale(radius * math.Cos(ang))).Add(v.Scale(radius * math.Sin(ang)))
-				cur, ok := projectWorldToScreen(cam, pt3, physW, physH)
-				if !ok {
-					hasPrev = false
-					continue
-				}
-				if hasPrev {
-					d := pointToSegDist2D(px, py, float64(prev.X), float64(prev.Y), float64(cur.X), float64(cur.Y))
-					if d <= ringHitRadiusPx && (bestHit < 0 || d < bestDist) {
-						bestHit = i
-						bestDist = d
-					}
-				}
-				prev = cur
-				hasPrev = true
-			}
-		}
-		return bestHit, bestHit >= 0
-	}
-
-	if g.isScale {
-		const scaleHitRadiusPx = 22.0
-		bestBadge := gizmoHitNone
-		bestBadgeDist := scaleHitRadiusPx + 1.0
-		for k := 0; k < 6; k++ {
-			if !g.scaleBadgeOK[k] {
-				continue
-			}
-			d := math.Hypot(px-float64(g.scaleBadgePts[k].X), py-float64(g.scaleBadgePts[k].Y))
-			if d <= scaleHitRadiusPx && (bestBadge < 0 || d < bestBadgeDist) {
-				bestBadge = scaleHandleHitID(k)
-				bestBadgeDist = d
-			}
-		}
-		if bestBadge >= 0 {
-			return bestBadge, true
-		}
-		bestAxis := gizmoHitNone
-		bestDist := scaleHitRadiusPx + 1.0
-		for k := 0; k < 6; k++ {
-			if !g.scaleBaseOK[k] || !g.scaleTipOK[k] {
-				continue
-			}
-			endPt := g.scaleTipPts[k]
-			if g.scaleBadgeOK[k] {
-				dx := g.scaleBadgePts[k].X - g.scaleBasePts[k].X
-				dy := g.scaleBadgePts[k].Y - g.scaleBasePts[k].Y
-				if L := float32(math.Hypot(float64(dx), float64(dy))); L > 1e-3 {
-					endPt = f32.Pt(g.scaleBadgePts[k].X+(dx/L)*12, g.scaleBadgePts[k].Y+(dy/L)*12)
-				} else {
-					endPt = g.scaleBadgePts[k]
-				}
-			}
-			d := pointToSegDist2D(px, py, float64(g.scaleBasePts[k].X), float64(g.scaleBasePts[k].Y), float64(endPt.X), float64(endPt.Y))
-			if d <= scaleHitRadiusPx && (bestAxis < 0 || d < bestDist) {
-				bestAxis = scaleHandleHitID(k)
-				bestDist = d
-			}
-		}
-		return bestAxis, bestAxis >= 0
-	}
-
-	// 1. Check circular X/Y/Z tip badges first so grabbing a badge always wins.
-	const axisHitRadiusPx = 20.0
-	bestBadge := gizmoHitNone
-	bestBadgeDist := axisHitRadiusPx + 1.0
-	for i := 0; i < 3; i++ {
-		if !g.badgeOK[i] {
-			continue
-		}
-		d := math.Hypot(px-float64(g.badgePts[i].X), py-float64(g.badgePts[i].Y))
-		if d <= axisHitRadiusPx && (bestBadge < 0 || d < bestBadgeDist) {
-			bestBadge = i
-			bestBadgeDist = d
-		}
-	}
-	if bestBadge >= 0 {
-		return bestBadge, true
-	}
-
-	// 2. Check XY/XZ/YZ planar squares in Move/Select mode (offset cleanly from shafts).
-	if !g.isScale {
-		quads := g.planeQuads(cam, physW, physH)
-		for _, q := range quads {
-			if !q.ok {
-				continue
-			}
-			// Reject degenerate edge-on quads (< 16 px^2 projected area).
-			area := math.Abs(float64((q.pts[1].X-q.pts[0].X)*(q.pts[2].Y-q.pts[0].Y)-(q.pts[2].X-q.pts[0].X)*(q.pts[1].Y-q.pts[0].Y))) +
-				math.Abs(float64((q.pts[2].X-q.pts[0].X)*(q.pts[3].Y-q.pts[0].Y)-(q.pts[3].X-q.pts[0].X)*(q.pts[2].Y-q.pts[0].Y)))
-			if area < 32.0 {
-				continue
-			}
-			if pointInConvexQuad2D(pos, q.pts) {
-				return q.hitID, true
-			}
-		}
-	}
-
-	// 3. Check axis shafts all the way from origin through the tip badge (+12px).
-	bestAxis := gizmoHitNone
-	bestDist := axisHitRadiusPx + 1.0
-	for i := 0; i < 3; i++ {
-		if !g.tipOK[i] {
-			continue
-		}
-		endPt := g.tipPts[i]
-		if g.badgeOK[i] {
-			dx := g.badgePts[i].X - g.originPt.X
-			dy := g.badgePts[i].Y - g.originPt.Y
-			if L := float32(math.Hypot(float64(dx), float64(dy))); L > 1e-3 {
-				endPt = f32.Pt(g.badgePts[i].X+(dx/L)*12, g.badgePts[i].Y+(dy/L)*12)
-			} else {
-				endPt = g.badgePts[i]
-			}
-		}
-		d := pointToSegDist2D(px, py, float64(g.originPt.X), float64(g.originPt.Y), float64(endPt.X), float64(endPt.Y))
-		if d <= axisHitRadiusPx && (bestAxis < 0 || d < bestDist) {
-			bestAxis = i
-			bestDist = d
-		}
-	}
-	return bestAxis, bestAxis >= 0
+	return viewport.HitTestGizmo(g.core, cam, pos, physW, physH)
 }
 
-// drawTransformGizmoOverlay draws a bold, high-contrast RGB 3D CAD gizmo
-// (5.0px/6.5px shafts with dark outline halos, 18x12px solid arrowheads,
-// translucent XY/XZ/YZ planar move squares, 11px circular X/Y/Z tip badges,
-// orthogonal 3D rotation rings in Rotate mode, hover highlight, and pivot ring).
+func applyUniformScaleHardware(orig hardware.HardwareItem, factor float64) hardware.HardwareItem {
+	out := orig
+	out.LengthM = math.Max(0.05, orig.LengthM*factor)
+	out.WidthM = math.Max(0.05, orig.WidthM*factor)
+	out.HeightM = math.Max(0.05, orig.HeightM*factor)
+	return out
+}
+
+func applyUniformScaleFuselage(orig model.FuselageSpec, factor float64) model.FuselageSpec {
+	out := cloneFuselageSpec(orig)
+	if len(out.Sections) == 0 {
+		return out
+	}
+	minX, maxX := fuselageBoundsX(orig)
+	midX := 0.5 * (minX + maxX)
+	for i := range out.Sections {
+		out.Sections[i].StationX = midX + (orig.Sections[i].StationX-midX)*factor
+		out.Sections[i].Width = math.Max(0.02, orig.Sections[i].Width*factor)
+		out.Sections[i].Height = math.Max(0.02, orig.Sections[i].Height*factor)
+	}
+	return out
+}
+
+func applyUniformScaleWing(orig model.WingSpec, factor float64) model.WingSpec {
+	out := cloneWingSpec(orig)
+	for i := range out.Sections {
+		out.Sections[i].SpanY = orig.Sections[i].SpanY * factor
+		out.Sections[i].Chord = math.Max(0.04, orig.Sections[i].Chord*factor)
+		out.Sections[i].OffsetCAD = orig.Sections[i].OffsetCAD.Scale(factor)
+	}
+	return out
+}
+
+func (p *ViewportPanel) beginGizmoDragHit(hit int, pos f32.Point, physW, physH int) {
+	if hit == gizmoHitScaleUniform {
+		p.beginGizmoDragAt(gizmoHitAxisX, pos, physW, physH)
+		if p.gizmoAxis == gizmoHitAxisX {
+			p.gizmoAxis = gizmoHitScaleUniform
+			p.gizmoMode = "scale"
+			p.gizmoAltSymmetric = true
+			if p.ctrl != nil {
+				p.ctrl.SetActiveGizmoAxis(gizmoHitScaleUniform)
+			}
+		}
+		return
+	}
+	p.beginGizmoDragAt(hit, pos, physW, physH)
+}
+
+func (p *ViewportPanel) uniformScaleFactor() float64 {
+	fine := p.isGizmoFineActive()
+	snap := p.effectiveGizmoSnap("scale")
+	qVal := applySnapOrFine(p.gizmoAccumM, 0.05, snap, fine)
+	return math.Max(app.MinScaleFactor, 1.0+qVal)
+}
+
+func (p *ViewportPanel) previewUniformScaleDrag() {
+	if p == nil || p.ctrl == nil || p.gizmoAxis != gizmoHitScaleUniform {
+		return
+	}
+	factor := p.uniformScaleFactor()
+	if p.gizmoHasLastQVal && factor == p.gizmoLastQVal {
+		return
+	}
+	p.gizmoHasLastQVal = true
+	p.gizmoLastQVal = factor
+
+	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
+		hwClone := p.ctrl.LiveHardware.Clone()
+		if it := hwClone.Find(p.gizmoHWID); it != nil {
+			*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+			p.ctrl.SetPreviewHardware(hwClone)
+		}
+		return
+	}
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil || p.gizmoComp == 0 {
+		return
+	}
+	sel := int(p.gizmoComp)
+	nFus := len(cur.Geometry.Fuselages)
+	if p.gizmoHasOrigFus && sel <= nFus {
+		if clone, err := cur.Clone(); err == nil {
+			clone.Geometry.Fuselages[sel-1] = applyUniformScaleFuselage(p.gizmoOrigFus, factor)
+			p.ctrl.SetPreviewModel(clone)
+		}
+		return
+	}
+	if p.gizmoHasOrigWng {
+		if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+			if clone, err := cur.Clone(); err == nil {
+				clone.Geometry.Wings[wIdx] = applyUniformScaleWing(p.gizmoOrigWing, factor)
+				p.ctrl.SetPreviewModel(clone)
+			}
+		}
+	}
+}
+
+func (p *ViewportPanel) finishUniformScaleDrag(commit bool) {
+	if p == nil || p.ctrl == nil {
+		return
+	}
+	factor := p.uniformScaleFactor()
+	p.ctrl.SetPreviewModel(nil)
+	p.ctrl.SetPreviewHardware(nil)
+	p.ctrl.SetActiveGizmoAxis(gizmoHitNone)
+	if commit && math.Abs(factor-1.0) > 1e-4 {
+		if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
+			hwClone := p.ctrl.LiveHardware.Clone()
+			if it := hwClone.Find(p.gizmoHWID); it != nil {
+				*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+				p.ctrl.SetHardwareLayout(hwClone)
+			}
+		} else if cur := p.ctrl.Store.Snapshot(); cur != nil && p.gizmoComp > 0 {
+			sel := int(p.gizmoComp)
+			nFus := len(cur.Geometry.Fuselages)
+			if p.gizmoHasOrigFus && sel <= nFus {
+				fusIdx := sel - 1
+				beforeFus := p.gizmoOrigFus
+				afterFus := applyUniformScaleFuselage(p.gizmoOrigFus, factor)
+				_ = p.ctrl.CommitEditInteractive(&model.FuncCommand{
+					CmdID: "viewport.uniform_scale_fuselage",
+					Desc:  "Uniform scale fuselage",
+					Paths: []string{"geometry.fuselages"},
+					DoFn: func(m *model.AircraftModel) error {
+						if fusIdx >= 0 && fusIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fusIdx] = afterFus
+						}
+						return nil
+					},
+					UndoFn: func(m *model.AircraftModel) error {
+						if fusIdx >= 0 && fusIdx < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[fusIdx] = beforeFus
+						}
+						return nil
+					},
+				})
+			} else if p.gizmoHasOrigWng {
+				if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+					beforeWing := p.gizmoOrigWing
+					afterWing := applyUniformScaleWing(p.gizmoOrigWing, factor)
+					_ = p.ctrl.CommitEditInteractive(&model.FuncCommand{
+						CmdID: "viewport.uniform_scale_wing",
+						Desc:  "Uniform scale wing",
+						Paths: []string{"geometry.wings"},
+						DoFn: func(m *model.AircraftModel) error {
+							if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = afterWing
+							}
+							return nil
+						},
+						UndoFn: func(m *model.AircraftModel) error {
+							if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+								m.Geometry.Wings[wIdx] = beforeWing
+							}
+							return nil
+						},
+					})
+				}
+			}
+		}
+	}
+	p.gizmoAxis = gizmoHitNone
+	p.gizmoAccumM = 0
+	p.gizmoHasLastQVal = false
+	p.gizmoHasOrigFus = false
+	p.gizmoHasOrigWng = false
+	p.gizmoHasOrigHW = false
+	p.ctrl.MarkDirty(app.DirtyCamera | app.DirtyLayout)
+}
+
+// drawTransformGizmoOverlay delegates rendering of the 3D transform gizmo (Move arrows
+// + planar squares, Scale directional + uniform XYZ center cube, Rotate rings, and
+// edge-on shaft culling) to Gongjang-core viewport.DrawGizmo.
 func (p *ViewportPanel) drawTransformGizmoOverlay(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -555,174 +563,13 @@ func (p *ViewportPanel) drawTransformGizmoOverlay(
 		return
 	}
 	origin := g.origin
-	oPt := g.originPt
-	axisLen := g.axisLen
 
 	activeAxis := p.gizmoAxis
 	if activeAxis < 0 {
 		activeAxis = p.ctrl.GetActiveGizmoAxis()
 	}
 	hoverAxis := p.gizmoHoverAxis
-	isHighlighted := func(hitID int) bool {
-		return activeAxis == hitID || (activeAxis < 0 && hoverAxis == hitID)
-	}
-
-	// Bold RGB CAD axis colors + brightened hover/active colors + dark contrast halo.
-	colX := color.NRGBA{R: 0xE5, G: 0x48, B: 0x4D, A: 0xFF}
-	colY := color.NRGBA{R: 0x3D, G: 0xC2, B: 0x67, A: 0xFF}
-	colZ := color.NRGBA{R: 0x42, G: 0x90, B: 0xF5, A: 0xFF}
-	brightX := color.NRGBA{R: 0xFF, G: 0x7A, B: 0x7A, A: 0xFF}
-	brightY := color.NRGBA{R: 0x72, G: 0xEE, B: 0x98, A: 0xFF}
-	brightZ := color.NRGBA{R: 0x7C, G: 0xBC, B: 0xFF, A: 0xFF}
-	haloCol := color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xBF}
-
-	axes := [3]struct {
-		dir    math3d.Vec3
-		col    color.NRGBA
-		bright color.NRGBA
-		label  string
-	}{
-		{g.basis[0], colX, brightX, "X"},
-		{g.basis[1], colY, brightY, "Y"},
-		{g.basis[2], colZ, brightZ, "Z"},
-	}
-
-	if g.isRotate {
-		for i, ax := range axes {
-			u := axes[(i+1)%3].dir
-			v := axes[(i+2)%3].dir
-			col := ax.col
-			wStroke := float32(4.2)
-			haloW := float32(6.4)
-			if isHighlighted(i) {
-				col = ax.bright
-				wStroke = 5.8
-				haloW = 8.0
-			}
-			drawProjected3DRing(gtx.Ops, cam, origin, u, v, axisLen*0.88, haloCol, haloW, physW, physH)
-			drawProjected3DRing(gtx.Ops, cam, origin, u, v, axisLen*0.88, col, wStroke, physW, physH)
-		}
-	} else {
-		if !g.isScale {
-			planeCols := [3]struct {
-				col    color.NRGBA
-				bright color.NRGBA
-			}{
-				{colZ, brightZ}, // XY plane (normal Z)
-				{colY, brightY}, // XZ plane (normal Y)
-				{colX, brightX}, // YZ plane (normal X)
-			}
-			quads := g.planeQuads(cam, physW, physH)
-			for idx, q := range quads {
-				if !q.ok {
-					continue
-				}
-				hi := isHighlighted(q.hitID)
-				baseCol := planeCols[idx].col
-				if hi {
-					baseCol = planeCols[idx].bright
-				}
-				var qp clip.Path
-				qp.Begin(gtx.Ops)
-				qp.MoveTo(q.pts[0])
-				qp.LineTo(q.pts[1])
-				qp.LineTo(q.pts[2])
-				qp.LineTo(q.pts[3])
-				qp.Close()
-				fill := baseCol
-				if hi {
-					fill.A = 0x8C
-				} else {
-					fill.A = 0x48
-				}
-				paint.FillShape(gtx.Ops, fill, clip.Outline{Path: qp.End()}.Op())
-
-				var ep clip.Path
-				ep.Begin(gtx.Ops)
-				ep.MoveTo(q.pts[0])
-				ep.LineTo(q.pts[1])
-				ep.LineTo(q.pts[2])
-				ep.LineTo(q.pts[3])
-				ep.Close()
-				edge := baseCol
-				edgeW := float32(1.6)
-				if hi {
-					edge.A = 0xFF
-					edgeW = 2.6
-				} else {
-					edge.A = 0xCC
-				}
-				paint.FillShape(gtx.Ops, edge, clip.Stroke{Path: ep.End(), Width: edgeW}.Op())
-			}
-		}
-
-		if g.isScale {
-			if hoverAxis != gizmoHitNone {
-				pointer.CursorGrab.Add(gtx.Ops)
-			}
-			for k := 0; k < 6; k++ {
-				if !g.scaleBaseOK[k] || !g.scaleTipOK[k] {
-					continue
-				}
-				hitID := scaleHandleHitID(k)
-				ax := axes[k%3]
-				hi := isHighlighted(hitID)
-				col := ax.col
-				strokeW := float32(4.5)
-				haloW := float32(6.5)
-				if hi {
-					col = ax.bright
-					strokeW = 6.0
-					haloW = 8.0
-				}
-				drawBoldGizmoArrow(gtx.Ops, g.scaleBasePts[k], g.scaleTipPts[k], col, haloCol, strokeW, haloW, true, hi)
-				if g.scaleBadgeOK[k] {
-					bc := g.scaleBadgePts[k]
-					badgeR := float32(12.0)
-					if hi {
-						badgeR = 13.5
-					}
-					drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
-					drawFilledCircle(gtx.Ops, bc, badgeR, col)
-					drawCenteredGizmoBadgeText(gtx, th, gizmoAxisLabel(hitID), bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
-				}
-			}
-		} else {
-			// Bold 5.0px (6.5px hovered/active) RGB shafts with 7.0px dark outline halo,
-			// sharp 18x12px solid vector cones, and 11px circular X/Y/Z tip handles.
-			for i, ax := range axes {
-				if !g.tipOK[i] {
-					continue
-				}
-				tPt := g.tipPts[i]
-				hi := isHighlighted(i)
-				col := ax.col
-				strokeW := float32(5.0)
-				haloW := float32(7.0)
-				if hi {
-					col = ax.bright
-					strokeW = 6.5
-					haloW = 8.5
-				}
-				drawBoldGizmoArrow(gtx.Ops, oPt, tPt, col, haloCol, strokeW, haloW, false, hi)
-				if g.badgeOK[i] {
-					bc := g.badgePts[i]
-					badgeR := float32(11.0)
-					if hi {
-						badgeR = 12.5
-					}
-					drawFilledCircle(gtx.Ops, bc, badgeR+1.4, haloCol)
-					drawFilledCircle(gtx.Ops, bc, badgeR, col)
-					drawCenteredGizmoBadgeText(gtx, th, ax.label, bc, color.NRGBA{R: 0x0C, G: 0x0E, B: 0x10, A: 0xFF})
-				}
-			}
-		}
-	}
-
-	// Crisp white/Signal Orange central pivot ring with dark contrast halo.
-	drawFilledCircle(gtx.Ops, oPt, 8.6, haloCol)
-	drawFilledCircle(gtx.Ops, oPt, 5.4, color.NRGBA{R: 0xF5, G: 0xF7, B: 0xFA, A: 0xFF})
-	drawCircleStroke(gtx.Ops, oPt, 7.2, pal.signalOrange, 2.2)
+	viewport.DrawGizmo(gtx, th, g.core, cam, physW, physH, activeAxis, hoverAxis)
 
 	p.ov.gizmoPivotValid = true
 	p.ov.gizmoPivotOrigin = origin

@@ -346,6 +346,7 @@ func (c *Controller) BuildProjectBundle() *storage.ProjectBundle {
 			settings[bundleKeyBoardSync] = string(b)
 		}
 	}
+	c.marshalWave46Settings(settings)
 
 	return &storage.ProjectBundle{
 		Schema: storage.SchemaProjectBundle,
@@ -523,7 +524,9 @@ func (c *Controller) ApplyProjectBundle(
 	c.showLockModal.Store(false)
 	c.mu.Unlock()
 
+	c.clearWave46Stores()
 	c.restoreB5BundleExtras(bundle.Settings)
+	c.restoreWave46Settings(bundle.Settings)
 
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
@@ -974,6 +977,7 @@ func (c *Controller) LockVaultAndReturnToStart() {
 	c.showStartScreen.Store(true)
 	c.mu.Unlock()
 
+	c.clearWave46Stores()
 	_ = c.LoadReferenceAircraft("blank")
 	c.ClearConsole()
 	runtime.GC()

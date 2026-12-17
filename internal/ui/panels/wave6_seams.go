@@ -45,7 +45,7 @@ func RegisterWave6Panels(reg map[dock.PanelID]dock.Panel, ctrl *app.Controller) 
 		ctrl.SetWave6Laminate("main_wing", compPanel.Laminate())
 	}
 	reg["high_lift"] = NewHighLiftPanel(ctrl)
-	reg["kinematics"] = NewKinematicsPanel()
+	reg["kinematics"] = NewKinematicsPanel(ctrl)
 	reg["fcs_mixer"] = fcsPanel
 	reg["composites"] = compPanel
 }

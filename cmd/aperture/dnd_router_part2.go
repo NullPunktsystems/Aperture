@@ -14,6 +14,10 @@ import (
 	"sync"
 	"sync/atomic"
 
+	gioapp "gioui.org/app"
+	gioevent "gioui.org/io/event"
+	"gioui.org/io/transfer"
+	"gioui.org/layout"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"
@@ -98,6 +102,127 @@ func NewDnDRouter(cfg DnDRouterConfig) *DnDRouter {
 	r.wg.Add(1)
 	go r.workerLoop()
 	return r
+}
+
+// EnqueueFileDrop routes a single native OS dropped path, file:// URI, or
+// multiline text/uri-list payload asynchronously onto the bounded drop worker (#150).
+func (r *DnDRouter) EnqueueFileDrop(uriOrPath string) error {
+	if r == nil || r.closed.Load() {
+		return ErrDropRouterClosed
+	}
+	trimmed := strings.TrimSpace(uriOrPath)
+	if trimmed == "" {
+		err := errors.New("dnd: empty drop payload")
+		r.recordFailure("", uriOrPath, err)
+		return err
+	}
+	if strings.ContainsAny(trimmed, "\r\n") {
+		_, err := r.EnqueuePayload(trimmed)
+		return err
+	}
+	return r.EnqueuePath(trimmed)
+}
+
+const maxDropEventPayloadBytes = 64 << 10 // 64 KiB cap for OS drop URI-list payloads
+
+var acceptedDropMIMETypes = []string{
+	"text/uri-list",
+	"text/plain",
+	"public.file-url",
+	"application/x-gio-file-drop",
+}
+
+func isAcceptedDropMIME(mime string) bool {
+	norm := strings.ToLower(strings.TrimSpace(mime))
+	if norm == "" {
+		return true
+	}
+	if idx := strings.IndexByte(norm, ';'); idx >= 0 {
+		norm = strings.TrimSpace(norm[:idx])
+	}
+	for _, m := range acceptedDropMIMETypes {
+		if norm == m {
+			return true
+		}
+	}
+	return false
+}
+
+// dispatchOSWindowEventToDnD inspects a Gio window/app/transfer event and routes
+// OS file-drop payloads into DnDRouter.EnqueueFileDrop without blocking the UI thread (#150).
+// Ready for a 1-line hook inside cmd/aperture/main_part2.go's window event switch.
+func dispatchOSWindowEventToDnD(router *DnDRouter, ev gioevent.Event) bool {
+	if router == nil || ev == nil {
+		return false
+	}
+	switch e := ev.(type) {
+	case gioapp.URLEvent:
+		if e.URL == nil {
+			return false
+		}
+		_ = router.EnqueueFileDrop(e.URL.String())
+		return true
+	case *gioapp.URLEvent:
+		if e == nil || e.URL == nil {
+			return false
+		}
+		_ = router.EnqueueFileDrop(e.URL.String())
+		return true
+	case transfer.DataEvent:
+		return dispatchTransferDataEventToDnD(router, e)
+	case *transfer.DataEvent:
+		if e == nil {
+			return false
+		}
+		return dispatchTransferDataEventToDnD(router, *e)
+	default:
+		return false
+	}
+}
+
+func dispatchTransferDataEventToDnD(router *DnDRouter, e transfer.DataEvent) bool {
+	if !isAcceptedDropMIME(e.Type) || e.Open == nil {
+		return false
+	}
+	rc := e.Open()
+	if rc == nil {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(rc, maxDropEventPayloadBytes+1))
+	_ = rc.Close()
+	if err != nil {
+		router.recordFailure("", "", fmt.Errorf("dnd: read transfer payload: %w", err))
+		return true
+	}
+	if len(raw) > maxDropEventPayloadBytes {
+		router.recordFailure("", "", fmt.Errorf("dnd: transfer payload exceeds %d byte cap", maxDropEventPayloadBytes))
+		return true
+	}
+	_ = router.EnqueueFileDrop(string(raw))
+	return true
+}
+
+// pumpGioTransferFileDrops registers Gio transfer.TargetFilter MIME handlers on tag
+// and routes any delivered OS drag-and-drop DataEvents into DnDRouter.EnqueueFileDrop (#150).
+func pumpGioTransferFileDrops(gtx layout.Context, tag gioevent.Tag, router *DnDRouter) int {
+	if router == nil || tag == nil {
+		return 0
+	}
+	filters := make([]gioevent.Filter, len(acceptedDropMIMETypes))
+	for i, mime := range acceptedDropMIMETypes {
+		filters[i] = transfer.TargetFilter{Target: tag, Type: mime}
+	}
+	handled := 0
+	for {
+		ev, ok := gtx.Event(filters...)
+		if !ok {
+			break
+		}
+		if dispatchOSWindowEventToDnD(router, ev) {
+			handled++
+		}
+	}
+	return handled
 }
 
 // EnqueuePayload parses a raw OS drop payload (text/uri-list or path list) and enqueues
@@ -252,6 +377,13 @@ func (r *DnDRouter) workerLoop() {
 		}
 		r.mu.Unlock()
 
+		if r.handlers.OnDropDone != nil {
+			r.handlers.OnDropDone(drop, err)
+		}
+		if r.handlers.OnInvalidate != nil {
+			r.handlers.OnInvalidate()
+		}
+
 		switch {
 		case errors.Is(err, context.Canceled):
 			r.canceled.Add(1)
@@ -259,13 +391,6 @@ func (r *DnDRouter) workerLoop() {
 			r.rejected.Add(1)
 		default:
 			r.completed.Add(1)
-		}
-
-		if r.handlers.OnDropDone != nil {
-			r.handlers.OnDropDone(drop, err)
-		}
-		if r.handlers.OnInvalidate != nil {
-			r.handlers.OnInvalidate()
 		}
 	}
 }

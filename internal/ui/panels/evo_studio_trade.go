@@ -372,12 +372,13 @@ type ConstraintStudioState struct {
 	MinFuelVolumeM3         float64
 	PreserveSubsonicAirfoil bool
 
-	lockClicks     []widget.Clickable
-	wingClicks     []widget.Clickable
-	btnPreserveAF  widget.Clickable
-	slMaxStall     widget.Float
-	slMinFuelVol   widget.Float
-	varList        widget.List
+	preserveTouched bool
+	lockClicks      []widget.Clickable
+	wingClicks      []widget.Clickable
+	btnPreserveAF   widget.Clickable
+	slMaxStall      widget.Float
+	slMinFuelVol    widget.Float
+	varList         widget.List
 }
 
 // NewConstraintStudioState initializes constraint controls from baseModel and cfg.
@@ -403,6 +404,63 @@ func NewConstraintStudioState(baseModel *model.AircraftModel, cfg evo.EvolutionC
 		lockClicks:              make([]widget.Clickable, len(vars)),
 		wingClicks:              make([]widget.Clickable, len(wingIDs)),
 		varList:                 widget.List{List: layout.List{Axis: layout.Vertical}},
+	}
+}
+
+// SyncModel refreshes WingIDs and default variable bounds from baseModel and cfg
+// while preserving any existing user locks, custom bounds, and TargetWingID selection.
+func (s *ConstraintStudioState) SyncModel(baseModel *model.AircraftModel, cfg evo.EvolutionConfig) {
+	if s == nil {
+		return
+	}
+	var wingIDs []string
+	if baseModel != nil {
+		for _, w := range baseModel.Geometry.Wings {
+			wingIDs = append(wingIDs, w.ID)
+		}
+	}
+	s.WingIDs = wingIDs
+	targetValid := false
+	for _, id := range wingIDs {
+		if id == s.TargetWingID {
+			targetValid = true
+			break
+		}
+	}
+	if !targetValid {
+		s.TargetWingID = cfg.TargetWingID
+		if s.TargetWingID == "" && len(wingIDs) > 0 {
+			s.TargetWingID = wingIDs[0]
+		}
+	}
+
+	prevByName := make(map[string]evo.VariableConstraint, len(s.Variables))
+	for _, v := range s.Variables {
+		prevByName[v.Name] = v
+	}
+	vars, _ := evo.DefaultVariableConstraints(baseModel, cfg)
+	for i := range vars {
+		if old, ok := prevByName[vars[i].Name]; ok {
+			vars[i].Locked = old.Locked
+			if old.HasMin {
+				vars[i].Min = old.Min
+				vars[i].HasMin = true
+			}
+			if old.HasMax {
+				vars[i].Max = old.Max
+				vars[i].HasMax = true
+			}
+		}
+	}
+	s.Variables = vars
+	if len(s.lockClicks) < len(vars) {
+		s.lockClicks = make([]widget.Clickable, len(vars))
+	}
+	if len(s.wingClicks) < len(wingIDs) {
+		s.wingClicks = make([]widget.Clickable, len(wingIDs))
+	}
+	if !s.preserveTouched && cfg.FlightMach > 0 && cfg.FlightMach < 0.85 {
+		s.PreserveSubsonicAirfoil = true
 	}
 }
 
@@ -487,6 +545,7 @@ func (s *ConstraintStudioState) Layout(gtx layout.Context, th *theme.Theme) layo
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return components.PropRowToggle(gtx, th, "Preserve Subsonic Airfoil", s.PreserveSubsonicAirfoil, false, &s.btnPreserveAF, func() {
 					s.PreserveSubsonicAirfoil = !s.PreserveSubsonicAirfoil
+					s.preserveTouched = true
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

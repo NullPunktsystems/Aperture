@@ -9,6 +9,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/staging"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/nesting"
 	tracebridge "github.com/NullPunktsystems/Aperture/pkg/bridge/trace"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/flight/montecarlo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/model/diff"
@@ -26,7 +27,8 @@ func (c *Controller) EquationGraph() *equations.Graph {
 }
 
 // ApplyParametricEquations evaluates g (or the controller's active EquationGraph),
-// applies bound parameters via Copy-on-Write, and updates the active aircraft model (#145).
+// applies bound parameters via a reversible model.Command so prior Undo entries
+// are preserved, and updates the active aircraft model (#145).
 func (c *Controller) ApplyParametricEquations(g *equations.Graph) (*model.AircraftModel, error) {
 	if c == nil {
 		return nil, errors.New("equations: nil controller")
@@ -43,10 +45,39 @@ func (c *Controller) ApplyParametricEquations(g *equations.Graph) (*model.Aircra
 		return nil, err
 	}
 	RecomputeReferenceGeom(next)
-	if err := c.SetModel(next); err != nil {
+	prevSnap, err := cur.Clone()
+	if err != nil {
 		return nil, err
 	}
-	return next, nil
+	nextSnap, err := next.Clone()
+	if err != nil {
+		return nil, err
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "wave5.apply_equations",
+		Desc:  "Apply parametric equations",
+		Paths: []string{"geometry", "ref"},
+		DoFn: func(m *model.AircraftModel) error {
+			cp, err := nextSnap.Clone()
+			if err != nil {
+				return err
+			}
+			*m = *cp
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			cp, err := prevSnap.Clone()
+			if err != nil {
+				return err
+			}
+			*m = *cp
+			return nil
+		},
+	}
+	if err := c.CommitEditInteractive(cmd); err != nil {
+		return nil, err
+	}
+	return c.Store.Snapshot(), nil
 }
 
 // ExportFabricationNestingAsync runs 1:1 mm laser/CNC sheet nesting and optional LW-PLA
@@ -57,6 +88,20 @@ func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF boo
 	}
 	m, _ := c.ModelAndHardwareSnapshot()
 	if m == nil {
+		return
+	}
+	var gateErr error
+	if include3MF {
+		gateErr = evalgate.CheckFeature(evalgate.FeatureCADExport)
+	} else {
+		gateErr = evalgate.CheckSTEPOrDXFExport(m)
+	}
+	if gateErr != nil {
+		c.NotifyLicenseRequired("EXPORT", gateErr.Error())
+		c.recordWave5Outcome(gateErr, nil)
+		if onDone != nil {
+			onDone(nil, gateErr)
+		}
 		return
 	}
 	var summary *Wave5NestingSummary
@@ -85,15 +130,17 @@ func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF boo
 			if err != nil {
 				return err
 			}
+			dxfRaw = evalgate.WatermarkDXF(dxfRaw)
 			svgRaw, err := nesting.ExportNestedSheetSVG(plan, 0)
 			if err != nil {
 				return err
 			}
+			svgRaw = evalgate.WatermarkSVG(svgRaw)
 			if outDir != "" {
-				if err := nesting.WriteNestedSheetDXF(filepath.Join(outDir, "nested_sheet_0.dxf"), plan, 0); err != nil {
+				if err := writeValidatedFile(filepath.Join(outDir, "nested_sheet_0.dxf"), dxfRaw); err != nil {
 					return err
 				}
-				if err := nesting.WriteNestedSheetSVG(filepath.Join(outDir, "nested_sheet_0.svg"), plan, 0); err != nil {
+				if err := writeValidatedFile(filepath.Join(outDir, "nested_sheet_0.svg"), svgRaw); err != nil {
 					return err
 				}
 			}
@@ -122,12 +169,16 @@ func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF boo
 						return err
 					}
 					secCnt = len(sections)
-					threeMF, err = nesting.ExportShell3MF(m.Meta.Name, sections, map[string]string{"Application": "Aperture"})
+					meta := map[string]string{"Application": "Aperture"}
+					if evalgate.RequiresWatermark() {
+						meta["License"] = "EVALUATION / NON-COMMERCIAL"
+					}
+					threeMF, err = nesting.ExportShell3MF(m.Meta.Name, sections, meta)
 					if err != nil {
 						return err
 					}
 					if outDir != "" {
-						if err := nesting.WriteShell3MF(filepath.Join(outDir, "lwpla_shell.3mf"), m.Meta.Name, sections, nil); err != nil {
+						if err := writeValidatedFile(filepath.Join(outDir, "lwpla_shell.3mf"), threeMF); err != nil {
 							return err
 						}
 					}

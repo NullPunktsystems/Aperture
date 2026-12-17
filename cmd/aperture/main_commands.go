@@ -167,7 +167,7 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return s.activeLeafTabID() == "prop"
 	case "view_struct":
 		return s.activeLeafTabID() == "struct"
-	case "view_stealth":
+	case "view_stealth", "view_observables":
 		return s.activeLeafTabID() == "observables"
 	case "view_fly":
 		return s.activeLeafTabID() == "flight"
@@ -338,22 +338,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	case "mat_search":
 		s.setDocTabByID("struct")
 		s.ctrl.LogConsole("MAT", "Opened 326-material aerospace database in Structures workbench")
-	case "tool_select":
+	case "tool_select", "tool_move", "tool_scale", "tool_rotate":
 		s.ctrl.SetWingShapeMode(false)
 		s.ctrl.SetFuselageShapeMode(false)
-		s.ctrl.SetRailTool("select")
-	case "tool_move":
-		s.ctrl.SetWingShapeMode(false)
-		s.ctrl.SetFuselageShapeMode(false)
-		s.ctrl.SetRailTool("move")
-	case "tool_scale":
-		s.ctrl.SetWingShapeMode(false)
-		s.ctrl.SetFuselageShapeMode(false)
-		s.ctrl.SetRailTool("scale")
-	case "tool_rotate":
-		s.ctrl.SetWingShapeMode(false)
-		s.ctrl.SetFuselageShapeMode(false)
-		s.ctrl.SetRailTool("rotate")
+		s.ctrl.SetRailTool(strings.TrimPrefix(cmdID, "tool_"))
 	case "tool_measure":
 		s.ctrl.ToggleMeasureTool()
 	case "tool_section":
@@ -489,6 +477,12 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.AddWingPrimitive("canard", "Canard", 1.8, 1.4, 0.45, 0.55, 0.05, true, math3d.Vec3{X: 2.8, Y: 0.55, Z: 0.15})
 	case "add_fuselage":
 		s.ctrl.AddFuselagePrimitive()
+	case "add_nosecone":
+		s.ctrl.AddNoseconePrimitive("von_karman", 0.45, 0.12)
+	case "add_nacelle":
+		s.ctrl.AddNacellePrimitive()
+	case "add_propeller":
+		s.ctrl.AddPropellerPrimitive()
 	case "add_canopy":
 		s.ctrl.AddCanopyPrimitive()
 	case "view_3d":
@@ -503,6 +497,8 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.setDocTabByID("struct")
 	case "view_stealth":
 		s.setDocTabByID("stealth")
+	case "view_observables":
+		s.setDocTabByID("observables")
 	case "view_fly":
 		s.setDocTabByID("fly")
 	case "view_optimize":
@@ -739,6 +735,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				key.Filter{Name: "G"},
 				key.Filter{Name: "R"},
 				key.Filter{Name: "F"},
+				key.Filter{Name: "I", Required: key.ModShift},
+				key.Filter{Name: "L", Required: key.ModShift},
 				key.Filter{Name: "X", Optional: key.ModShift},
 				key.Filter{Name: key.NameUpArrow},
 				key.Filter{Name: key.NameDownArrow},
@@ -905,6 +903,14 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 					if !s.ctrl.IsCSEFocused() {
 						s.dispatchCommand("delete_selected")
 					}
+				}
+			case "I":
+				if ke.Modifiers == key.ModShift && !textFocused {
+					s.dispatchCommand("toggle_isolate_selected")
+				}
+			case "L":
+				if ke.Modifiers == key.ModShift && !textFocused {
+					s.dispatchCommand("toggle_lock_selected")
 				}
 			case "F":
 				if ke.Modifiers == 0 && !textFocused {

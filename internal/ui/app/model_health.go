@@ -1,15 +1,31 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+)
+
+const asyncTaskModelHealth = "aperture.model.health"
+
+type modelHealthEntry struct {
+	report    ModelHealthReport
+	hasReport bool
+}
+
+var (
+	modelHealthMu    sync.RWMutex
+	modelHealthStore = make(map[*Controller]*modelHealthEntry)
 )
 
 // HealthSeverity classifies a Pre-Flight / Pre-Export Model Health Checklist item.
@@ -93,7 +109,71 @@ func (c *Controller) EvaluateModelHealth() ModelHealthReport {
 	aero := c.LiveAero
 	st := c.LiveStruct
 	c.mu.RUnlock()
-	return EvaluateModelHealth(activeM, activeHW, massSt, aero, st)
+	rep := EvaluateModelHealth(activeM, activeHW, massSt, aero, st)
+	modelHealthMu.Lock()
+	ent, ok := modelHealthStore[c]
+	if !ok {
+		ent = &modelHealthEntry{}
+		modelHealthStore[c] = ent
+	}
+	ent.report = cloneModelHealthReport(rep)
+	ent.hasReport = true
+	modelHealthMu.Unlock()
+	return rep
+}
+
+// StartModelHealthCheckAsync evaluates EvaluateModelHealth on the background
+// async runner so packaging/overlap checks never stall the Gio UI thread (#109).
+func (c *Controller) StartModelHealthCheckAsync() {
+	if c == nil {
+		return
+	}
+	c.asyncRunner().Submit(async.TaskSpec{
+		ID:       asyncTaskModelHealth,
+		Label:    "Model Health Checklist",
+		Debounce: 40 * time.Millisecond,
+		Run: func(ctx context.Context, _ async.ProgressReporter) error {
+			if ctx != nil && ctx.Err() != nil {
+				return ctx.Err()
+			}
+			_ = c.EvaluateModelHealth()
+			return nil
+		},
+		OnDone: func(_ async.TaskProgress, _ error) {
+			c.MarkDirty(DirtyLayout | DirtyCharts)
+		},
+	})
+}
+
+// LastModelHealthSnapshot returns a race-free copy of the latest cached
+// ModelHealthReport along with whether a report has been computed yet (#109).
+func (c *Controller) LastModelHealthSnapshot() (ModelHealthReport, bool) {
+	if c == nil {
+		return ModelHealthReport{}, false
+	}
+	modelHealthMu.RLock()
+	defer modelHealthMu.RUnlock()
+	ent, ok := modelHealthStore[c]
+	if !ok || !ent.hasReport {
+		return ModelHealthReport{}, false
+	}
+	return cloneModelHealthReport(ent.report), true
+}
+
+// IsModelHealthRunning reports whether an asynchronous model health audit is active.
+func (c *Controller) IsModelHealthRunning() bool {
+	if c == nil {
+		return false
+	}
+	return c.asyncRunner().IsRunning(asyncTaskModelHealth)
+}
+
+func cloneModelHealthReport(r ModelHealthReport) ModelHealthReport {
+	cp := r
+	if len(r.Items) > 0 {
+		cp.Items = append([]ModelHealthItem(nil), r.Items...)
+	}
+	return cp
 }
 
 func finalizeHealthReport(rep *ModelHealthReport) {

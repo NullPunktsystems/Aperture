@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -122,6 +123,53 @@ type EvoStudioPanel struct {
 	cachedSimpOp  paint.ImageOp
 	chartConv     charts.State
 	chartPareto   charts.State
+
+	// Constraint-aware optimization studio (#132)
+	constraints        *ConstraintStudioState
+	constraintModelRev model.RevisionID
+	constraintPart     evo.PartKind
+}
+
+func (p *EvoStudioPanel) ensureConstraints(st app.LiveEvoSnapshot) *ConstraintStudioState {
+	var m *model.AircraftModel
+	var rev model.RevisionID
+	if p.ctrl != nil && p.ctrl.Store != nil {
+		m = p.ctrl.Store.Snapshot()
+		if m != nil {
+			rev = m.Revision
+		}
+	}
+	cfg := evo.EvolutionConfig{
+		Part:       st.Part,
+		FlightMach: st.TargetMach,
+	}
+	if p.constraints == nil {
+		p.constraints = NewConstraintStudioState(m, cfg)
+		p.constraintModelRev = rev
+		p.constraintPart = st.Part
+		return p.constraints
+	}
+	if rev != p.constraintModelRev || st.Part != p.constraintPart {
+		p.constraints.SyncModel(m, cfg)
+		p.constraintModelRev = rev
+		p.constraintPart = st.Part
+	}
+	return p.constraints
+}
+
+// Constraints returns the live ConstraintStudioState mounted in EvoStudioPanel (#132).
+func (p *EvoStudioPanel) Constraints() *ConstraintStudioState {
+	var st app.LiveEvoSnapshot
+	if p.ctrl != nil {
+		st = p.ctrl.EvoSnapshot()
+	}
+	return p.ensureConstraints(st)
+}
+
+// BuildConstrainedConfig merges the mounted ConstraintStudioState locks, bounds,
+// TargetWingID, and subsonic airfoil preservation into base.
+func (p *EvoStudioPanel) BuildConstrainedConfig(base evo.EvolutionConfig) evo.EvolutionConfig {
+	return p.Constraints().BuildConfig(base)
 }
 
 func (p *EvoStudioPanel) ID() dock.PanelID { return "evo_studio" }
@@ -246,6 +294,7 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					return p.layoutInverseDesigner(gtx, th, st, panelW)
 				})
 			}
+			cs := p.ensureConstraints(st)
 
 			// Wide layout: resizable 2-pane CAD split (Setup | Draggable Splitter | Results & Archive).
 			if panelW >= 820 {
@@ -262,6 +311,9 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						return p.layoutSolverSection(gtx, th, st, leftDp)
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						return cs.Layout(gtx, th)
 					},
 				}
 				rightSections := []layout.Widget{
@@ -324,6 +376,11 @@ func (p *EvoStudioPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return p.layoutSolverSection(gtx, th, st, panelW)
+					})
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Bottom: unit.Dp(8), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return cs.Layout(gtx, th)
 					})
 				},
 				func(gtx layout.Context) layout.Dimensions {

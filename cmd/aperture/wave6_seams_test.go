@@ -226,18 +226,21 @@ func TestWave6Seams_GearGroundHandlingTanksCLTAndEvalgateExports(t *testing.T) {
 		t.Fatalf("expected ErrLicenseRequired on locked composite TDP ply-book export, got %v", err)
 	}
 
-	// Exact unmodified C172 reference aircraft is permitted for autopilot export in Free Eval Mode.
+	// Even C172 autopilot export requires Pro FeatureCADExport (matching FCSMixerPanel & Composite TDP).
 	c172, err := refdata.Ref1C172()
 	if err != nil {
 		t.Fatalf("Ref1C172: %v", err)
 	}
 	s.ctrl.SetModel(c172)
-	if jsbFree, _, err := s.ctrl.ExportWave6AutopilotConfig("jsbsim"); err != nil || len(jsbFree) == 0 {
-		t.Fatalf("expected unmodified C172 JSBSim export in Free Eval Mode, err=%v", err)
+	if _, _, err := s.ctrl.ExportWave6AutopilotConfig("jsbsim"); !errors.Is(err, evalgate.ErrLicenseRequired) {
+		t.Fatalf("expected ErrLicenseRequired on Free Eval JSBSim autopilot export, got %v", err)
 	}
 
-	// Unlock with valid Pro license -> all custom aircraft & TDP ply-book exports succeed.
+	// Unlock with valid Pro license -> all custom aircraft, autopilot & TDP ply-book exports succeed.
 	evalgate.SetStatus(makeWave6ProStatus(t))
+	if jsbPro, _, err := s.ctrl.ExportWave6AutopilotConfig("jsbsim"); err != nil || len(jsbPro) == 0 {
+		t.Fatalf("expected Pro JSBSim autopilot export to succeed, err=%v", err)
+	}
 	modC172, _ := c172.Clone()
 	modC172.Ref.SRef += 1.5
 	s.ctrl.SetModel(modC172)

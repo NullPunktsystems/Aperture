@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	structlayout "github.com/NullPunktsystems/Aperture/pkg/structures/layout"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -749,6 +750,17 @@ func (p *PackagingCheckPanel) layoutSummaryCard(
 }
 
 func (p *PackagingCheckPanel) triggerDXFExport(plan *structlayout.DXFExportPlan) {
+	var activeModel *model.AircraftModel
+	if p.ctrl != nil {
+		activeModel, _ = p.ctrl.ModelAndHardwareSnapshot()
+	}
+	if err := evalgate.CheckSTEPOrDXFExport(activeModel); err != nil {
+		if p.ctrl != nil {
+			p.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
+		}
+		return
+	}
+
 	p.mu.Lock()
 	if p.exportingDXF {
 		p.mu.Unlock()
@@ -776,6 +788,7 @@ func (p *PackagingCheckPanel) triggerDXFExport(plan *structlayout.DXFExportPlan)
 			}
 			return
 		}
+		raw = evalgate.WatermarkDXF(raw)
 		defaultName := fmt.Sprintf("aperture_structure_1to1_%s.dxf", time.Now().Format("20060102_150405"))
 		outPath, err := pickSaveFile("Export 1:1 Internal Structure DXF", defaultName, "DXF Drawing (*.dxf)", "*.dxf")
 		if err != nil {

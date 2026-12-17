@@ -50,7 +50,7 @@
       {
         "id": "observables",
         "label": "Observables",
-        "command_id": "view_clean",
+        "command_id": "view_observables",
         "plugin_id": "observables-suite"
       }
     ]

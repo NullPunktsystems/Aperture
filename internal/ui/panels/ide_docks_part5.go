@@ -129,12 +129,40 @@ func (p *IDEPropertyGridPanel) layoutMaterial(gtx layout.Context, th *theme.Them
 	return p.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions { return rows[i](gtx) })
 }
 
+func formatStaticMarginReadout(clAlpha, cmAlpha float64) string {
+	if math.IsNaN(clAlpha) || math.IsInf(clAlpha, 0) || math.IsNaN(cmAlpha) || math.IsInf(cmAlpha, 0) || clAlpha <= 0.2 {
+		return "N/A"
+	}
+	sm := -cmAlpha / clAlpha * 100.0
+	if math.IsNaN(sm) || math.IsInf(sm, 0) {
+		return "N/A"
+	}
+	return fmt.Sprintf("%.1f%% MAC", sm)
+}
+
+func formatPhysicsMassKg(kg float64) string {
+	if math.IsNaN(kg) || math.IsInf(kg, 0) || kg <= 0 {
+		return "0 g"
+	}
+	if kg < 1.0 {
+		grams := kg * 1000.0
+		if grams < 10.0 {
+			return fmt.Sprintf("%.1f g", grams)
+		}
+		return fmt.Sprintf("%.0f g", grams)
+	}
+	if kg < 10.0 {
+		return fmt.Sprintf("%.2f kg", kg)
+	}
+	if kg < 100.0 {
+		return fmt.Sprintf("%.1f kg", kg)
+	}
+	return fmt.Sprintf("%.0f kg", kg)
+}
+
 func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
 	c, a, pr := p.ctrl, p.ctrl.LiveAero, p.ctrl.LiveProp
-	sm := 8.0
-	if a.CLAlpha > 0.2 {
-		sm = -a.CmAlpha / a.CLAlpha * 100.0
-	}
+	smReadout := formatStaticMarginReadout(a.CLAlpha, a.CmAlpha)
 	flutter, minMoS := "N/A", "N/A"
 	if c.LiveStruct != nil {
 		flutter = th.FormatSpeed(c.LiveStruct.Flutter.FlutterSpeedMS)
@@ -160,7 +188,7 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		{label: "CD0 Total", val: fmt.Sprintf("%.4f", a.CD0Total)},
 		{label: "CD Wave", val: fmt.Sprintf("%.4f", a.CDWave)},
 		{label: "CL_alpha", val: fmt.Sprintf("%.2f /rad", a.CLAlpha)},
-		{label: "Static Margin", val: fmt.Sprintf("%.1f%% MAC", sm)},
+		{label: "Static Margin", val: smReadout},
 		{cat: true, label: propHdr},
 	}
 	for _, r := range propRows {
@@ -182,10 +210,10 @@ func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme
 		kv{label: "Phase Margin", val: fmt.Sprintf("%.1f°", c.LiveFlight.Margins.PhaseMarginDeg)},
 		kv{label: "Gain Margin", val: fmt.Sprintf("%.1f dB", c.LiveFlight.Margins.GainMarginDB)},
 		kv{cat: true, label: "Built-Up Mass, CG & Packaging"},
-		kv{label: "Airframe Struct", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.AirframeStructKg)},
-		kv{label: "Hardware Dry", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.HardwareDryKg)},
-		kv{label: "Fuel Mass", val: fmt.Sprintf("%.0f kg (%.0f%%)", c.LiveHWMass.FuelMassKg, c.FuelFraction*100.0)},
-		kv{label: "Total MTOW", val: fmt.Sprintf("%.0f kg", c.LiveHWMass.TotalMassKg)},
+		kv{label: "Airframe Struct", val: formatPhysicsMassKg(c.LiveHWMass.AirframeStructKg)},
+		kv{label: "Hardware Dry", val: formatPhysicsMassKg(c.LiveHWMass.HardwareDryKg)},
+		kv{label: "Fuel Mass", val: fmt.Sprintf("%s (%.0f%%)", formatPhysicsMassKg(c.LiveHWMass.FuelMassKg), c.FuelFraction*100.0)},
+		kv{label: "Total MTOW", val: formatPhysicsMassKg(c.LiveHWMass.TotalMassKg)},
 		kv{label: "CG X / Travel", val: fmt.Sprintf("%.2fm (Δ%.2fm)", c.LiveHWMass.CG.X, c.LiveHWMass.CGShiftM)},
 		kv{label: "Installed T/W", val: fmt.Sprintf("%.2f", c.LiveHWDeltas.InstalledTWR)},
 		kv{label: "Power Gen/Draw", val: fmt.Sprintf("%.0f / %.0f kW", c.LiveHWPack.PowerGenKW, c.LiveHWPack.PowerDrawKW)},

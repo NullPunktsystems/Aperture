@@ -148,3 +148,11 @@ func (c *Controller) LiveStructSnapshot() *structbridge.AircraftStructuresReport
 	defer c.mu.RUnlock()
 	return c.LiveStruct
 }
+
+// IsStructuresSizingRunning reports whether an asynchronous wingbox sizing job is active.
+func (c *Controller) IsStructuresSizingRunning() bool {
+	if c == nil {
+		return false
+	}
+	return c.asyncRunner().IsRunning(asyncTaskStructuresSizing)
+}
