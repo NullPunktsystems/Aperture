@@ -42,7 +42,8 @@ type HighLiftPanel struct {
 	inited bool
 	list   widget.List
 
-	resetBtn widget.Clickable
+	resetBtn  widget.Clickable
+	togShow3D widget.Clickable
 
 	// Collapsible section headers
 	catFlapClick      widget.Clickable
@@ -68,6 +69,8 @@ type HighLiftPanel struct {
 	slSafeMarginMM widget.Float
 
 	mu             sync.RWMutex
+	OnSceneDirty   func()
+	showControl3D  bool
 	deviceSpec     highlift.DeviceSpec
 	companionSlat  bool
 	spoilerKind    highlift.SpoilerKind
@@ -97,6 +100,47 @@ func (p *HighLiftPanel) ID() dock.PanelID { return "high_lift" }
 
 // Title implements dock.Panel.
 func (p *HighLiftPanel) Title() string { return "High-Lift & Control Clearance" }
+
+// SetOnSceneDirty registers the Stage 2 viewport scene-rebuild callback.
+func (p *HighLiftPanel) SetOnSceneDirty(fn func()) {
+	p.mu.Lock()
+	p.OnSceneDirty = fn
+	p.mu.Unlock()
+}
+
+// ShowControlMesh reports whether the 3D controlmesh overlay (#163) is active.
+func (p *HighLiftPanel) ShowControlMesh() bool {
+	if p == nil {
+		return false
+	}
+	p.mu.RLock()
+	on := p.showControl3D
+	p.mu.RUnlock()
+	return on
+}
+
+// SetShowControlMesh toggles the 3D controlmesh overlay (#163) and notifies OnSceneDirty.
+func (p *HighLiftPanel) SetShowControlMesh(on bool) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	p.showControl3D = on
+	cb := p.OnSceneDirty
+	p.mu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (p *HighLiftPanel) notifySceneDirty() {
+	p.mu.RLock()
+	cb := p.OnSceneDirty
+	p.mu.RUnlock()
+	if cb != nil {
+		cb()
+	}
+}
 
 func (p *HighLiftPanel) resetDefaultsLocked() {
 	p.deviceSpec = highlift.DeviceSpec{
@@ -286,6 +330,15 @@ func (p *HighLiftPanel) Recompute() {
 		LastError:      errStr,
 	}
 	p.mu.Unlock()
+	if p.ctrl != nil {
+		p.ctrl.SetWave6HighLiftConfig(app.Wave6HighLiftBundle{
+			Devices:  devices,
+			Spoilers: []highlift.SpoilerSpec{spSpec},
+		})
+	}
+	if p.inited {
+		p.notifySceneDirty()
+	}
 }
 
 func evaluate3DHingeClearance(
@@ -492,6 +545,14 @@ func (p *HighLiftPanel) layoutSummaryHeader(gtx layout.Context, th *theme.Theme,
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return components.Badge(gtx, th, badgeTxt, badgeTone)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								on := p.ShowControlMesh()
+								return components.ToolButton(gtx, th, &p.togShow3D, "3D Mesh", on, func() {
+									p.SetShowControlMesh(!on)
+								})
+							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

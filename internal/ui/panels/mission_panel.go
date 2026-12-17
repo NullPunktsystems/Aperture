@@ -58,8 +58,9 @@ type MissionPanel struct {
 	ctrl *app.Controller
 
 	tab       int
-	tabClicks [4]widget.Clickable
+	tabClicks [5]widget.Clickable
 	tabList   widget.List
+	stagingW8 *MissionStagingW8SubTab
 
 	// Interactive chart states
 	chartPayloadRange charts.State
@@ -547,7 +548,7 @@ func (p *MissionPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	p.ensureInit()
 	p.syncFromControllerLocked(false)
 
-	tabs := [4]string{"Mission", "Rocket", "V-n", "Alt-Mach"}
+	tabs := [5]string{"Mission", "Rocket", "V-n", "Alt-Mach", "Multi-Stage"}
 	p.tabList.Axis = layout.Horizontal
 	snap := p.Snapshot()
 
@@ -585,6 +586,11 @@ func (p *MissionPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 				return p.layoutVnTab(gtx, th, snap)
 			case 3:
 				return p.layoutAltMachTab(gtx, th, snap)
+			case 4:
+				if p.stagingW8 == nil {
+					p.stagingW8 = NewMissionStagingW8SubTab()
+				}
+				return p.stagingW8.Layout(gtx, th, p.ctrl)
 			default:
 				return p.layoutMissionTab(gtx, th, snap)
 			}

@@ -609,6 +609,12 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			renderScene = &scCopy
 		}
 	}
+	var w56Changed bool
+	renderScene, w56Changed = p.applyWave56SceneOverlays(renderScene)
+	w56HasL3Cp := p.hasActiveWave56L3Cp() && renderScene != nil && renderScene.Aero != nil
+	if w56HasL3Cp {
+		effectiveShading = swrast.ShadingColormap
+	}
 	var fComp, fSym uint32
 	fDimQ := uint16(1000)
 	if renderScene != nil && (renderScene.FocusCompID != 0 || renderScene.FocusHardwareID != "") && renderScene.FocusDimAlpha > 0 && renderScene.FocusDimAlpha < 0.99 {
@@ -646,7 +652,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		fxaa:            useFXAA,
 	}
 
-	if effectiveShading == swrast.ShadingColormap && renderScene != nil {
+	if effectiveShading == swrast.ShadingColormap && renderScene != nil && !w56HasL3Cp {
 		fm := GetActiveAeroFieldMesh(p.ctrl)
 		if fm == nil {
 			fm = p.ctrl.AeroFieldMesh()
@@ -679,7 +685,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		ptSamples = p.vk.PathTraceSampleCount()
 	}
 	needPTAccum := usePathTracePass && p.vk != nil && !cyclesModalOpen && ptSamples < LiveRTMaxSamples
-	needRender := !p.cacheValid || p.cacheKey != key || sliceChanged || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
+	needRender := !p.cacheValid || p.cacheKey != key || sliceChanged || w56Changed || needPTAccum || (p.vk == nil && p.fb == nil) || (p.vk != nil && p.vkImg == nil)
 	if needRender {
 		panelB2Mu.Lock()
 		b2Slice.lastSliceAxis = sliceAxis
@@ -789,6 +795,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		palB2 := makeCADOverlayPalette(th)
 		p.drawThreeViewPlanesOverlay(gtx, renderCam, palB2, physW, physH)
 		p.drawMassAndPointHandlesOverlay(gtx, th, renderCam, palB2, physW, physH)
+		p.drawWave56ActiveOverlaysBadge(gtx, th, palB2, physW, physH, bottomReserved)
 	}
 	p.layoutViewportCanvasOverlays(gtx, th, renderCam, physW, physH, bottomReserved, flightHUDActive)
 

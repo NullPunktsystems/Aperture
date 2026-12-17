@@ -22,7 +22,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/geom/tanks"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/structures/composites"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -86,6 +85,7 @@ type CompositesPanel struct {
 	burnCache   tanks.BurnCurveResult
 
 	mu             sync.Mutex
+	OnSceneDirty   func()
 	ExportDir      string
 	SaveFileFn     func(title, defaultName, filterName, pattern string) (string, error)
 	LastExportPath string
@@ -94,6 +94,7 @@ type CompositesPanel struct {
 	lastCutTable composites.CutPatternTable
 	exportStatus string
 	exportTone   components.Tone
+	w8           compositesW8State
 	initialized  bool
 }
 
@@ -123,6 +124,7 @@ func (p *CompositesPanel) ensureInit() {
 	p.appliedNxKNm = -160.0
 	p.panelLengthM = 0.75
 	p.sloshPitchDeg = 4.0
+	p.initW8()
 	p.resetQuasiIsotropic()
 	p.burnDirty = true
 }
@@ -378,159 +380,15 @@ func (p *CompositesPanel) refreshCalculations() {
 	if m != nil {
 		rev = m.Revision
 	}
-	if p.burnDirty || rev != p.lastModelID || math.Abs(p.sloshPitchDeg-p.lastPitch) > 1e-4 {
+	if p.burnDirty || rev != p.lastModelID ||
+		math.Abs(p.sloshPitchDeg-p.lastPitch) > 1e-4 ||
+		math.Abs(p.w8.sloshRollDeg-p.w8.lastRoll) > 1e-4 {
 		p.lastModelID = rev
 		p.lastPitch = p.sloshPitchDeg
-		p.burnCache = computeLiveOrFallbackBurnCurve(m, p.sloshPitchDeg)
+		p.w8.lastRoll = p.w8.sloshRollDeg
+		p.burnCache = computeLiveOrFallbackBurnCurveW8(m, p.w8.bounds, p.sloshPitchDeg, p.w8.sloshRollDeg)
 		p.burnDirty = false
 	}
-}
-
-func computeLiveOrFallbackBurnCurve(m *model.AircraftModel, pitchDeg float64) tanks.BurnCurveResult {
-	var volTanks []*tanks.VolumetricTank
-	if m != nil {
-		for _, f := range m.Geometry.Fuselages {
-			if f.IsCanopy() || len(f.Sections) < 2 {
-				continue
-			}
-			x0 := f.Sections[0].StationX
-			x1 := f.Sections[len(f.Sections)-1].StationX
-			spanX := x1 - x0
-			if spanX <= 0.4 {
-				continue
-			}
-			maxH := 0.0
-			minZ, maxZ := math.Inf(1), math.Inf(-1)
-			for _, s := range f.Sections {
-				if s.Height > maxH {
-					maxH = s.Height
-				}
-				minZ = math.Min(minZ, s.CenterZ-0.5*s.Height)
-				maxZ = math.Max(maxZ, s.CenterZ+0.5*s.Height)
-			}
-			if maxH <= 0.15 {
-				continue
-			}
-			tk, err := tanks.BuildFuselageConformalTank(f, tanks.FuselageTankSpec{
-				ID:             f.ID + "_aux_tank",
-				XStart:         x0 + 0.30*spanX,
-				XEnd:           x0 + 0.62*spanX,
-				FloorZ:         minZ + 0.05*maxH,
-				CeilingZ:       minZ + 0.55*(maxZ-minZ),
-				WallAllowanceM: 0.015,
-				UsableFactor:   0.96,
-				Medium:         tanks.MediumJetA,
-				FeedPriority:   1,
-				AxialSubdivs:   10,
-				CircSubdivs:    48,
-			})
-			if err == nil {
-				volTanks = append(volTanks, tk)
-				break
-			}
-		}
-		for _, w := range m.Geometry.Wings {
-			if len(w.Sections) < 2 || (w.Role != "" && w.Role != "main_wing") {
-				continue
-			}
-			if w.Symmetric {
-				tL, tR, err := tanks.BuildSymmetricWingboxTanks(w, tanks.WingboxTankSpec{
-					ID:             w.ID + "_wb",
-					EtaIn:          0.12,
-					EtaOut:         0.78,
-					FrontSparFrac:  0.18,
-					RearSparFrac:   0.66,
-					SkinAllowanceM: 0.004,
-					UsableFactor:   0.95,
-					Medium:         tanks.MediumJetA,
-					FeedPriority:   2,
-					SpanSubdivs:    10,
-					ChordSubdivs:   20,
-				})
-				if err == nil {
-					volTanks = append(volTanks, tL, tR)
-					break
-				}
-			} else {
-				tk, err := tanks.BuildWingboxTank(w, tanks.WingboxTankSpec{
-					ID:             w.ID + "_wb",
-					EtaIn:          0.12,
-					EtaOut:         0.78,
-					FrontSparFrac:  0.18,
-					RearSparFrac:   0.66,
-					SkinAllowanceM: 0.004,
-					UsableFactor:   0.95,
-					Medium:         tanks.MediumJetA,
-					FeedPriority:   2,
-					SpanSubdivs:    10,
-					ChordSubdivs:   20,
-				})
-				if err == nil {
-					volTanks = append(volTanks, tk)
-					break
-				}
-			}
-		}
-	}
-
-	if len(volTanks) == 0 {
-		refFus := model.FuselageSpec{
-			ID: "fus_ref",
-			Sections: []model.FuselageSection{
-				{StationX: 0.0, Width: 1.3, Height: 1.4, Shape: "ellipse"},
-				{StationX: 7.5, Width: 1.3, Height: 1.4, Shape: "ellipse"},
-			},
-		}
-		if aux, err := tanks.BuildFuselageConformalTank(refFus, tanks.FuselageTankSpec{
-			ID:           "fus_belly_tank",
-			XStart:       2.0,
-			XEnd:         4.2,
-			FloorZ:       -0.65,
-			CeilingZ:     -0.05,
-			UsableFactor: 0.96,
-			Medium:       tanks.MediumJetA,
-			FeedPriority: 1,
-			AxialSubdivs: 10,
-			CircSubdivs:  48,
-		}); err == nil {
-			volTanks = append(volTanks, aux)
-		}
-		refWing := model.WingSpec{
-			ID:        "wing_ref",
-			Role:      "main_wing",
-			Symmetric: true,
-			OriginCAD: math3d.Vec3{X: 3.4, Y: 0, Z: 0.1},
-			Sections: []model.WingSection{
-				{SpanY: 0.5, Chord: 1.9, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2415"}},
-				{SpanY: 5.5, Chord: 1.1, SweepRad: 18.0 * math.Pi / 180.0, Dihedral: 3.0 * math.Pi / 180.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
-			},
-		}
-		if tL, tR, err := tanks.BuildSymmetricWingboxTanks(refWing, tanks.WingboxTankSpec{
-			ID:            "wingbox_main",
-			EtaIn:         0.08,
-			EtaOut:        0.82,
-			FrontSparFrac: 0.18,
-			RearSparFrac:  0.66,
-			UsableFactor:  0.95,
-			Medium:        tanks.MediumJetA,
-			FeedPriority:  2,
-			SpanSubdivs:   10,
-			ChordSubdivs:  20,
-		}); err == nil {
-			volTanks = append(volTanks, tL, tR)
-		}
-	}
-
-	res, err := tanks.EvaluateBurnCurve(volTanks, tanks.BurnSequenceOptions{
-		Attitude:  tanks.AttitudeDeg{PitchDeg: pitchDeg, BankDeg: 0},
-		Steps:     5, // 100%, 75%, 50%, 25%, 0%
-		DryMassKg: 1450.0,
-		DryCGCAD:  math3d.Vec3{X: 3.75, Y: 0, Z: 0.05},
-	})
-	if err != nil {
-		return tanks.BurnCurveResult{}
-	}
-	return res
 }
 
 // Layout renders the Composites & Volumetric Tanks inspector and analysis panel.
@@ -545,7 +403,8 @@ func (p *CompositesPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 		func(gtx layout.Context) layout.Dimensions { return p.layoutStackEditorCard(gtx, th) },
 		func(gtx layout.Context) layout.Dimensions { return p.layoutCLTKPIsCard(gtx, th) },
 		func(gtx layout.Context) layout.Dimensions { return p.layoutPlyScheduleCard(gtx, th) },
-		func(gtx layout.Context) layout.Dimensions { return p.layoutVolumetricTanksCard(gtx, th) },
+		func(gtx layout.Context) layout.Dimensions { return p.layoutVolumetricTanksCardW8(gtx, th) },
+		func(gtx layout.Context) layout.Dimensions { return p.layoutReferenceEnvelopesCardW8(gtx, th) },
 	}
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -858,45 +717,5 @@ func (p *CompositesPanel) layoutPlyScheduleCard(gtx layout.Context, th *theme.Th
 		}
 		tgtx.Constraints.Min.Y = 0
 		return components.DataTableVirtual(tgtx, th, &p.plyTableList, headers, weights, rows)
-	})
-}
-
-func (p *CompositesPanel) layoutVolumetricTanksCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	headers := []string{"System Fill", "Volume (L)", "Fuel Mass (kg)", "Fuel X_CG (m)", "Fuel Z_CG (m)"}
-	weights := []float32{0.18, 0.20, 0.22, 0.20, 0.20}
-	rows := make([][]components.TableCell, 0, len(p.burnCache.Steps))
-	for _, st := range p.burnCache.Steps {
-		rows = append(rows, []components.TableCell{
-			{Text: fmt.Sprintf("%.0f%%", st.SystemFillFraction*100.0)},
-			{Text: fmt.Sprintf("%.1f", st.FuelVolumeLiters)},
-			{Text: fmt.Sprintf("%.1f", st.FuelMassKg)},
-			{Text: fmt.Sprintf("%.3f", st.FuelCGCAD.X)},
-			{Text: fmt.Sprintf("%+.3f", st.FuelCGCAD.Z)},
-		})
-	}
-
-	return components.Card(gtx, th, "Volumetric Conformal Fuel Burn (100% -> 0%) & Attitude Slosh", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(
-					gtx, th, "Pitch Attitude", fmt.Sprintf("%+.1f deg", p.sloshPitchDeg),
-					&p.slTankPitch, p.sloshPitchDeg, -20.0, 20.0,
-				)
-				if ev.Changed {
-					p.sloshPitchDeg = ev.Value
-					p.burnDirty = true
-				}
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(layout.Context) layout.Dimensions { return dims })
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				maxH := gtx.Dp(unit.Dp(170))
-				tgtx := gtx
-				if tgtx.Constraints.Max.Y > maxH {
-					tgtx.Constraints.Max.Y = maxH
-				}
-				tgtx.Constraints.Min.Y = 0
-				return components.DataTableVirtual(tgtx, th, &p.burnList, headers, weights, rows)
-			}),
-		)
 	})
 }

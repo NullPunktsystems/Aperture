@@ -386,6 +386,7 @@ type TelemetryStripPanel struct {
 	btnChMach   widget.Clickable
 	channel     int // 0=Nz, 1=Alpha, 2=Mach
 	chartStates [3]charts.State
+	w8          telemetryW8State
 }
 
 func (p *TelemetryStripPanel) ID() dock.PanelID { return "flight_telemetry" }
@@ -453,7 +454,24 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 	channelControls := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.w8.btnViewLive, "Live", p.w8.viewMode == 0, func() {
+					p.w8.viewMode = 0
+					p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCharts)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return components.ToolButton(gtx, th, &p.w8.btnViewW8, "Trim/3211", p.w8.viewMode == 1, func() {
+					p.w8.viewMode = 1
+					p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCharts)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &p.btnChNz, "Nz", p.channel == 0, func() {
+					p.w8.viewMode = 0
 					p.channel = 0
 					p.ctrl.MarkDirty(app.DirtyCharts)
 				})
@@ -462,6 +480,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return components.ToolButton(gtx, th, &p.btnChAlpha, "Alpha", p.channel == 1, func() {
+					p.w8.viewMode = 0
 					p.channel = 1
 					p.ctrl.MarkDirty(app.DirtyCharts)
 				})
@@ -469,6 +488,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.ToolButton(gtx, th, &p.btnChMach, "Mach", p.channel == 2, func() {
+				p.w8.viewMode = 0
 				p.channel = 2
 				p.ctrl.MarkDirty(app.DirtyCharts)
 			})
@@ -494,6 +514,9 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			return flatToolbar(gtx, th, 26, all...)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			if p.w8.viewMode == 1 {
+				return p.layoutW8TrimAndResponse(gtx, th)
+			}
 			hist := p.ctrl.TelemHistory
 			xs := make([]float64, 0, len(hist))
 			ys := make([]float64, 0, len(hist))
@@ -543,6 +566,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 type SPlanePanel struct {
 	ctrl       *app.Controller
 	chartState charts.State
+	w8         sPlaneW8State
 }
 
 func (p *SPlanePanel) ID() dock.PanelID { return "flight_splane" }
@@ -614,6 +638,9 @@ func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensi
 				[]float32{1.3, 0.85, 0.9, 0.65, 0.65, 0.55},
 				modeRows,
 			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return p.layoutDynamicModeAnimator(gtx, th)
 		}),
 	)
 }

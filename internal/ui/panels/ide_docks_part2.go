@@ -168,6 +168,7 @@ type IDEPropertyGridPanel struct {
 	// Helper to reuse PropertyInspectorPanel's editWing / setFuselage* methods
 	editHelper  *PropertyInspectorPanel
 	movingPanel *IDEStructurePanel
+	w8          idePropertyW8State
 }
 
 // NewIDEPropertyGridPanel creates the Right-hand Flyout-style parameter inspector panel.
@@ -684,6 +685,48 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	rows = append(rows, gridRow{isCat: true, catK: mbKey, title: "Built-Up Mass, CG & Packaging", exp: mbExp})
 	if mbExp {
 		for _, fn := range p.builtUpMassRows(th) {
+			rows = append(rows, gridRow{custom: fn})
+		}
+	}
+
+	// Wave 4 (#116): Component Parenting & Snap controls for selected airframe part
+	if childID, childName := p.resolveSelectedChildID(m, kind, fIdx, wIdx); childID != "" {
+		parKey := "w8_parenting_snap"
+		parExp := p.isCatExpanded(parKey, p.ctrl.Viewport.AttachSnapNodes || p.ctrl.IsExpertWorkspace())
+		rows = append(rows, gridRow{isCat: true, catK: parKey, title: "Parenting & Snap Nodes", exp: parExp})
+		if parExp {
+			for _, fn := range p.parentingSnapRows(th, m, childID, childName) {
+				rows = append(rows, gridRow{custom: fn})
+			}
+		}
+	}
+
+	// Wave 4 (#117): CompGeom Honest OML Wetted-Area & Volume Accounting
+	cgKey := "w8_compgeom_oml"
+	cgExp := p.isCatExpanded(cgKey, true)
+	rows = append(rows, gridRow{isCat: true, catK: cgKey, title: "CompGeom OML Accounting", exp: cgExp})
+	if cgExp {
+		for _, fn := range p.compGeomRows(th) {
+			rows = append(rows, gridRow{custom: fn})
+		}
+	}
+
+	// Wave 4 (#130): Parametric Karman Wing-Body Fairings
+	kfKey := "w8_karman_fairing"
+	kfExp := p.isCatExpanded(kfKey, len(p.ctrl.Wave4Fairings()) > 0 || p.ctrl.IsExpertWorkspace())
+	rows = append(rows, gridRow{isCat: true, catK: kfKey, title: "Karman Wing-Body Fairing", exp: kfExp})
+	if kfExp {
+		for _, fn := range p.karmanFairingRows(th, m) {
+			rows = append(rows, gridRow{custom: fn})
+		}
+	}
+
+	// Wave 4 (#124): Interactive L3 3D Morino Panel & Surface Cp Overlay
+	l3Key := "w8_l3_panel"
+	l3Exp := p.isCatExpanded(l3Key, p.ctrl.L3PanelSnapshot().Result != nil || p.ctrl.IsExpertWorkspace())
+	rows = append(rows, gridRow{isCat: true, catK: l3Key, title: "L3 3D Panel & Surface Cp", exp: l3Exp})
+	if l3Exp {
+		for _, fn := range p.l3PanelControlRows(th) {
 			rows = append(rows, gridRow{custom: fn})
 		}
 	}
