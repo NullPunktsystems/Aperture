@@ -329,6 +329,15 @@ func findBestPlacementOnSheet(
 	bestScore := math.Inf(1)
 	found := false
 
+	maxVerts := 0
+	for _, v := range variants {
+		if len(v.cutOuter) > maxVerts {
+			maxVerts = len(v.cutOuter)
+		}
+	}
+	candBuf := make([]math3d.Vec2, maxVerts)
+	tightObstacles := make([]int, 0, len(existing))
+
 	for _, v := range variants {
 		maxOriginX := xLimit - v.widthMM
 		maxOriginY := yLimit - v.heightMM
@@ -350,6 +359,9 @@ func findBestPlacementOnSheet(
 				continue
 			}
 			clampedX := math.Min(ox, maxOriginX)
+			if clampedX+1.35*stock.EdgeMarginMM >= bestScore {
+				break
+			}
 			for _, oy := range ys {
 				if oy > maxOriginY+1e-7 {
 					continue
@@ -358,7 +370,7 @@ func findBestPlacementOnSheet(
 				// Score favors compact left-and-bottom packing along the stock sheet.
 				score := clampedX + 1.35*clampedY
 				if score >= bestScore {
-					continue
+					break
 				}
 
 				origin := math3d.Vec2{X: clampedX, Y: clampedY}
@@ -367,7 +379,7 @@ func findBestPlacementOnSheet(
 
 				// Fast AABB clearance pre-filter before exact polygon NFP distance check.
 				aabbClear := true
-				var tightObstacles []int
+				tightObstacles = tightObstacles[:0]
 				for idx, ex := range existing {
 					if maxA.X+sp <= ex.AABBMin.X+1e-7 || ex.AABBMax.X+sp <= minA.X+1e-7 ||
 						maxA.Y+sp <= ex.AABBMin.Y+1e-7 || ex.AABBMax.Y+sp <= minA.Y+1e-7 {
@@ -385,12 +397,17 @@ func findBestPlacementOnSheet(
 					continue
 				}
 
-				candPoly := translateSlice2D(v.cutOuter, origin)
 				collision := false
-				for _, idx := range tightObstacles {
-					if PolygonsOverlapOrTooClose(candPoly, existing[idx].CutOuter, sp) {
-						collision = true
-						break
+				if len(tightObstacles) > 0 {
+					candPoly := candBuf[:len(v.cutOuter)]
+					for i, p := range v.cutOuter {
+						candPoly[i] = math3d.Vec2{X: p.X + origin.X, Y: p.Y + origin.Y}
+					}
+					for _, idx := range tightObstacles {
+						if PolygonsOverlapOrTooClose(candPoly, existing[idx].CutOuter, sp) {
+							collision = true
+							break
+						}
 					}
 				}
 				if !collision {
@@ -504,8 +521,36 @@ func PolygonsOverlapOrTooClose(polyA, polyB []math3d.Vec2, minClearanceMM float6
 	minDistSq := minClearanceMM * minClearanceMM
 	for i := range na {
 		a0, a1 := polyA[i], polyA[(i+1)%na]
+		aMinX, aMaxX := a0.X, a1.X
+		if aMinX > aMaxX {
+			aMinX, aMaxX = aMaxX, aMinX
+		}
+		if aMaxX+minClearanceMM < minB.X || maxB.X+minClearanceMM < aMinX {
+			continue
+		}
+		aMinY, aMaxY := a0.Y, a1.Y
+		if aMinY > aMaxY {
+			aMinY, aMaxY = aMaxY, aMinY
+		}
+		if aMaxY+minClearanceMM < minB.Y || maxB.Y+minClearanceMM < aMinY {
+			continue
+		}
 		for j := range nb {
 			b0, b1 := polyB[j], polyB[(j+1)%nb]
+			bMinX, bMaxX := b0.X, b1.X
+			if bMinX > bMaxX {
+				bMinX, bMaxX = bMaxX, bMinX
+			}
+			if aMaxX+minClearanceMM < bMinX || bMaxX+minClearanceMM < aMinX {
+				continue
+			}
+			bMinY, bMaxY := b0.Y, b1.Y
+			if bMinY > bMaxY {
+				bMinY, bMaxY = bMaxY, bMinY
+			}
+			if aMaxY+minClearanceMM < bMinY || bMaxY+minClearanceMM < aMinY {
+				continue
+			}
 			if segmentsIntersect2D(a0, a1, b0, b1) {
 				return true
 			}

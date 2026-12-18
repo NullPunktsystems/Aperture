@@ -1,6 +1,7 @@
 package cycles
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -556,6 +558,10 @@ func GenerateTurntableFrames(
 	total := TurntableFrameCount(norm)
 	framePaths := make([]string, 0, total)
 	var fb *swrast.Framebuffer
+	if norm.FrameRenderer == nil {
+		fb = acquireTurntableFB(norm.Width, norm.Height)
+		defer releaseTurntableFB(fb)
+	}
 
 	for i := 0; i < total; i++ {
 		if err := ctx.Err(); err != nil {
@@ -572,9 +578,6 @@ func GenerateTurntableFrames(
 				return framePaths, frameDir, fmt.Errorf("turntable frame %d: %w", i, err)
 			}
 		} else {
-			if fb == nil || fb.Width != norm.Width || fb.Height != norm.Height {
-				fb = swrast.NewFramebuffer(norm.Width, norm.Height)
-			}
 			swrast.Render(fb, sc, swrast.Options{
 				Width:       norm.Width,
 				Height:      norm.Height,
@@ -603,15 +606,75 @@ func GenerateTurntableFrames(
 	return framePaths, frameDir, nil
 }
 
+var (
+	turntableFBMu    sync.Mutex
+	turntableFBCache *swrast.Framebuffer
+
+	turntablePNGPool = &pngEncoderBufPool{}
+	turntableBufPool = sync.Pool{
+		New: func() any { return bufio.NewWriterSize(nil, 256*1024) },
+	}
+)
+
+type pngEncoderBufPool struct {
+	pool sync.Pool
+}
+
+func (p *pngEncoderBufPool) Get() *png.EncoderBuffer {
+	if v := p.pool.Get(); v != nil {
+		return v.(*png.EncoderBuffer)
+	}
+	return nil
+}
+
+func (p *pngEncoderBufPool) Put(b *png.EncoderBuffer) {
+	if b != nil {
+		p.pool.Put(b)
+	}
+}
+
+func acquireTurntableFB(w, h int) *swrast.Framebuffer {
+	turntableFBMu.Lock()
+	fb := turntableFBCache
+	if fb != nil && fb.Width == w && fb.Height == h {
+		turntableFBCache = nil
+		turntableFBMu.Unlock()
+		return fb
+	}
+	turntableFBMu.Unlock()
+	return swrast.NewFramebuffer(w, h)
+}
+
+func releaseTurntableFB(fb *swrast.Framebuffer) {
+	if fb == nil {
+		return
+	}
+	turntableFBMu.Lock()
+	turntableFBCache = fb
+	turntableFBMu.Unlock()
+}
+
 func writeFramePNG(path string, img *image.RGBA) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
-	encErr := png.Encode(f, img)
+	bw := turntableBufPool.Get().(*bufio.Writer)
+	bw.Reset(f)
+	enc := png.Encoder{
+		CompressionLevel: png.BestSpeed,
+		BufferPool:       turntablePNGPool,
+	}
+	encErr := enc.Encode(bw, img)
+	flushErr := bw.Flush()
+	bw.Reset(nil)
+	turntableBufPool.Put(bw)
 	closeErr := f.Close()
 	if encErr != nil {
 		return encErr
+	}
+	if flushErr != nil {
+		return flushErr
 	}
 	return closeErr
 }

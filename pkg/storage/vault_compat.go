@@ -341,16 +341,12 @@ func SaveProjectBundleFile(path string, proj *ProjectBundle) error {
 // LoadProjectBundleFile reads an unencrypted single-file .aperture ProjectBundle.
 // If the file is an encrypted vault, it immediately returns ErrVaultLocked.
 func LoadProjectBundleFile(path string) (*ProjectBundle, error) {
-	locked, err := IsEncryptedVaultFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if locked {
-		return nil, ErrVaultLocked
-	}
 	raw, err := vault.ReadFileBounded(path, VaultMaxFileSize)
 	if err != nil {
 		return nil, err
+	}
+	if IsEncryptedVault(raw) {
+		return nil, ErrVaultLocked
 	}
 	return UnmarshalProjectBundle(raw)
 }
