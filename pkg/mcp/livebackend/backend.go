@@ -493,7 +493,11 @@ func (lb *LiveBackend) handleAirfoilGenerate(ctx context.Context, m *model.Aircr
 
 func (lb *LiveBackend) handleProjectExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	format, _ := args["format"].(string)
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
@@ -511,7 +515,6 @@ func (lb *LiveBackend) handleProjectExport(ctx context.Context, m *model.Aircraf
 	if primaryMesh == nil {
 		primaryMesh = mesh.BuildSphereMesh(1.0, 12, 16)
 	}
-	var err error
 	switch format {
 	case "stl":
 		err = geomio.WriteSTLBinary(&buf, primaryMesh, m.Meta.Name)

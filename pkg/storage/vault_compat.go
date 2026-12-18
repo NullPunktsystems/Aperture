@@ -211,14 +211,27 @@ func MarshalProjectBundle(proj *ProjectBundle) ([]byte, error) {
 	return json.Marshal(&bundle)
 }
 
+const maxProjectBundleBytes = 64 << 20 // 64 MiB safety cap (CWE-770)
+
 // UnmarshalProjectBundle parses and validates a serialized ProjectBundle.
 func UnmarshalProjectBundle(raw []byte) (*ProjectBundle, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("storage: empty project bundle")
+	}
+	if len(raw) > maxProjectBundleBytes {
+		return nil, fmt.Errorf("storage: project bundle size %d exceeds %d byte limit", len(raw), maxProjectBundleBytes)
+	}
 	var bundle ProjectBundle
 	if err := json.Unmarshal(raw, &bundle); err != nil {
 		return nil, fmt.Errorf("storage: parse project bundle: %w", err)
 	}
 	if bundle.Schema != "" && bundle.Schema != SchemaProjectBundle {
 		return nil, fmt.Errorf("storage: unsupported project bundle schema %q", bundle.Schema)
+	}
+	if bundle.Manifest.AircraftFile != "" {
+		if _, err := resolveProjectFile(".", bundle.Manifest.AircraftFile); err != nil {
+			return nil, fmt.Errorf("storage: invalid manifest aircraft_file: %w", err)
+		}
 	}
 	if bundle.Aircraft == nil {
 		return nil, errors.New("storage: project bundle missing aircraft model")
