@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -201,7 +202,14 @@ type tri3 struct {
 	bbox    math3d.BBox3
 }
 
-func extractTriangles(pm *mesh.PanelMesh) ([]tri3, error) {
+var tri3SlicePool = sync.Pool{
+	New: func() any {
+		s := make([]tri3, 0, 512)
+		return &s
+	},
+}
+
+func extractTrianglesInto(pm *mesh.PanelMesh, dst []tri3) ([]tri3, error) {
 	if pm == nil || len(pm.Faces) == 0 || len(pm.Vertices) == 0 {
 		return nil, errors.New("controlmesh: empty or nil PanelMesh")
 	}
@@ -211,7 +219,11 @@ func extractTriangles(pm *mesh.PanelMesh) ([]tri3, error) {
 		}
 	}
 	nv := uint32(len(pm.Vertices))
-	out := make([]tri3, 0, len(pm.Faces)*2)
+	need := len(pm.Faces) * 2
+	out := dst[:0]
+	if cap(out) < need {
+		out = make([]tri3, 0, need)
+	}
 	pushTri := func(i0, i1, i2 uint32) {
 		if i0 >= nv || i1 >= nv || i2 >= nv {
 			return
@@ -257,30 +269,48 @@ func DetectClearanceCollisions(bodies []ColliderBody, opts ClearanceOptions) (Cl
 	type preppedBody struct {
 		body ColliderBody
 		tris []tri3
+		pool *[]tri3
 		aabb math3d.BBox3
 		obb  OBB3
 		ign  map[string]bool
 	}
 	prepped := make([]preppedBody, len(bodies))
+	defer func() {
+		for i := range prepped {
+			if p := prepped[i].pool; p != nil {
+				if cap(prepped[i].tris) <= 65536 {
+					*p = prepped[i].tris[:0]
+					tri3SlicePool.Put(p)
+				}
+			}
+		}
+	}()
 	for i, b := range bodies {
 		if b.ID == "" {
 			return ClearanceReport{}, fmt.Errorf("controlmesh: body at index %d has empty ID", i)
 		}
-		tris, err := extractTriangles(b.Mesh)
+		bufPtr := tri3SlicePool.Get().(*[]tri3)
+		tris, err := extractTrianglesInto(b.Mesh, *bufPtr)
 		if err != nil {
+			*bufPtr = (*bufPtr)[:0]
+			tri3SlicePool.Put(bufPtr)
 			return ClearanceReport{}, fmt.Errorf("body %q: %w", b.ID, err)
 		}
 		obb := b.OBB
 		if obb.HalfExtents.NormSq() == 0 {
 			obb = ComputeMeshOBB(b.Mesh, math3d.Vec3{X: 1}, math3d.Vec3{Y: 1})
 		}
-		ign := make(map[string]bool, len(b.IgnoreIDs))
-		for _, id := range b.IgnoreIDs {
-			ign[id] = true
+		var ign map[string]bool
+		if len(b.IgnoreIDs) > 0 {
+			ign = make(map[string]bool, len(b.IgnoreIDs))
+			for _, id := range b.IgnoreIDs {
+				ign[id] = true
+			}
 		}
 		prepped[i] = preppedBody{
 			body: b,
 			tris: tris,
+			pool: bufPtr,
 			aabb: b.Mesh.ComputeBBox(),
 			obb:  obb,
 			ign:  ign,
@@ -344,7 +374,7 @@ func sortPairs(pairs [][2]string) {
 	})
 }
 
-func aabbMinDistLowerBound(a, b math3d.BBox3) float64 {
+func aabbMinDistSqLowerBound(a, b math3d.BBox3) float64 {
 	var dx, dy, dz float64
 	if a.Max.X < b.Min.X {
 		dx = b.Min.X - a.Max.X
@@ -361,7 +391,7 @@ func aabbMinDistLowerBound(a, b math3d.BBox3) float64 {
 	} else if b.Max.Z < a.Min.Z {
 		dz = a.Min.Z - b.Max.Z
 	}
-	return math.Sqrt(dx*dx + dy*dy + dz*dz)
+	return dx*dx + dy*dy + dz*dz
 }
 
 func evaluatePairClearance(
@@ -380,86 +410,150 @@ func evaluatePairClearance(
 	bestDistSq := math.Inf(1)
 	var bestPA, bestPB math3d.Vec3
 
-	hitTriA := make(map[int]bool)
-	hitTriB := make(map[int]bool)
-	var maxTriChordPen float64
-
-	for ia, ta := range trisA {
-		// Prune triangle A against mesh B's full AABB if strictly farther than current best distance.
-		if !res.Colliding && isFinite(bestDistSq) {
-			lb := aabbMinDistLowerBound(ta.bbox, aabbB)
-			if lb*lb > bestDistSq {
-				continue
+	// Pre-seed bestDistSq with the triangles closest to the opposing AABB so
+	// subsequent AABB lower-bound pruning discards 95%+ of non-facing triangles
+	// with zero numerical drift.
+	if len(trisA) > 0 && len(trisB) > 0 {
+		seedA, minA := 0, aabbMinDistSqLowerBound(trisA[0].bbox, aabbB)
+		for ia := 1; ia < len(trisA); ia++ {
+			if d := aabbMinDistSqLowerBound(trisA[ia].bbox, aabbB); d < minA {
+				minA = d
+				seedA = ia
 			}
 		}
-		for ib, tb := range trisB {
-			if mayOverlapOBB && ta.bbox.Intersects(tb.bbox) {
-				if hit, seg, pen := triTriIntersection(ta, tb); hit {
-					res.Colliding = true
-					bestDistSq = 0
-					if seg[0].Dist(seg[1]) > 1e-7 {
-						res.HighlightSegments = append(res.HighlightSegments, seg)
-						bestPA = seg[0]
-						bestPB = seg[1]
-					} else {
-						bestPA = seg[0]
-						bestPB = seg[0]
-					}
-					if pen > maxTriChordPen {
-						maxTriChordPen = pen
-					}
-					if !hitTriA[ia] {
-						hitTriA[ia] = true
-						res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{ta.a, ta.b, ta.c})
-					}
-					if !hitTriB[ib] {
-						hitTriB[ib] = true
-						res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{tb.a, tb.b, tb.c})
-					}
+		seedB, minB := 0, aabbMinDistSqLowerBound(trisB[0].bbox, aabbA)
+		for ib := 1; ib < len(trisB); ib++ {
+			if d := aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA); d < minB {
+				minB = d
+				seedB = ib
+			}
+		}
+		bestPA, bestPB, bestDistSq = closestPointsTriTri(trisA[seedA], trisB[seedB])
+	}
+
+	if !mayOverlapOBB {
+		// Fast exact clearance path when OBBs are strictly separated:
+		// filter candidate triangles against the opposing AABB before the nested loop.
+		candB := make([]int, 0, 32)
+		for ib := range trisB {
+			if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) < bestDistSq {
+				candB = append(candB, ib)
+			}
+		}
+		for ia := range trisA {
+			ta := trisA[ia]
+			if aabbMinDistSqLowerBound(ta.bbox, aabbB) >= bestDistSq {
+				continue
+			}
+			for _, ib := range candB {
+				tb := trisB[ib]
+				if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
 					continue
 				}
+				pa, pb, dSq := closestPointsTriTri(ta, tb)
+				if dSq < bestDistSq {
+					bestDistSq = dSq
+					bestPA = pa
+					bestPB = pb
+				}
 			}
-			if res.Colliding {
+		}
+	} else {
+		var hitTriA map[int]bool
+		var hitTriB map[int]bool
+		var maxTriChordPen float64
+
+		// Any triangle in B whose AABB is strictly farther from aabbA than bestDistSq
+		// cannot intersect any triangle in A (distance > 0) and cannot improve bestDistSq.
+		candB := make([]int, 0, 32)
+		for ib := range trisB {
+			if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) <= bestDistSq {
+				candB = append(candB, ib)
+			}
+		}
+
+		for ia := range trisA {
+			ta := trisA[ia]
+			if !res.Colliding && isFinite(bestDistSq) {
+				if aabbMinDistSqLowerBound(ta.bbox, aabbB) > bestDistSq {
+					continue
+				}
+			} else if res.Colliding && !ta.bbox.Intersects(aabbB) {
 				continue
 			}
-			lb := aabbMinDistLowerBound(ta.bbox, tb.bbox)
-			if lb*lb >= bestDistSq {
-				continue
+			for _, ib := range candB {
+				tb := trisB[ib]
+				if ta.bbox.Intersects(tb.bbox) {
+					if hit, seg, pen := triTriIntersection(ta, tb); hit {
+						res.Colliding = true
+						bestDistSq = 0
+						if seg[0].Dist(seg[1]) > 1e-7 {
+							res.HighlightSegments = append(res.HighlightSegments, seg)
+							bestPA = seg[0]
+							bestPB = seg[1]
+						} else {
+							bestPA = seg[0]
+							bestPB = seg[0]
+						}
+						if pen > maxTriChordPen {
+							maxTriChordPen = pen
+						}
+						if hitTriA == nil {
+							hitTriA = make(map[int]bool)
+							hitTriB = make(map[int]bool)
+						}
+						if !hitTriA[ia] {
+							hitTriA[ia] = true
+							res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{ta.a, ta.b, ta.c})
+						}
+						if !hitTriB[ib] {
+							hitTriB[ib] = true
+							res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{tb.a, tb.b, tb.c})
+						}
+						continue
+					}
+				}
+				if res.Colliding {
+					continue
+				}
+				if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
+					continue
+				}
+				pa, pb, dSq := closestPointsTriTri(ta, tb)
+				if dSq < bestDistSq {
+					bestDistSq = dSq
+					bestPA = pa
+					bestPB = pb
+				}
 			}
-			pa, pb, dSq := closestPointsTriTri(ta, tb)
-			if dSq < bestDistSq {
-				bestDistSq = dSq
-				bestPA = pa
-				bestPB = pb
+		}
+
+		// Check complete containment (one closed mesh wholly inside the other) and
+		// measure signed vertex penetration depth when colliding.
+		if !res.Colliding {
+			if pointInsideClosedMesh(bodyA.Mesh.Vertices[0], trisB) || pointInsideClosedMesh(bodyB.Mesh.Vertices[0], trisA) {
+				res.Colliding = true
 			}
 		}
-	}
 
-	// Check complete containment (one closed mesh wholly inside the other) and
-	// measure signed vertex penetration depth when colliding.
-	if !res.Colliding && mayOverlapOBB {
-		if pointInsideClosedMesh(bodyA.Mesh.Vertices[0], trisB) || pointInsideClosedMesh(bodyB.Mesh.Vertices[0], trisA) {
-			res.Colliding = true
+		if res.Colliding {
+			pen := maxVertexPenetrationDepth(bodyA.Mesh.Vertices, trisB)
+			if penB := maxVertexPenetrationDepth(bodyB.Mesh.Vertices, trisA); penB > pen {
+				pen = penB
+			}
+			if maxTriChordPen > pen {
+				pen = maxTriChordPen
+			}
+			if pen < 1e-6 {
+				pen = 1e-6
+			}
+			res.SurfaceDistanceM = 0
+			res.PenetrationDepthM = pen
+			res.ClearanceM = -pen
+			res.ClosestA = bestPA
+			res.ClosestB = bestPB
+			return res
 		}
-	}
-
-	if res.Colliding {
-		pen := maxVertexPenetrationDepth(bodyA.Mesh.Vertices, trisB)
-		if penB := maxVertexPenetrationDepth(bodyB.Mesh.Vertices, trisA); penB > pen {
-			pen = penB
-		}
-		if maxTriChordPen > pen {
-			pen = maxTriChordPen
-		}
-		if pen < 1e-6 {
-			pen = 1e-6
-		}
-		res.SurfaceDistanceM = 0
-		res.PenetrationDepthM = pen
-		res.ClearanceM = -pen
-		res.ClosestA = bestPA
-		res.ClosestB = bestPB
-		return res
 	}
 
 	dist := math.Sqrt(math.Max(0, bestDistSq))

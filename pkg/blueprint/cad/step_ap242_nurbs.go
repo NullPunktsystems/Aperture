@@ -490,12 +490,7 @@ func appendNURBSSurfacesToSTEP(baseSTEP []byte, modelID string, patches []cadexp
 		return nil, fmt.Errorf("cad: malformed base STEP AP242 trailer")
 	}
 
-	maxID := 100
-	for _, m := range reSTEPEntityID.FindAllSubmatch(baseSTEP, -1) {
-		if id, err := strconv.Atoi(string(m[1])); err == nil && id > maxID {
-			maxID = id
-		}
-	}
+	maxID := maxSTEPEntityID(baseSTEP)
 	geomCtxID := extractFirstID(reSTEPGeomCtx, baseSTEP)
 	rootShapeID := extractFirstID(reSTEPRootShp, baseSTEP)
 	worldAxisID := extractFirstID(reSTEPWorldAx, baseSTEP)
@@ -508,7 +503,8 @@ func appendNURBSSurfacesToSTEP(baseSTEP []byte, modelID string, patches []cadexp
 	}
 
 	var buf bytes.Buffer
-	var surfModels []int
+	buf.Grow(len(patches) * 8192)
+	surfModels := make([]int, 0, len(patches))
 
 	for pi, patch := range patches {
 		if len(patch.ControlPoints) != 2 || len(patch.ControlPoints[0]) < 4 || len(patch.ControlPoints[0]) != len(patch.ControlPoints[1]) {
@@ -631,6 +627,32 @@ func emitSTEPLineEdge(buf *bytes.Buffer, alloc func() int, vStart, vEnd, ptStart
 	edgeID := alloc()
 	fmt.Fprintf(buf, "#%d=EDGE_CURVE('',#%d,#%d,#%d,.T.);\n", edgeID, vStart, vEnd, lineID)
 	return edgeID
+}
+
+func maxSTEPEntityID(data []byte) int {
+	maxID := 100
+	n := len(data)
+	for i := 0; i < n; i++ {
+		if data[i] != '#' {
+			continue
+		}
+		if i > 0 && data[i-1] != '\n' {
+			continue
+		}
+		j := i + 1
+		val := 0
+		digits := 0
+		for j < n && data[j] >= '0' && data[j] <= '9' {
+			val = val*10 + int(data[j]-'0')
+			j++
+			digits++
+		}
+		if digits > 0 && j < n && data[j] == '=' && val > maxID {
+			maxID = val
+		}
+		i = j
+	}
+	return maxID
 }
 
 func extractFirstID(re *regexp.Regexp, data []byte) int {

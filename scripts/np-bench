@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Unified Aperture benchmark harness.
 
-Discovers and runs Aperture Go benchmark suites (viewport, scene, aero),
-captures structured JSON + raw go test output, and compares Before vs. After
-snapshots with geometric mean speedup and >=2.0x target status.
+Discovers and runs Aperture Go benchmark suites (viewport, scene, aero, system,
+io, solvers, ai_mcp), optional soak/leak tests (--soak), captures structured
+JSON + raw go test output (including custom b.ReportMetric percentiles, RSS,
+VRAM, GC pauses, and CPU %), and compares Before vs. After snapshots with
+geometric mean speedup and >=2.0x target status.
 """
 
 from __future__ import annotations
@@ -25,9 +27,22 @@ SUITES: dict[str, list[tuple[str, str]]] = {
         ("./internal/ui/panels", "^BenchmarkViewport"),
     ],
     "scene": [
-        ("./pkg/render/scene", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
-        ("./pkg/geom/component", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
-        ("./pkg/geom/mesh", "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)"),
+        (
+            "./pkg/render/scene",
+            "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh|MultiPart|HighRes)",
+        ),
+        (
+            "./pkg/geom/component",
+            "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)",
+        ),
+        (
+            "./pkg/geom/mesh",
+            "^Benchmark(Build|Rebuild|Scene|Evaluate|Recalc|Extract|Normal|Edge|Mesh)",
+        ),
+        (
+            "./pkg/geom/controlmesh",
+            "^Benchmark(Kinematics|LiveDrag|Deflect|ControlMesh|CLT)",
+        ),
         ("./internal/ui/app", "^Benchmark(Build|Rebuild|Scene)"),
     ],
     "aero": [
@@ -36,19 +51,76 @@ SUITES: dict[str, list[tuple[str, str]]] = {
         ("./pkg/aero/l3", "^Benchmark(VLM|Aero|L3|Morino|Polar|Evaluate|Run|Live|Async)"),
         ("./internal/ui/app", "^Benchmark(VLM|Aero|L3|Morino|Polar|Live|Async)"),
     ],
+    "system": [
+        ("./internal/ui/app", "^Benchmark(IdleCPU|RSSFootprint|GCPause|System)"),
+    ],
+    "io": [
+        ("./cmd/aperture", "^BenchmarkColdStart"),
+        ("./pkg/blueprint/cad", "^BenchmarkExport"),
+        ("./pkg/storage", "^BenchmarkProject(Save|Load|RoundTrip)"),
+        ("./internal/ui/app", "^BenchmarkUndoRedo"),
+    ],
+    "solvers": [
+        ("./pkg/flight/sim6dof", "^BenchmarkSim6DOF"),
+        ("./pkg/aero", "^BenchmarkWave56"),
+        ("./pkg/evo", "^Benchmark(Evo|MAPElites|MonteCarlo)"),
+        ("./pkg/render/cycles", "^BenchmarkCycles"),
+    ],
+    "ai_mcp": [
+        ("./internal/ui/app", "^BenchmarkIntentBarE2E"),
+        ("./pkg/mcp", "^BenchmarkCodeMode"),
+    ],
 }
 
-BENCH_RE = re.compile(
-    r"^(Benchmark\S+?)(?:-\d+)?\s+(\d+)\s+([\d.]+)\s+ns/op"
-    r"(?:\s+([\d.]+)\s+B/op)?"
-    r"(?:\s+([\d.]+)\s+allocs/op)?"
+CUSTOM_METRIC_KEYS = (
+    "p50_ms",
+    "p95_ms",
+    "p99_ms",
+    "rss_mb",
+    "hwm_mb",
+    "heap_mb",
+    "sys_mb",
+    "cpu_pct",
+    "gc_p95_ms",
+    "gc_p99_ms",
+    "goroutines",
+    "fps",
+    "vram_mb",
+    "evals_s",
+    "frame_ms",
+    "aero_ms",
+    "vulkan_ms",
+    "ui_submit_p99_ms",
+    "tris",
 )
-BENCH_HEAD_RE = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s+")
-BENCH_TAIL_RE = re.compile(
-    r"^\s*(\d+)\s+([\d.]+)\s+ns/op"
-    r"(?:\s+([\d.]+)\s+B/op)?"
-    r"(?:\s+([\d.]+)\s+allocs/op)?"
-)
+
+BENCH_HEADER_RE = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s+(\d+)\s+(.+)$")
+BENCH_HEAD_RE = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s*$")
+BENCH_TAIL_RE = re.compile(r"^\s*(\d+)\s+(.+)$")
+METRIC_PAIR_RE = re.compile(r"([\d.]+)\s+([^\s]+)")
+SOAK_METRIC_RE = re.compile(r"SOAK_METRICS:\s+(\{.*\})")
+
+
+def _record_metrics(name: str, rest: str, samples: dict[str, dict[str, list[float]]]) -> bool:
+    pairs = METRIC_PAIR_RE.findall(rest)
+    if not pairs:
+        return False
+    metrics_map: dict[str, float] = {}
+    for val_str, unit in pairs:
+        try:
+            metrics_map[unit] = float(val_str)
+        except ValueError:
+            continue
+    if "ns/op" not in metrics_map:
+        return False
+    entry = samples.setdefault(name, {"ns": [], "bytes": [], "allocs": []})
+    entry["ns"].append(metrics_map["ns/op"])
+    entry["bytes"].append(metrics_map.get("B/op", 0.0))
+    entry["allocs"].append(metrics_map.get("allocs/op", 0.0))
+    for key in CUSTOM_METRIC_KEYS:
+        if key in metrics_map:
+            entry.setdefault(key, []).append(metrics_map[key])
+    return True
 
 
 def parse_bench_output(text: str, samples: dict[str, dict[str, list[float]]]) -> None:
@@ -57,17 +129,14 @@ def parse_bench_output(text: str, samples: dict[str, dict[str, list[float]]]) ->
         line = raw_line.strip()
         if not line:
             continue
-        m = BENCH_RE.match(line)
-        if m:
+        if "WARNING: radv" in line:
+            prefix = line.split("WARNING: radv", 1)[0].strip()
+            if not prefix:
+                continue
+            line = prefix
+        m = BENCH_HEADER_RE.match(line)
+        if m and _record_metrics(m.group(1), m.group(3), samples):
             pending_name = None
-            name = m.group(1)
-            ns = float(m.group(3))
-            b_op = float(m.group(4)) if m.group(4) is not None else 0.0
-            allocs = float(m.group(5)) if m.group(5) is not None else 0.0
-            entry = samples.setdefault(name, {"ns": [], "bytes": [], "allocs": []})
-            entry["ns"].append(ns)
-            entry["bytes"].append(b_op)
-            entry["allocs"].append(allocs)
             continue
         hm = BENCH_HEAD_RE.match(line)
         if hm and "ns/op" not in line and not line.startswith("--- "):
@@ -75,14 +144,7 @@ def parse_bench_output(text: str, samples: dict[str, dict[str, list[float]]]) ->
             continue
         if pending_name is not None:
             tm = BENCH_TAIL_RE.match(line)
-            if tm:
-                ns = float(tm.group(2))
-                b_op = float(tm.group(3)) if tm.group(3) is not None else 0.0
-                allocs = float(tm.group(4)) if tm.group(4) is not None else 0.0
-                entry = samples.setdefault(pending_name, {"ns": [], "bytes": [], "allocs": []})
-                entry["ns"].append(ns)
-                entry["bytes"].append(b_op)
-                entry["allocs"].append(allocs)
+            if tm and _record_metrics(pending_name, tm.group(2), samples):
                 pending_name = None
 
 
@@ -98,6 +160,39 @@ def package_exists(root: Path, pkg: str) -> bool:
     return any(p.glob("*_test.go"))
 
 
+def run_soak_test(root: Path, use_nix: bool) -> dict[str, Any]:
+    env = os.environ.copy()
+    env["GOWORK"] = "off"
+    go_cmd = ["go", "test", "-v", "-count=1", "-run=^TestSoakLeak", "./internal/ui/app"]
+    cmd = ["nix", "develop", "--command", *go_cmd] if use_nix else go_cmd
+    print("=== soak pkg=./internal/ui/app run=^TestSoakLeak ===", file=sys.stderr, flush=True)
+    proc = subprocess.run(
+        cmd,
+        cwd=str(root),
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    sys.stdout.write(proc.stdout)
+    sys.stdout.flush()
+    if proc.returncode != 0:
+        if proc.stderr:
+            sys.stderr.write(proc.stderr)
+            sys.stderr.flush()
+        raise SystemExit(proc.returncode)
+
+    soak_metrics: dict[str, Any] = {"passed": True}
+    for line in proc.stdout.splitlines():
+        m = SOAK_METRIC_RE.search(line)
+        if m:
+            try:
+                soak_metrics.update(json.loads(m.group(1)))
+            except json.JSONDecodeError:
+                pass
+    return soak_metrics
+
+
 def run_suite(
     root: Path,
     suite_names: list[str],
@@ -105,6 +200,7 @@ def run_suite(
     benchtime: str,
     use_nix: bool,
     raw_out: Path | None,
+    run_soak: bool = False,
 ) -> dict[str, Any]:
     samples: dict[str, dict[str, list[float]]] = {}
     raw_chunks: list[str] = []
@@ -119,6 +215,7 @@ def run_suite(
             go_cmd = [
                 "go",
                 "test",
+                "-timeout=20m",
                 "-run=^$",
                 f"-bench={pattern}",
                 "-benchmem",
@@ -157,13 +254,18 @@ def run_suite(
     benchmarks: dict[str, dict[str, Any]] = {}
     for name, vals in sorted(samples.items()):
         med_ns = statistics.median(vals["ns"])
-        benchmarks[name] = {
+        entry: dict[str, Any] = {
             "ns_per_op": med_ns,
             "ms_per_op": med_ns / 1e6,
             "bytes_per_op": statistics.median(vals["bytes"]),
             "allocs_per_op": statistics.median(vals["allocs"]),
             "samples_ns": vals["ns"],
         }
+        for key in CUSTOM_METRIC_KEYS:
+            cvals = vals.get(key)
+            if cvals:
+                entry[key] = statistics.median(cvals)
+        benchmarks[name] = entry
 
     git_sha = ""
     git_proc = subprocess.run(
@@ -175,13 +277,16 @@ def run_suite(
     if git_proc.returncode == 0:
         git_sha = git_proc.stdout.strip()
 
-    return {
+    payload: dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "git_sha": git_sha,
         "suites": suite_names,
         "count": count,
         "benchmarks": benchmarks,
     }
+    if run_soak:
+        payload["soak"] = run_soak_test(root, use_nix)
+    return payload
 
 
 def fmt_ns(ns: float) -> str:
@@ -201,6 +306,13 @@ def fmt_ms(ns: float) -> str:
     return f"{ms:.6f}"
 
 
+def fmt_opt(d: dict[str, Any], key: str, digits: int = 2) -> str:
+    val = d.get(key)
+    if val is None:
+        return "-"
+    return f"{float(val):.{digits}f}"
+
+
 def compare_reports(before_path: Path, after_path: Path) -> str:
     before = json.loads(before_path.read_text(encoding="utf-8"))
     after = json.loads(after_path.read_text(encoding="utf-8"))
@@ -208,10 +320,29 @@ def compare_reports(before_path: Path, after_path: Path) -> str:
     a_map = after.get("benchmarks", {})
 
     names = sorted(set(b_map.keys()) | set(a_map.keys()))
-    lines = [
-        "| Benchmark | Before ns/op | After ns/op | Before ms/op | After ms/op | Speedup | Before B/op | After B/op | Before allocs | After allocs | >=2.0x |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |",
-    ]
+    has_pcts = any(
+        any(k in entry for k in ("p50_ms", "p95_ms", "p99_ms"))
+        for m in (b_map, a_map)
+        for entry in m.values()
+    )
+    has_sys = any(
+        any(k in entry for k in ("rss_mb", "heap_mb", "cpu_pct", "gc_p99_ms", "goroutines", "fps", "vram_mb", "evals_s"))
+        for m in (b_map, a_map)
+        for entry in m.values()
+    )
+
+    header = "| Benchmark | Before ns/op | After ns/op | Before ms/op | After ms/op | Speedup | Before B/op | After B/op | Before allocs | After allocs"
+    sep = "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---:"
+    if has_pcts:
+        header += " | After P50/P95/P99 (ms)"
+        sep += " | ---: "
+    if has_sys:
+        header += " | RSS (MB) | Heap (MB) | CPU % | GC P99 (ms) | Goro"
+        sep += " | ---: | ---: | ---: | ---: | ---:"
+    header += " | >=2.0x |"
+    sep += " | :---: |"
+
+    lines = [header, sep]
     speedups: list[float] = []
     for name in names:
         b = b_map.get(name)
@@ -224,11 +355,26 @@ def compare_reports(before_path: Path, after_path: Path) -> str:
         if math.isfinite(spd) and spd > 0:
             speedups.append(spd)
         hit = "PASS" if spd >= 2.0 else "MISS"
-        lines.append(
+        row = (
             f"| `{name}` | {fmt_ns(b_ns)} | {fmt_ns(a_ns)} | {fmt_ms(b_ns)} | {fmt_ms(a_ns)} "
             f"| **{spd:.2f}x** | {b['bytes_per_op']:,.0f} | {a['bytes_per_op']:,.0f} "
-            f"| {b['allocs_per_op']:,.0f} | {a['allocs_per_op']:,.0f} | {hit} |"
+            f"| {b['allocs_per_op']:,.0f} | {a['allocs_per_op']:,.0f}"
         )
+        if has_pcts:
+            if "p50_ms" in a:
+                row += f" | {float(a['p50_ms']):.2f} / {float(a.get('p95_ms', 0.0)):.2f} / {float(a.get('p99_ms', 0.0)):.2f}"
+            else:
+                row += " | -"
+        if has_sys:
+            row += (
+                f" | {fmt_opt(a, 'rss_mb', 1)}"
+                f" | {fmt_opt(a, 'heap_mb', 1)}"
+                f" | {fmt_opt(a, 'cpu_pct', 2)}"
+                f" | {fmt_opt(a, 'gc_p99_ms', 3)}"
+                f" | {fmt_opt(a, 'goroutines', 0)}"
+            )
+        row += f" | {hit} |"
+        lines.append(row)
 
     geomean = math.exp(sum(math.log(s) for s in speedups) / len(speedups)) if speedups else 0.0
     lines.append("")
@@ -240,7 +386,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Unified Aperture Go benchmark harness")
     parser.add_argument(
         "--suite",
-        choices=["all", "viewport", "scene", "aero"],
+        choices=["all", "viewport", "scene", "aero", "system", "io", "solvers", "ai_mcp"],
         default="all",
         help="Benchmark suite to run (default: all)",
     )
@@ -248,10 +394,23 @@ def main() -> None:
     parser.add_argument("--benchtime", type=str, default="", help="Optional -benchtime value (e.g. 500ms)")
     parser.add_argument("--out", type=Path, default=None, help="Write structured JSON results to path")
     parser.add_argument("--raw-out", type=Path, default=None, help="Write raw go test output to path")
+    parser.add_argument("--md-out", type=Path, default=None, help="Write Markdown comparison table to path")
+    parser.add_argument(
+        "--soak",
+        action="store_true",
+        help="Also run TestSoakLeak stability/leak suite in ./internal/ui/app",
+    )
     parser.add_argument(
         "--no-nix",
         action="store_true",
         help="Invoke go directly instead of wrapping with nix develop --command",
+    )
+    parser.add_argument(
+        "--parse-raw",
+        nargs="+",
+        type=Path,
+        default=None,
+        help="Parse one or more existing raw go test output files into --out JSON",
     )
     parser.add_argument(
         "--compare",
@@ -262,9 +421,46 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    if args.parse_raw:
+        samples: dict[str, dict[str, list[float]]] = {}
+        for raw_path in args.parse_raw:
+            parse_bench_output(raw_path.read_text(encoding="utf-8"), samples)
+        benchmarks: dict[str, dict[str, Any]] = {}
+        for name, vals in sorted(samples.items()):
+            med_ns = statistics.median(vals["ns"])
+            entry: dict[str, Any] = {
+                "ns_per_op": med_ns,
+                "ms_per_op": med_ns / 1e6,
+                "bytes_per_op": statistics.median(vals["bytes"]),
+                "allocs_per_op": statistics.median(vals["allocs"]),
+                "samples_ns": vals["ns"],
+            }
+            for key in CUSTOM_METRIC_KEYS:
+                cvals = vals.get(key)
+                if cvals:
+                    entry[key] = statistics.median(cvals)
+            benchmarks[name] = entry
+        payload: dict[str, Any] = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "git_sha": "parsed-raw",
+            "suites": ["all"],
+            "count": args.count,
+            "benchmarks": benchmarks,
+        }
+        out_text = json.dumps(payload, indent=2) + "\n"
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(out_text, encoding="utf-8")
+        else:
+            sys.stdout.write(out_text)
+        return
+
     if args.compare:
         md = compare_reports(Path(args.compare[0]), Path(args.compare[1]))
         sys.stdout.write(md)
+        if args.md_out is not None:
+            args.md_out.parent.mkdir(parents=True, exist_ok=True)
+            args.md_out.write_text(md, encoding="utf-8")
         return
 
     suite_names = list(SUITES.keys()) if args.suite == "all" else [args.suite]
@@ -275,6 +471,7 @@ def main() -> None:
         benchtime=args.benchtime,
         use_nix=not args.no_nix,
         raw_out=args.raw_out,
+        run_soak=args.soak,
     )
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

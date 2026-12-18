@@ -377,13 +377,6 @@ func (r *DnDRouter) workerLoop() {
 		}
 		r.mu.Unlock()
 
-		if r.handlers.OnDropDone != nil {
-			r.handlers.OnDropDone(drop, err)
-		}
-		if r.handlers.OnInvalidate != nil {
-			r.handlers.OnInvalidate()
-		}
-
 		switch {
 		case errors.Is(err, context.Canceled):
 			r.canceled.Add(1)
@@ -391,6 +384,13 @@ func (r *DnDRouter) workerLoop() {
 			r.rejected.Add(1)
 		default:
 			r.completed.Add(1)
+		}
+
+		if r.handlers.OnDropDone != nil {
+			r.handlers.OnDropDone(drop, err)
+		}
+		if r.handlers.OnInvalidate != nil {
+			r.handlers.OnInvalidate()
 		}
 	}
 }

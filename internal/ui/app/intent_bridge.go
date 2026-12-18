@@ -64,6 +64,14 @@ type IntentBridge struct {
 	pendingBefore *model.AircraftModel
 	pendingAfter  *model.AircraftModel
 	applied       bool
+
+	// workerMu serializes off-UI-thread intent runs so the compiled codemode
+	// Registry and reusable aero.IntentRunner are built once per AeroModel
+	// instead of reflecting/allocating schemas on every prompt submit.
+	workerMu      sync.Mutex
+	cachedModel   *gjneural.AeroModel
+	cachedSandbox *intentSandbox
+	cachedRunner  *aero.IntentRunner
 }
 
 var intentBridges sync.Map // map[*Controller]*IntentBridge
@@ -469,35 +477,49 @@ func (b *IntentBridge) runIntentWorker(
 	if err != nil {
 		return nil, nil, fmt.Errorf("clone sandbox model: %w", err)
 	}
-	sb := newIntentSandbox(workModel, baseState)
-	reg, err := sb.buildRegistry()
-	if err != nil {
-		return nil, nil, fmt.Errorf("build intent tool registry: %w", err)
-	}
-	_ = aero.RegisterAeroTools(reg, aeroModel)
 
-	runner, err := aero.NewIntentRunner(aero.IntentRunnerConfig{
-		Model:               aeroModel,
-		Registry:            reg,
-		IntentID:            apneural.ApertureIntentID,
-		Observer:            sb.observe,
-		Snapshotter:         sb,
-		MinIntentConfidence: 0.25,
-		MaxIntentOODRatio:   2.5,
-		Guard: aero.GuardConfig{
-			MinConfidence:       0.25,
-			MaxOODRatio:         2.5,
-			MaxSteps:            4,
-			FallbackInspectTool: "aircraft.inspect",
-		},
-		Telemetry: apertureIntentTelemetrySpec(),
-		Done: func(_ []float64, tr *aero.StepTrace) bool {
-			return tr != nil && (tr.Abstained || (tr.Executed && tr.Step >= 2))
-		},
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("new intent runner: %w", err)
+	b.workerMu.Lock()
+	defer b.workerMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
 	}
+
+	if b.cachedRunner == nil || b.cachedModel != aeroModel {
+		sb := newIntentSandbox(nil, nil)
+		reg, err := sb.buildRegistry()
+		if err != nil {
+			return nil, nil, fmt.Errorf("build intent tool registry: %w", err)
+		}
+		_ = aero.RegisterAeroTools(reg, aeroModel)
+
+		runner, err := aero.NewIntentRunner(aero.IntentRunnerConfig{
+			Model:               aeroModel,
+			Registry:            reg,
+			IntentID:            apneural.ApertureIntentID,
+			Observer:            sb.observe,
+			Snapshotter:         sb,
+			MinIntentConfidence: 0.25,
+			MaxIntentOODRatio:   2.5,
+			Guard: aero.GuardConfig{
+				MinConfidence:       0.25,
+				MaxOODRatio:         2.5,
+				MaxSteps:            4,
+				FallbackInspectTool: "aircraft.inspect",
+			},
+			Telemetry: apertureIntentTelemetrySpec(),
+			Done: func(_ []float64, tr *aero.StepTrace) bool {
+				return tr != nil && (tr.Abstained || (tr.Executed && tr.Step >= 2))
+			},
+		})
+		if err != nil {
+			return nil, nil, fmt.Errorf("new intent runner: %w", err)
+		}
+		b.cachedModel = aeroModel
+		b.cachedSandbox = sb
+		b.cachedRunner = runner
+	}
+
+	b.cachedSandbox.reset(workModel, beforeModel, baseState)
 
 	opts := codemode.CallOptions{
 		GateChecker: func(_ context.Context, _ string) error {
@@ -505,14 +527,15 @@ func (b *IntentBridge) runIntentWorker(
 		},
 	}
 
-	card, err := runner.RunIntent(ctx, prompt, opts)
+	card, err := b.cachedRunner.RunIntent(ctx, prompt, opts)
+	afterModel := b.cachedSandbox.detachModel()
 	if err != nil {
 		return card, nil, err
 	}
 	if card == nil || card.Abstained {
 		return card, nil, nil
 	}
-	return card, sb.model, nil
+	return card, afterModel, nil
 }
 
 func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 {
@@ -581,20 +604,45 @@ func apertureIntentTelemetrySpec() aero.TelemetrySpec {
 }
 
 type intentSandbox struct {
-	mu    sync.Mutex
-	model *model.AircraftModel
-	state []float64
+	mu          sync.Mutex
+	model       *model.AircraftModel
+	beforeModel *model.AircraftModel
+	state       []float64
+	beforeState [intentStateDim]float64
 }
 
 type sandboxSnapshot struct {
 	model *model.AircraftModel
-	state []float64
+	state [intentStateDim]float64
 }
 
 func newIntentSandbox(m *model.AircraftModel, baseState []float64) *intentSandbox {
 	st := make([]float64, intentStateDim)
 	copy(st, baseState)
-	return &intentSandbox{model: m, state: st}
+	sb := &intentSandbox{model: m, state: st}
+	copy(sb.beforeState[:], baseState)
+	return sb
+}
+
+func (s *intentSandbox) reset(work, before *model.AircraftModel, baseState []float64) {
+	s.mu.Lock()
+	s.model = work
+	s.beforeModel = before
+	if len(s.state) != intentStateDim {
+		s.state = make([]float64, intentStateDim)
+	}
+	copy(s.state, baseState)
+	copy(s.beforeState[:], baseState)
+	s.mu.Unlock()
+}
+
+func (s *intentSandbox) detachModel() *model.AircraftModel {
+	s.mu.Lock()
+	m := s.model
+	s.model = nil
+	s.beforeModel = nil
+	s.mu.Unlock()
+	return m
 }
 
 func (s *intentSandbox) observe(_ context.Context, _ *codemode.Registry, _ codemode.CallOptions) ([]float64, error) {
@@ -608,12 +656,15 @@ func (s *intentSandbox) observe(_ context.Context, _ *codemode.Registry, _ codem
 func (s *intentSandbox) Capture(_ context.Context) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.beforeModel != nil {
+		return sandboxSnapshot{model: s.beforeModel, state: s.beforeState}, nil
+	}
 	cp, err := s.model.Clone()
 	if err != nil {
 		return nil, err
 	}
-	st := make([]float64, len(s.state))
-	copy(st, s.state)
+	var st [intentStateDim]float64
+	copy(st[:], s.state)
 	return sandboxSnapshot{model: cp, state: st}, nil
 }
 
@@ -628,8 +679,10 @@ func (s *intentSandbox) Restore(_ context.Context, raw any) error {
 	}
 	s.mu.Lock()
 	s.model = cp
-	s.state = make([]float64, len(snap.state))
-	copy(s.state, snap.state)
+	if len(s.state) != intentStateDim {
+		s.state = make([]float64, intentStateDim)
+	}
+	copy(s.state, snap.state[:])
 	s.mu.Unlock()
 	return nil
 }
