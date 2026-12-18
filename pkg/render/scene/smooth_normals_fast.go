@@ -5,6 +5,8 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 const defaultSmoothCreaseAngleDeg = 28.0
@@ -39,6 +41,13 @@ type fastQuantizedTriKeys struct {
 	valid      bool
 }
 
+type fastSmoothSlot3D struct {
+	x       int32
+	y       int32
+	z       int32
+	idPlus1 uint32
+}
+
 type smoothNormalsScratch struct {
 	tris      []fastTriNormalData
 	qkeys     []fastQuantizedTriKeys
@@ -46,6 +55,7 @@ type smoothNormalsScratch struct {
 	next      []int32
 	head      []int32
 	slots     []fastSmoothSlot
+	slots3D   []fastSmoothSlot3D
 	seenVert  []bool
 	gen       uint32
 }
@@ -140,6 +150,48 @@ func (s *smoothNormalsScratch) growTable() {
 	s.slots = newSlots
 }
 
+func (s *smoothNormalsScratch) resetTable3D(estVerts int) {
+	size := 64
+	need := estVerts * 2
+	for size < need {
+		size <<= 1
+	}
+	if cap(s.slots3D) < size {
+		s.slots3D = make([]fastSmoothSlot3D, size)
+	} else {
+		s.slots3D = s.slots3D[:size]
+		clear(s.slots3D)
+	}
+	if cap(s.head) < estVerts {
+		s.head = make([]int32, 0, estVerts)
+	} else {
+		s.head = s.head[:0]
+	}
+}
+
+func (s *smoothNormalsScratch) growTable3D() {
+	old := s.slots3D
+	newSlots := make([]fastSmoothSlot3D, len(old)*2)
+	mask := uint32(len(newSlots) - 1)
+	for i := range old {
+		if old[i].idPlus1 == 0 {
+			continue
+		}
+		h := uint32(old[i].x) * 0x85ebca6b
+		h = (h << 13) | (h >> 19)
+		h ^= uint32(old[i].y) * 0xc2b2ae35
+		h = (h << 15) | (h >> 17)
+		h ^= uint32(old[i].z) * 0x27d4eb2f
+		h ^= h >> 16
+		p := h & mask
+		for newSlots[p].idPlus1 != 0 {
+			p = (p + 1) & mask
+		}
+		newSlots[p] = old[i]
+	}
+	s.slots3D = newSlots
+}
+
 func (s *smoothNormalsScratch) internHashed(k fastSmoothVertKey, h uint32) uint32 {
 	slots := s.slots
 	gen := s.gen
@@ -183,6 +235,14 @@ func recalcSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 }
 
 func recalcSmoothNormalsFastSerial(m *MeshBuffer, creaseAngleDeg float64) {
+	recalcSmoothNormalsFastSerialOpt(m, creaseAngleDeg, true, false)
+}
+
+func recalcSmoothNormalsFastSerialNoFlatWithBBox(m *MeshBuffer, creaseAngleDeg float64) {
+	recalcSmoothNormalsFastSerialOpt(m, creaseAngleDeg, false, true)
+}
+
+func recalcSmoothNormalsFastSerialOpt(m *MeshBuffer, creaseAngleDeg float64, updateFlat, computeBBox bool) {
 	if m == nil {
 		return
 	}
@@ -192,6 +252,9 @@ func recalcSmoothNormalsFastSerial(m *MeshBuffer, creaseAngleDeg float64) {
 	triCount := m.TriangleCount()
 	if triCount == 0 {
 		m.SmoothNormals = nil
+		if computeBBox {
+			m.BBox = math3d.EmptyBBox3()
+		}
 		return
 	}
 	nCorners := triCount * 3
@@ -208,9 +271,12 @@ func recalcSmoothNormalsFastSerial(m *MeshBuffer, creaseAngleDeg float64) {
 		}
 		cosCrease := math.Cos(creaseAngleDeg * math.Pi / 180.0)
 		cosHalf := math.Cos(0.5*creaseAngleDeg*math.Pi/180.0) + 1e-9
-		canUpdateFlat := len(m.Normals) == len(m.Positions) && len(m.Positions)/3 >= nCorners
-		computeSmoothNormalsRangeSerial(m, 0, triCount, cosCrease, cosHalf, canUpdateFlat)
+		canUpdateFlat := updateFlat && len(m.Normals) == len(m.Positions) && len(m.Positions)/3 >= nCorners
+		computeSmoothNormalsRangeSerial(m, 0, triCount, cosCrease, cosHalf, canUpdateFlat, computeBBox)
 		return
+	}
+	if computeBBox {
+		m.ComputeBBox()
 	}
 	computeSmoothNormalsFastWithWorkers(m, creaseAngleDeg, 1)
 }
@@ -261,7 +327,7 @@ func detectDisjointComponentRanges(m *MeshBuffer, triCount int) ([]compTriRange,
 	return ranges, true
 }
 
-func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease, cosHalf float64, canUpdateFlat bool) {
+func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease, cosHalf float64, canUpdateFlat, computeBBox bool) {
 	triCount := hiTri - loTri
 	if triCount <= 0 {
 		return
@@ -269,12 +335,11 @@ func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease,
 	nCorners := triCount * 3
 	pos := m.Positions
 	normals := m.Normals
-	compIDs := m.ComponentID
 	smoothNormals := m.SmoothNormals
 
 	sc := smoothNormalsPool.Get().(*smoothNormalsScratch)
 	defer func() {
-		if cap(sc.slots) <= 256<<10 {
+		if cap(sc.slots) <= 256<<10 && cap(sc.slots3D) <= 256<<10 {
 			smoothNormalsPool.Put(sc)
 		}
 	}()
@@ -294,22 +359,18 @@ func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease,
 	if estVerts < 16 {
 		estVerts = 16
 	}
-	sc.resetTable(estVerts)
+	sc.resetTable3D(estVerts)
 
 	tris := sc.tris
 	next := sc.next
-	comp := compIDs[loTri]
-	slots := sc.slots
-	gen := sc.gen
+	slots := sc.slots3D
 	mask := uint32(len(slots) - 1)
-	compHash := comp * 0x9e3779b1
 
-	internInline := func(px, py, pz float32) uint32 {
+	intern3D := func(px, py, pz float32) uint32 {
 		kx := quantizeCoordFast(px)
 		ky := quantizeCoordFast(py)
 		kz := quantizeCoordFast(pz)
-		k := fastSmoothVertKey{comp: comp, x: kx, y: ky, z: kz}
-		h := compHash ^ (uint32(kx) * 0x85ebca6b)
+		h := uint32(kx) * 0x85ebca6b
 		h = (h << 13) | (h >> 19)
 		h ^= uint32(ky) * 0xc2b2ae35
 		h = (h << 15) | (h >> 17)
@@ -318,36 +379,49 @@ func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease,
 		p := h & mask
 		for {
 			slot := &slots[p]
-			if slot.gen != gen {
+			if slot.idPlus1 == 0 {
 				id := uint32(len(sc.head))
-				slot.key = k
+				slot.x = kx
+				slot.y = ky
+				slot.z = kz
 				slot.idPlus1 = id + 1
-				slot.gen = gen
 				sc.head = append(sc.head, 0)
 				if len(sc.head)*10 >= len(slots)*7 {
-					sc.growTable()
-					slots = sc.slots
+					sc.growTable3D()
+					slots = sc.slots3D
 					mask = uint32(len(slots) - 1)
 				}
 				return id
 			}
-			if slot.key == k {
+			if slot.x == kx && slot.y == ky && slot.z == kz {
 				return slot.idPlus1 - 1
 			}
 			p = (p + 1) & mask
 		}
 	}
 
+	minX, minY, minZ := float32(math.Inf(1)), float32(math.Inf(1)), float32(math.Inf(1))
+	maxX, maxY, maxZ := float32(math.Inf(-1)), float32(math.Inf(-1)), float32(math.Inf(-1))
+
 	for lt := 0; lt < triCount; lt++ {
 		gt := loTri + lt
 		gt3 := gt * 3
 		lt3 := lt * 3
 		b0 := gt3 * 3
-		p0x, p0y, p0z := float64(pos[b0]), float64(pos[b0+1]), float64(pos[b0+2])
-		p1x, p1y, p1z := float64(pos[b0+3]), float64(pos[b0+4]), float64(pos[b0+5])
-		p2x, p2y, p2z := float64(pos[b0+6]), float64(pos[b0+7]), float64(pos[b0+8])
-		e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
-		e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+		f0x, f0y, f0z := pos[b0], pos[b0+1], pos[b0+2]
+		f1x, f1y, f1z := pos[b0+3], pos[b0+4], pos[b0+5]
+		f2x, f2y, f2z := pos[b0+6], pos[b0+7], pos[b0+8]
+		if computeBBox {
+			minX = min(minX, f0x, f1x, f2x)
+			maxX = max(maxX, f0x, f1x, f2x)
+			minY = min(minY, f0y, f1y, f2y)
+			maxY = max(maxY, f0y, f1y, f2y)
+			minZ = min(minZ, f0z, f1z, f2z)
+			maxZ = max(maxZ, f0z, f1z, f2z)
+		}
+		p0x, p0y, p0z := float64(f0x), float64(f0y), float64(f0z)
+		e1x, e1y, e1z := float64(f1x)-p0x, float64(f1y)-p0y, float64(f1z)-p0z
+		e2x, e2y, e2z := float64(f2x)-p0x, float64(f2y)-p0y, float64(f2z)-p0z
 
 		cx := e1y*e2z - e1z*e2y
 		cy := e1z*e2x - e1x*e2z
@@ -364,17 +438,23 @@ func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease,
 			tris[lt] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
 		}
 
-		vid0 := internInline(pos[b0], pos[b0+1], pos[b0+2])
+		vid0 := intern3D(f0x, f0y, f0z)
 		next[lt3] = sc.head[vid0]
 		sc.head[vid0] = int32(lt3 + 1)
 
-		vid1 := internInline(pos[b0+3], pos[b0+4], pos[b0+5])
+		vid1 := intern3D(f1x, f1y, f1z)
 		next[lt3+1] = sc.head[vid1]
 		sc.head[vid1] = int32(lt3 + 2)
 
-		vid2 := internInline(pos[b0+6], pos[b0+7], pos[b0+8])
+		vid2 := intern3D(f2x, f2y, f2z)
 		next[lt3+2] = sc.head[vid2]
 		sc.head[vid2] = int32(lt3 + 3)
+	}
+	if computeBBox {
+		m.BBox = math3d.BBox3{
+			Min: math3d.Vec3{X: float64(minX), Y: float64(minY), Z: float64(minZ)},
+			Max: math3d.Vec3{X: float64(maxX), Y: float64(maxY), Z: float64(maxZ)},
+		}
 	}
 
 	head := sc.head
@@ -502,7 +582,7 @@ func computeSmoothNormalsFastWithWorkers(m *MeshBuffer, creaseAngleDeg float64, 
 			canUpdateFlat := len(m.Normals) == len(m.Positions) && len(m.Positions)/3 >= nCorners
 			runIndexedParallel(len(ranges), workers, func(i int) {
 				r := ranges[i]
-				computeSmoothNormalsRangeSerial(m, r.lo, r.hi, cosCrease, cosHalf, canUpdateFlat)
+				computeSmoothNormalsRangeSerial(m, r.lo, r.hi, cosCrease, cosHalf, canUpdateFlat, false)
 			})
 			return
 		}

@@ -240,11 +240,7 @@ var globalPreviewCompCache = &previewCompCache{
 }
 
 func estimatePreviewResultBytes(v previewCompResult) int {
-	if v.mb == nil {
-		return 0
-	}
-	return len(v.mb.Positions)*4 + len(v.mb.Normals)*4 + len(v.mb.SmoothNormals)*12 +
-		len(v.mb.Indices)*4 + len(v.mb.ComponentID)*4 + len(v.mb.PanelID)*4
+	return len(v.positions)*4 + len(v.normals)*4 + len(v.smoothNormals)*12 + len(v.indices)*4 + len(v.panelID)*4
 }
 
 func (c *previewCompCache) get(k compHash128) (previewCompResult, bool) {
