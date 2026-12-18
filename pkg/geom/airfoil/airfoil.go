@@ -19,6 +19,7 @@ import (
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
 // Section is an evaluated 2D airfoil section in normalized [0,1] coordinates.
@@ -559,10 +560,13 @@ func interpSurfaceY(pts []math3d.Vec2, x float64) float64 {
 	return pts[last].Y
 }
 
+// MaxSeligDatFileBytes caps Selig .dat airfoil files to prevent memory exhaustion (CWE-770).
+const MaxSeligDatFileBytes = 4 << 20
+
 // ImportSeligDatFromPath reads a Selig .dat airfoil file, validates it with ParseSelig,
 // and embeds the raw .dat text inline in AirfoilSpec.FileRef so saved projects remain portable.
 func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
-	rawBytes, err := os.ReadFile(path)
+	rawBytes, err := safeio.ReadFileBounded(path, MaxSeligDatFileBytes)
 	if err != nil {
 		return model.AirfoilSpec{}, fmt.Errorf("read selig .dat %q: %w", path, err)
 	}

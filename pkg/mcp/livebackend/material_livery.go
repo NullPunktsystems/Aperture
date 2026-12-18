@@ -15,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/materials"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
 func (lb *LiveBackend) getOrInitLivery(m *model.AircraftModel) *livery.LiverySpec {
@@ -264,9 +265,23 @@ func (lb *LiveBackend) handleLiveryAddLogoDecal(ctx context.Context, m *model.Ai
 			}
 			customPNG = raw
 		} else if p, ok := args["png_path"].(string); ok && p != "" {
-			raw, err := os.ReadFile(p)
+			if strings.ContainsAny(p, "\x00\r\n") || certifyHasPathTraversal(p) {
+				return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "unsafe png_path: path traversal rejected"}
+			}
+			fi, err := os.Lstat(p)
+			if err != nil {
+				return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "stat png_path: " + err.Error()}
+			}
+			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+				return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "unsafe png_path: must be a regular non-symlink file"}
+			}
+			raw, err := safeio.ReadFileBounded(p, 16<<20)
 			if err != nil {
 				return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "read png_path: " + err.Error()}
+			}
+			pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+			if len(raw) < len(pngMagic) || !bytes.Equal(raw[:len(pngMagic)], pngMagic) {
+				return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "invalid png_path: file does not have a valid PNG header"}
 			}
 			customPNG = raw
 		} else {

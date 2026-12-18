@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	stdIO "io"
 	"math"
@@ -226,18 +227,24 @@ func WriteAVL(w stdIO.Writer, ac *model.AircraftModel, wings []*component.Evalua
 	return nil
 }
 
+func xmlEscape(s string) string {
+	var b bytes.Buffer
+	_ = xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
 // WriteOpenVSP3 exports a minimal, schema-valid OpenVSP .vsp3 XML geometry tree.
 func WriteOpenVSP3(w stdIO.Writer, ac *model.AircraftModel) error {
-	if _, err := fmt.Fprintf(w, "<?xml version=\"1.0\"?>\n<Vsp_Geometry>\n  <Version>5</Version>\n  <Vehicle>\n    <Name>%s</Name>\n", ac.Meta.Name); err != nil {
+	if _, err := fmt.Fprintf(w, "<?xml version=\"1.0\"?>\n<Vsp_Geometry>\n  <Version>5</Version>\n  <Vehicle>\n    <Name>%s</Name>\n", xmlEscape(ac.Meta.Name)); err != nil {
 		return err
 	}
 	for _, wing := range ac.Geometry.Wings {
-		if _, err := fmt.Fprintf(w, "    <Geom type=\"WING\" id=\"%s\" name=\"%s\" symmetric=\"%t\">\n", wing.ID, wing.Name, wing.Symmetric); err != nil {
+		if _, err := fmt.Fprintf(w, "    <Geom type=\"WING\" id=\"%s\" name=\"%s\" symmetric=\"%t\">\n", xmlEscape(wing.ID), xmlEscape(wing.Name), wing.Symmetric); err != nil {
 			return err
 		}
 		for _, sec := range wing.Sections {
 			if _, err := fmt.Fprintf(w, "      <XSec span_y=\"%.6f\" chord=\"%.6f\" sweep_deg=\"%.4f\" dihedral_deg=\"%.4f\" twist_deg=\"%.4f\" airfoil=\"%s\"/>\n",
-				sec.SpanY, sec.Chord, units.RadToDeg(sec.SweepRad), units.RadToDeg(sec.Dihedral), units.RadToDeg(sec.TwistRad), sec.Airfoil.Code); err != nil {
+				sec.SpanY, sec.Chord, units.RadToDeg(sec.SweepRad), units.RadToDeg(sec.Dihedral), units.RadToDeg(sec.TwistRad), xmlEscape(sec.Airfoil.Code)); err != nil {
 				return err
 			}
 		}
@@ -264,6 +271,6 @@ func WriteJSBSimMetrics(w stdIO.Writer, ac *model.AircraftModel) error {
     </location>
   </metrics>
 </fdm_config>
-`, ac.Meta.Name, ac.Ref.SRef, ac.Ref.BRef, ac.Ref.CRef, ac.Ref.MRCCAD.X, ac.Ref.MRCCAD.Y, ac.Ref.MRCCAD.Z)
+`, xmlEscape(ac.Meta.Name), ac.Ref.SRef, ac.Ref.BRef, ac.Ref.CRef, ac.Ref.MRCCAD.X, ac.Ref.MRCCAD.Y, ac.Ref.MRCCAD.Z)
 	return err
 }

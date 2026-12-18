@@ -1,0 +1,6 @@
+name = "AeroInvariants"
+version = "0.1.0"
+defaultTargets = ["AeroInvariants"]
+
+[[lean_lib]]
+name = "AeroInvariants"

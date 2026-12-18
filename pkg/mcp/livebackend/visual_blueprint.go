@@ -182,8 +182,78 @@ func (lb *LiveBackend) handleBlueprintValidateDFM(ctx context.Context, m *model.
 	}, nil
 }
 
+func sanitizePartFileBase(raw string) string {
+	base := filepath.Base(strings.TrimSpace(raw))
+	var b strings.Builder
+	b.Grow(len(base))
+	for i := 0; i < len(base); i++ {
+		c := base[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := strings.TrimLeft(b.String(), "._-")
+	if clean == "" || clean == "." || clean == ".." {
+		return "PART"
+	}
+	return clean
+}
+
+func resolveSafeExportPath(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("output_path is required")
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") || certifyHasPathTraversal(trimmed) {
+		return "", fmt.Errorf("unsafe output_path %q: path traversal rejected", raw)
+	}
+	clean := filepath.Clean(trimmed)
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(os.TempDir(), "aperture-exports", clean)
+	}
+	safePath, err := verifyCertifyTempContainedPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("unsafe output_path %q: %w", raw, err)
+	}
+	if fi, err := os.Lstat(safePath); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("unsafe output_path %q: symlink target rejected", raw)
+	}
+	return safePath, nil
+}
+
+func resolveSafeExportDir(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", fmt.Errorf("output_dir is required")
+	}
+	if strings.ContainsAny(trimmed, "\x00\r\n") || certifyHasPathTraversal(trimmed) {
+		return "", fmt.Errorf("unsafe output_dir %q: path traversal rejected", raw)
+	}
+	clean := filepath.Clean(trimmed)
+	if !filepath.IsAbs(clean) {
+		clean = filepath.Join(os.TempDir(), "aperture-exports", clean)
+	}
+	safeDir, err := verifyCertifyTempContainedPath(clean)
+	if err != nil {
+		return "", fmt.Errorf("unsafe output_dir %q: %w", raw, err)
+	}
+	if err := os.MkdirAll(safeDir, 0o755); err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(safeDir); err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return "", fmt.Errorf("unsafe output_dir %q: not a regular directory", raw)
+	}
+	return safeDir, nil
+}
+
 func (lb *LiveBackend) handleBlueprintExportTDP(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
@@ -230,7 +300,11 @@ func (lb *LiveBackend) handleBlueprintExportTDP(ctx context.Context, m *model.Ai
 }
 
 func (lb *LiveBackend) handleBlueprintExportSheet(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	format, _ := args["format"].(string)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
@@ -244,7 +318,6 @@ func (lb *LiveBackend) handleBlueprintExportSheet(ctx context.Context, m *model.
 		return nil, fmt.Errorf("no sheets generated")
 	}
 	var raw []byte
-	var err error
 	switch format {
 	case "dxf_r2018":
 		raw, err = vector.ExportDXF(docs[0])
@@ -270,12 +343,14 @@ func (lb *LiveBackend) handleBlueprintExportSheet(ctx context.Context, m *model.
 }
 
 func (lb *LiveBackend) handleBlueprintExportCNCDXF(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outDir, _ := args["output_dir"].(string)
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		return nil, err
+	rawDir, _ := args["output_dir"].(string)
+	outDir, err := resolveSafeExportDir(rawDir)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
 	}
+	partBase := sanitizePartFileBase(m.Meta.ID)
 	fp := flatpattern.Unfold(flatpattern.PartSpec{
-		PartNumber:      m.Meta.ID + "-RIB-01",
+		PartNumber:      partBase + "-RIB-01",
 		Name:            "Main Wing Root Rib",
 		MaterialSpec:    "AMS-4045 (7075-T6)",
 		ThicknessM:      0.0020,
@@ -288,7 +363,7 @@ func (lb *LiveBackend) handleBlueprintExportCNCDXF(ctx context.Context, m *model
 	if err != nil {
 		return nil, err
 	}
-	outFile := filepath.Join(outDir, fp.PartNumber+".dxf")
+	outFile := filepath.Join(outDir, sanitizePartFileBase(fp.PartNumber)+".dxf")
 	if err := os.WriteFile(outFile, dxfBytes, 0o644); err != nil {
 		return nil, err
 	}
@@ -301,7 +376,11 @@ func (lb *LiveBackend) handleBlueprintExportCNCDXF(ctx context.Context, m *model
 }
 
 func (lb *LiveBackend) handleBlueprintExportSTEP(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
@@ -327,14 +406,17 @@ func (lb *LiveBackend) handleBlueprintExportSTEP(ctx context.Context, m *model.A
 }
 
 func (lb *LiveBackend) handleBlueprintExportBOM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	format, _ := args["format"].(string)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
 	prodBOM := bom.Generate(m, nil)
 	var raw []byte
-	var err error
 	if format == "json" {
 		raw, err = prodBOM.ExportJSON()
 	} else {
@@ -357,14 +439,17 @@ func (lb *LiveBackend) handleBlueprintExportBOM(ctx context.Context, m *model.Ai
 }
 
 func (lb *LiveBackend) handleBlueprintExportCMM(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	format, _ := args["format"].(string)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
 	pkg := cmm.Generate(m, 12)
 	var raw []byte
-	var err error
 	switch format {
 	case "qif":
 		raw, err = pkg.ExportQIF()
@@ -389,7 +474,11 @@ func (lb *LiveBackend) handleBlueprintExportCMM(ctx context.Context, m *model.Ai
 }
 
 func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
-	outPath, _ := args["output_path"].(string)
+	rawPath, _ := args["output_path"].(string)
+	outPath, err := resolveSafeExportPath(rawPath)
+	if err != nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: err.Error()}
+	}
 	format, _ := args["format"].(string)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
@@ -403,7 +492,6 @@ func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftMo
 		},
 	}
 	var buf bytes.Buffer
-	var err error
 	switch format {
 	case "csv":
 		err = storage.ExportCSV(&buf, cs)

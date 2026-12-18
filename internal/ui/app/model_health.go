@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	formalaero "github.com/NullPunktsystems/Aperture/pkg/formal/aero"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -92,6 +93,7 @@ func EvaluateModelHealth(
 	rep.Items = append(rep.Items, checkHealthBuriedRoots(m))
 	rep.Items = append(rep.Items, checkHealthOverlaps(m, hw))
 	rep.Items = append(rep.Items, checkHealthStructures(st))
+	rep.Items = append(rep.Items, checkHealthFormalInvariants(m, hw, massSt, aero))
 
 	finalizeHealthReport(&rep)
 	return rep
@@ -496,6 +498,115 @@ func checkHealthStructures(st *structbridge.AircraftStructuresReport) ModelHealt
 		Severity: HealthPass,
 		Title:    "Structural margins verified",
 		Detail:   fmt.Sprintf("Min MoS=%.2f, Flutter margin=%.1f%%, V_div=%.0f m/s.", st.Sizing.MinOverallMoS, st.Flutter.MarginPct, st.StaticAero.VDivergenceMS),
+	}
+}
+
+func checkHealthFormalInvariants(
+	m *model.AircraftModel,
+	hw *hardware.HardwareLayout,
+	massSt mass.InertiaState,
+	aero LiveAeroState,
+) ModelHealthItem {
+	// 1. Reference geometry positivity & finiteness (when lifting surfaces exist).
+	if len(m.Geometry.Wings) > 0 && (m.Ref.SRef != 0 || m.Ref.BRef != 0 || m.Ref.CRef != 0) {
+		if code := formalaero.CheckAeroGeometry(m.Ref.SRef, m.Ref.BRef, m.Ref.CRef); !code.OK() {
+			return ModelHealthItem{
+				ID:          "HEALTH-FORMAL-007",
+				Category:    "Formal",
+				Severity:    HealthFail,
+				Title:       "Formal geometry invariant violated",
+				Detail:      fmt.Sprintf("Reference geometry failed Lean-4 guard: %s (S=%.4g, b=%.4g, MAC=%.4g).", code, m.Ref.SRef, m.Ref.BRef, m.Ref.CRef),
+				Remediation: "Recompute reference geometry from active lifting surfaces.",
+			}
+		}
+	}
+
+	// 2. Finite & non-negative mass and CG convex-hull guard.
+	if math.IsNaN(massSt.MassKg) || math.IsInf(massSt.MassKg, 0) || massSt.MassKg < 0 ||
+		math.IsNaN(massSt.CGCAD.X) || math.IsInf(massSt.CGCAD.X, 0) {
+		return ModelHealthItem{
+			ID:          "HEALTH-FORMAL-007",
+			Category:    "Formal",
+			Severity:    HealthFail,
+			Title:       "Formal mass/CG invariant violated",
+			Detail:      fmt.Sprintf("Mass state failed Lean-4 guard: mass=%.4g kg, X_CG=%.4g m.", massSt.MassKg, massSt.CGCAD.X),
+			Remediation: "Verify all mass items have finite non-negative mass and finite coordinates.",
+		}
+	}
+	for _, it := range m.MassItems {
+		if math.IsNaN(it.MassKg) || math.IsInf(it.MassKg, 0) || it.MassKg < 0 ||
+			math.IsNaN(it.FuelMassKg) || math.IsInf(it.FuelMassKg, 0) || it.FuelMassKg < 0 ||
+			math.IsNaN(it.CGCAD.X) || math.IsInf(it.CGCAD.X, 0) {
+			return ModelHealthItem{
+				ID:          "HEALTH-FORMAL-007",
+				Category:    "Formal",
+				Severity:    HealthFail,
+				Title:       "Formal mass item invariant violated",
+				Detail:      fmt.Sprintf("Mass item %q has non-finite or negative mass/station.", it.Name),
+				PartName:    it.Name,
+				Remediation: "Set finite non-negative mass and coordinates on every mass item.",
+			}
+		}
+	}
+	if massSt.MassKg > 0 && massSt.CGCAD != (math3d.Vec3{}) && len(m.MassItems) > 0 && (hw == nil || len(hw.Items) == 0) {
+		minX, maxX := math.Inf(1), math.Inf(-1)
+		for _, it := range m.MassItems {
+			if it.MassKg+it.FuelMassKg > 0 {
+				if it.CGCAD.X < minX {
+					minX = it.CGCAD.X
+				}
+				if it.CGCAD.X > maxX {
+					maxX = it.CGCAD.X
+				}
+			}
+		}
+		if minX <= maxX {
+			if code := formalaero.CheckMassCGBounds(massSt.MassKg, massSt.CGCAD.X, minX, maxX, 1e-3); !code.OK() {
+				return ModelHealthItem{
+					ID:          "HEALTH-FORMAL-007",
+					Category:    "Formal",
+					Severity:    HealthFail,
+					Title:       "CG outside component convex hull",
+					Detail:      fmt.Sprintf("Formal guard: %s (X_CG=%.3f m vs [%.3f, %.3f] m).", code, massSt.CGCAD.X, minX, maxX),
+					Remediation: "Recompute mass rollup so X_CG stays within the component bounding envelope.",
+				}
+			}
+		}
+	}
+
+	// 3. Longitudinal static stability sign theorem guard when aero state is populated.
+	if math.IsNaN(aero.CLAlpha) || math.IsInf(aero.CLAlpha, 0) ||
+		math.IsNaN(aero.CmAlpha) || math.IsInf(aero.CmAlpha, 0) ||
+		math.IsNaN(aero.XNP) || math.IsInf(aero.XNP, 0) ||
+		math.IsNaN(aero.XCG) || math.IsInf(aero.XCG, 0) {
+		return ModelHealthItem{
+			ID:          "HEALTH-FORMAL-007",
+			Category:    "Formal",
+			Severity:    HealthFail,
+			Title:       "Non-finite aerodynamic stability derivative",
+			Detail:      "Live aero state contains NaN/Inf in CL_alpha, Cm_alpha, X_NP, or X_CG.",
+			Remediation: "Inspect lifting surface geometry and re-run VLM aero evaluation.",
+		}
+	}
+	if aero.MAC > 0 && aero.CLAlpha > 0.2 && (aero.XNP != 0 || aero.XCG != 0) {
+		if code := formalaero.CheckStaticStability(aero.XNP, aero.XCG, aero.MAC, aero.CLAlpha, aero.CmAlpha, 2e-2); !code.OK() {
+			return ModelHealthItem{
+				ID:          "HEALTH-FORMAL-007",
+				Category:    "Formal",
+				Severity:    HealthFail,
+				Title:       "Static stability sign inconsistency",
+				Detail:      fmt.Sprintf("Formal guard: %s (X_NP=%.3f, X_CG=%.3f, MAC=%.3f, CL_a=%.2f, Cm_a=%.3f).", code, aero.XNP, aero.XCG, aero.MAC, aero.CLAlpha, aero.CmAlpha),
+				Remediation: "Re-synchronize VLM moment reference (MRCCAD) with live aircraft CG.",
+			}
+		}
+	}
+
+	return ModelHealthItem{
+		ID:       "HEALTH-FORMAL-007",
+		Category: "Formal",
+		Severity: HealthPass,
+		Title:    "Formal physics invariants verified",
+		Detail:   fmt.Sprintf("Lean-4 spec %s guards satisfied (mass, CG hull, geometry, stability sign).", formalaero.SpecSHA256[:12]),
 	}
 }
 

@@ -333,3 +333,40 @@ func TestModelHealthChecklistFindings(t *testing.T) {
 		}
 	}
 }
+
+func TestModelHealthFormalGuardCatchesViolations(t *testing.T) {
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		t.Fatalf("Ref1C172: %v", err)
+	}
+	// Static stability sign inversion: XNP > XCG (SM > 0) yet CmAlpha > 0.
+	badAero := LiveAeroState{
+		CLAlpha: 4.6,
+		CmAlpha: +0.35,
+		XNP:     3.2,
+		XCG:     2.6,
+		MAC:     1.5,
+	}
+	rep := EvaluateModelHealth(m, nil, mass.InertiaState{MassKg: 1100}, badAero, nil)
+	foundFormal := false
+	for _, it := range rep.Items {
+		if it.ID == "HEALTH-FORMAL-007" && it.Severity == HealthFail {
+			foundFormal = true
+		}
+	}
+	if !foundFormal {
+		t.Fatalf("expected HEALTH-FORMAL-007 FAIL for static-stability sign inversion, got %+v", rep.Items)
+	}
+
+	// NaN mass triggers HEALTH-FORMAL-007 FAIL.
+	repNaN := EvaluateModelHealth(m, nil, mass.InertiaState{MassKg: math.NaN()}, LiveAeroState{}, nil)
+	foundNaN := false
+	for _, it := range repNaN.Items {
+		if it.ID == "HEALTH-FORMAL-007" && it.Severity == HealthFail {
+			foundNaN = true
+		}
+	}
+	if !foundNaN {
+		t.Fatalf("expected HEALTH-FORMAL-007 FAIL for NaN mass, got %+v", repNaN.Items)
+	}
+}
