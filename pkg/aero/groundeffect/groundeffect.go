@@ -91,22 +91,22 @@ type Comparison struct {
 }
 
 type groundPanel struct {
-	surfID         int
-	spanIdx        int
-	ax, ay, az     float64 // Quarter-chord BoundA in Gothert-scaled Ground Frame
-	bx, by, bz     float64 // Quarter-chord BoundB in Gothert-scaled Ground Frame
-	txa, tya, tza  float64 // Strip trailing-edge A in Gothert-scaled Ground Frame
-	txb, tyb, tzb  float64 // Strip trailing-edge B in Gothert-scaled Ground Frame
-	cx, cy, cz     float64 // Collocation point in Gothert-scaled Ground Frame
-	nx, ny, nz     float64 // Outward unit normal in Ground Frame
-	rc2            float64
-	span           float64
-	chord          float64
-	area           float64
-	boundAG        math3d.Vec3 // Unscaled Ground-Frame BoundA
-	boundBG        math3d.Vec3 // Unscaled Ground-Frame BoundB
-	teAG           math3d.Vec3 // Unscaled Ground-Frame strip TE_A
-	teBG           math3d.Vec3 // Unscaled Ground-Frame strip TE_B
+	surfID        int
+	spanIdx       int
+	ax, ay, az    float64 // Quarter-chord BoundA in Gothert-scaled Ground Frame
+	bx, by, bz    float64 // Quarter-chord BoundB in Gothert-scaled Ground Frame
+	txa, tya, tza float64 // Strip trailing-edge A in Gothert-scaled Ground Frame
+	txb, tyb, tzb float64 // Strip trailing-edge B in Gothert-scaled Ground Frame
+	cx, cy, cz    float64 // Collocation point in Gothert-scaled Ground Frame
+	nx, ny, nz    float64 // Outward unit normal in Ground Frame
+	rc2           float64
+	span          float64
+	chord         float64
+	area          float64
+	boundAG       math3d.Vec3 // Unscaled Ground-Frame BoundA
+	boundBG       math3d.Vec3 // Unscaled Ground-Frame BoundB
+	teAG          math3d.Vec3 // Unscaled Ground-Frame strip TE_A
+	teBG          math3d.Vec3 // Unscaled Ground-Frame strip TE_B
 }
 
 type stripKey struct {
@@ -192,6 +192,18 @@ func panelTECorners(p aero.VLMPanel) (teA, teB math3d.Vec3) {
 // transformPanels pitches the CAD VLM lattice by alpha around pivotCAD at heightAGL
 // above the ground plane z = 0 and applies Gothert subsonic compressibility scaling.
 func transformPanels(mesh *aero.VLMMesh, cfg Config, alpha float64) ([]groundPanel, math3d.Vec3, float64, error) {
+	tes, panelStrip := buildStripTECache(mesh)
+	return transformPanelsCached(mesh, cfg, alpha, tes, panelStrip, nil)
+}
+
+func transformPanelsCached(
+	mesh *aero.VLMMesh,
+	cfg Config,
+	alpha float64,
+	tes []stripTE,
+	panelStrip []int,
+	dst []groundPanel,
+) ([]groundPanel, math3d.Vec3, float64, error) {
 	pivot := mesh.Ref.MRCCAD
 	if cfg.HasCustomPivot {
 		pivot = cfg.PivotCAD
@@ -217,20 +229,6 @@ func transformPanels(mesh *aero.VLMMesh, cfg Config, alpha float64) ([]groundPan
 		}
 	}
 
-	// Locate trailing-edge segment per spanwise strip in CAD frame.
-	strips := make(map[stripKey]stripTE, len(mesh.Panels))
-	for _, p := range mesh.Panels {
-		k := stripKey{surf: p.SurfaceID, span: p.SpanIdx}
-		teA, teB := panelTECorners(p)
-		order := float64(p.ChordIdx)*1e3 + 0.5*(teA.X+teB.X)
-		if p.IsTrailingEdge {
-			order += 1e6
-		}
-		if cur, ok := strips[k]; !ok || order > cur.maxOrder {
-			strips[k] = stripTE{maxOrder: order, teA: teA, teB: teB}
-		}
-	}
-
 	betaPrandtl := math.Sqrt(1.0 - cfg.Mach*cfg.Mach)
 	invBeta := 1.0 / betaPrandtl
 	coreFrac := cfg.CoreRadiusFrac
@@ -245,12 +243,17 @@ func transformPanels(mesh *aero.VLMMesh, cfg Config, alpha float64) ([]groundPan
 		}
 	}
 
-	out := make([]groundPanel, len(mesh.Panels))
+	var out []groundPanel
+	if cap(dst) >= len(mesh.Panels) {
+		out = dst[:len(mesh.Panels)]
+	} else {
+		out = make([]groundPanel, len(mesh.Panels))
+	}
 	for i, p := range mesh.Panels {
 		bAG := toGroundPt(p.BoundA)
 		bBG := toGroundPt(p.BoundB)
 		colG := toGroundPt(p.Collocation)
-		st := strips[stripKey{surf: p.SurfaceID, span: p.SpanIdx}]
+		st := tes[panelStrip[i]]
 		teAG := toGroundPt(st.teA)
 		teBG := toGroundPt(st.teB)
 
@@ -281,11 +284,11 @@ func transformPanels(mesh *aero.VLMMesh, cfg Config, alpha float64) ([]groundPan
 			surfID:  p.SurfaceID,
 			spanIdx: p.SpanIdx,
 			ax:      bAG.X * invBeta, ay: bAG.Y, az: bAG.Z,
-			bx:      bBG.X * invBeta, by: bBG.Y, bz: bBG.Z,
-			txa:     teAG.X * invBeta, tya: teAG.Y, tza: teAG.Z,
-			txb:     teBG.X * invBeta, tyb: teBG.Y, tzb: teBG.Z,
-			cx:      colG.X * invBeta, cy: colG.Y, cz: colG.Z,
-			nx:      nG.X, ny: nG.Y, nz: nG.Z,
+			bx: bBG.X * invBeta, by: bBG.Y, bz: bBG.Z,
+			txa: teAG.X * invBeta, tya: teAG.Y, tza: teAG.Z,
+			txb: teBG.X * invBeta, tyb: teBG.Y, tzb: teBG.Z,
+			cx: colG.X * invBeta, cy: colG.Y, cz: colG.Z,
+			nx: nG.X, ny: nG.Y, nz: nG.Z,
 			rc2:     rc * rc,
 			span:    span,
 			chord:   p.Chord,
@@ -418,9 +421,14 @@ func surfaceHorseshoeVel(px, py, pz float64, gp *groundPanel, zSign, rc2 float64
 }
 
 type solveScratch struct {
-	aic   []float64
-	rhs   []float64
-	gamma []float64
+	aic        []float64
+	rhs        []float64
+	gamma      []float64
+	panels     []groundPanel
+	stripTEs   []stripTE
+	panelStrip []int
+	sym        *groundSymPlan
+	symChecked bool
 }
 
 // Solve executes the Mirror-VLM ground-effect solver on mesh for cfg.
@@ -429,7 +437,11 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 		return nil, err
 	}
 	o := aero.ApplyOptions(opts)
-	var scratch solveScratch
+	tes, panelStrip := buildStripTECache(mesh)
+	scratch := solveScratch{
+		stripTEs:   tes,
+		panelStrip: panelStrip,
+	}
 	res, err := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha, o.MaxWorkers, true, &scratch)
 	if err != nil {
 		return nil, err
@@ -455,55 +467,23 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 }
 
 func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha float64, maxWorkers int, fullDiag bool, scratch *solveScratch) (*Result, error) {
-	panels, mrcG, minZ, err := transformPanels(mesh, cfg, alpha)
+	var panels []groundPanel
+	var mrcG math3d.Vec3
+	var minZ float64
+	var err error
+	if scratch != nil && len(scratch.stripTEs) > 0 {
+		panels, mrcG, minZ, err = transformPanelsCached(mesh, cfg, alpha, scratch.stripTEs, scratch.panelStrip, scratch.panels)
+		if err == nil {
+			scratch.panels = panels
+		}
+	} else {
+		panels, mrcG, minZ, err = transformPanels(mesh, cfg, alpha)
+	}
 	if err != nil {
 		return nil, err
 	}
 	n := len(panels)
 	hasImage := !cfg.DisableImage
-
-	// Assemble [A_real + A_image] where image filaments at (x, y, -z) carry opposite sign (-Gamma_j).
-	var aic []float64
-	if scratch != nil && cap(scratch.aic) >= n*n {
-		aic = scratch.aic[:n*n]
-	} else {
-		aic = make([]float64, n*n)
-		if scratch != nil {
-			scratch.aic = aic
-		}
-	}
-	linalg.ParallelFor(ctx, 0, n, maxWorkers, func(iStart, iEnd int) {
-		for i := iStart; i < iEnd; i++ {
-			pi := &panels[i]
-			row := aic[i*n : (i+1)*n]
-			for j := 0; j < n; j++ {
-				pj := &panels[j]
-				rc2 := pj.rc2
-				if pj.surfID != pi.surfID {
-					rcCross := 0.25 * pj.span
-					if rcCross*rcCross > rc2 {
-						rc2 = rcCross * rcCross
-					}
-				}
-				vx, vy, vz := surfaceHorseshoeVel(pi.cx, pi.cy, pi.cz, pj, 1.0, rc2)
-				if hasImage {
-					ivx, ivy, ivz := surfaceHorseshoeVel(pi.cx, pi.cy, pi.cz, pj, -1.0, rc2)
-					vx -= ivx
-					vy -= ivy
-					vz -= ivz
-				}
-				row[j] = vx*pi.nx + vy*pi.ny + vz*pi.nz
-			}
-		}
-	})
-	if ctx != nil && ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
-	lu, err := linalg.FactorLUInPlace(n, aic)
-	if err != nil {
-		return nil, fmt.Errorf("groundeffect: AIC LU factorization failed: %w", err)
-	}
 
 	// Ground-parallel freestream in Ground Frame (+X_g aft, +Y_g right, +Z_g up): w_inf = 0 on z = 0.
 	cosB, sinB := math.Cos(cfg.Beta), math.Sin(cfg.Beta)
@@ -532,14 +512,59 @@ func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha flo
 	} else {
 		gamma = make([]float64, n)
 	}
-	lu.SolveInto(rhs, gamma)
+
+	var sym *groundSymPlan
+	if scratch != nil && scratch.symChecked {
+		sym = scratch.sym
+	} else {
+		sym = detectGroundYSymmetry(panels, mesh.Ref.BRef)
+		if scratch != nil {
+			scratch.sym = sym
+			scratch.symChecked = true
+		}
+	}
+
+	if sym != nil {
+		if err := solveSystemSym(ctx, panels, sym, rhs, gamma, hasImage, maxWorkers, scratch); err != nil {
+			return nil, fmt.Errorf("groundeffect: AIC LU factorization failed: %w", err)
+		}
+	} else {
+		// Assemble [A_real + A_image] where image filaments at (x, y, -z) carry opposite sign (-Gamma_j).
+		var aic []float64
+		if scratch != nil && cap(scratch.aic) >= n*n {
+			aic = scratch.aic[:n*n]
+		} else {
+			aic = make([]float64, n*n)
+			if scratch != nil {
+				scratch.aic = aic
+			}
+		}
+		linalg.ParallelFor(ctx, 0, n, maxWorkers, func(iStart, iEnd int) {
+			for i := iStart; i < iEnd; i++ {
+				pi := &panels[i]
+				row := aic[i*n : (i+1)*n]
+				for j := 0; j < n; j++ {
+					row[j] = aicEntryGround(pi, &panels[j], hasImage)
+				}
+			}
+		})
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		lu, err := linalg.FactorLUInPlace(n, aic)
+		if err != nil {
+			return nil, fmt.Errorf("groundeffect: AIC LU factorization failed: %w", err)
+		}
+		lu.SolveInto(rhs, gamma)
+	}
 
 	var dcp []float64
 	if fullDiag {
 		dcp = make([]float64, n)
 	}
 	cl, cdiT, cdiNF, cy, cRoll, cPitch, cYaw, eEff := integrateGroundForces(
-		mesh, panels, gamma, alpha, cfg.Beta, mrcG, hasImage, dcp,
+		ctx, mesh, panels, gamma, alpha, cfg.Beta, mrcG, hasImage, fullDiag, maxWorkers, dcp,
 	)
 
 	var maxWGround float64
@@ -570,12 +595,15 @@ func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha flo
 }
 
 func integrateGroundForces(
+	ctx context.Context,
 	mesh *aero.VLMMesh,
 	panels []groundPanel,
 	gamma []float64,
 	alpha, betaAng float64,
 	mrcG math3d.Vec3,
 	hasImage bool,
+	fullDiag bool,
+	maxWorkers int,
 	dcp []float64,
 ) (cl, cdiTrefftz, cdiNF, cy, cRoll, cPitch, cYaw, eEff float64) {
 	sRef := mesh.Ref.SRef
@@ -586,7 +614,6 @@ func integrateGroundForces(
 	vInfG := math3d.Vec3{X: cosB, Y: -sinB, Z: 0}
 
 	var fTotG, mTotG math3d.Vec3
-	var fNearDrag float64
 	eDrag := vInfG
 	eSide := math3d.Vec3{X: sinB, Y: cosB, Z: 0}
 	eLift := math3d.Vec3{X: 0, Y: 0, Z: 1}
@@ -611,50 +638,12 @@ func integrateGroundForces(
 				dcp[i] = val
 			}
 		}
-
-		// Near-field induced drag from trailing + image velocity at bound midpoint.
-		var vIndX, vIndY, vIndZ float64
-		for j := range panels {
-			gj := gamma[j]
-			if gj == 0 {
-				continue
-			}
-			pj := &panels[j]
-			rc2 := pj.rc2
-			if pj.surfID != pi.surfID {
-				rcCross := 0.25 * pj.span
-				if rcCross*rcCross > rc2 {
-					rc2 = rcCross * rcCross
-				}
-			}
-			if i != j {
-				vx, vy, vz := surfaceHorseshoeVel(pi.ax*0.5+pi.bx*0.5, pi.ay*0.5+pi.by*0.5, pi.az*0.5+pi.bz*0.5, pj, 1.0, rc2)
-				vIndX += gj * vx
-				vIndY += gj * vy
-				vIndZ += gj * vz
-			} else {
-				// Self trailing legs without singular self quarter-chord bound segment.
-				_, wAy, wAz := biotSavartSemiInfX(pi.ax*0.5+pi.bx*0.5, pi.ay*0.5+pi.by*0.5, pi.az*0.5+pi.bz*0.5, pj.txa, pj.tya, pj.tza, rc2)
-				_, wBy, wBz := biotSavartSemiInfX(pi.ax*0.5+pi.bx*0.5, pi.ay*0.5+pi.by*0.5, pi.az*0.5+pi.bz*0.5, pj.txb, pj.tyb, pj.tzb, rc2)
-				vIndY += gj * (wBy - wAy)
-				vIndZ += gj * (wBz - wAz)
-			}
-			if hasImage {
-				ivx, ivy, ivz := surfaceHorseshoeVel(pi.ax*0.5+pi.bx*0.5, pi.ay*0.5+pi.by*0.5, pi.az*0.5+pi.bz*0.5, pj, -1.0, rc2)
-				vIndX -= gj * ivx
-				vIndY -= gj * ivy
-				vIndZ -= gj * ivz
-			}
-		}
-		fInd := math3d.Vec3{X: vIndX, Y: vIndY, Z: vIndZ}.Cross(lVecG).Scale(gi)
-		fNearDrag += fInd.Dot(eDrag)
 	}
 
 	qS := 0.5 * sRef
 	invQS := 1.0 / qS
 	cl = fTotG.Dot(eLift) * invQS
 	cy = fTotG.Dot(eSide) * invQS
-	cdiNF = fNearDrag * invQS
 
 	// Rotate moments back from Ground Frame to CAD Frame (R_y(-alpha)), then to Body FRD.
 	cosA, sinA := math.Cos(alpha), math.Sin(alpha)
@@ -666,6 +655,66 @@ func integrateGroundForces(
 	cRoll = -mCAD.X * invQS / bRef
 	cPitch = mCAD.Y * invQS / cRef
 	cYaw = -mCAD.Z * invQS / bRef
+
+	if !fullDiag {
+		return
+	}
+
+	// Near-field induced drag from trailing + image velocity at bound midpoint (parallelized, deterministic sum).
+	panelDrag := make([]float64, len(panels))
+	linalg.ParallelFor(ctx, 0, len(panels), maxWorkers, func(iStart, iEnd int) {
+		for i := iStart; i < iEnd; i++ {
+			pi := &panels[i]
+			gi := gamma[i]
+			if gi == 0 {
+				continue
+			}
+			mx := 0.5 * (pi.ax + pi.bx)
+			my := 0.5 * (pi.ay + pi.by)
+			mz := 0.5 * (pi.az + pi.bz)
+			var vIndX, vIndY, vIndZ float64
+			for j := range panels {
+				gj := gamma[j]
+				if gj == 0 {
+					continue
+				}
+				pj := &panels[j]
+				rc2 := pj.rc2
+				if pj.surfID != pi.surfID {
+					rcCross := 0.25 * pj.span
+					if rcCross*rcCross > rc2 {
+						rc2 = rcCross * rcCross
+					}
+				}
+				if i != j {
+					vx, vy, vz := surfaceHorseshoeVelDual(mx, my, mz, pj, hasImage, rc2)
+					vIndX += gj * vx
+					vIndY += gj * vy
+					vIndZ += gj * vz
+				} else {
+					// Self trailing legs without singular self quarter-chord bound segment.
+					_, wAy, wAz := biotSavartSemiInfX(mx, my, mz, pj.txa, pj.tya, pj.tza, rc2)
+					_, wBy, wBz := biotSavartSemiInfX(mx, my, mz, pj.txb, pj.tyb, pj.tzb, rc2)
+					vIndY += gj * (wBy - wAy)
+					vIndZ += gj * (wBz - wAz)
+					if hasImage {
+						ivx, ivy, ivz := surfaceHorseshoeVel(mx, my, mz, pj, -1.0, rc2)
+						vIndX -= gj * ivx
+						vIndY -= gj * ivy
+						vIndZ -= gj * ivz
+					}
+				}
+			}
+			lVecG := pi.boundBG.Sub(pi.boundAG)
+			fInd := math3d.Vec3{X: vIndX, Y: vIndY, Z: vIndZ}.Cross(lVecG).Scale(gi)
+			panelDrag[i] = fInd.Dot(eDrag)
+		}
+	})
+	var fNearDrag float64
+	for _, d := range panelDrag {
+		fNearDrag += d
+	}
+	cdiNF = fNearDrag * invQS
 
 	// Far-field Trefftz-plane induced drag in Ground (Y_g, Z_g) plane with reflected image wake pairs at z = -z_TE.
 	type tStrip struct {
@@ -697,11 +746,11 @@ func integrateGroundForces(
 			tStrips = append(tStrips, tStrip{
 				surf: pi.surfID,
 				ay:   ay, az: az,
-				by:   by, bz: bz,
-				my:   0.5 * (ay + by),
-				mz:   0.5 * (az + bz),
-				ny:   ny, nz: nz,
-				ds:   ds,
+				by: by, bz: bz,
+				my: 0.5 * (ay + by),
+				mz: 0.5 * (az + bz),
+				ny: ny, nz: nz,
+				ds: ds,
 			})
 		}
 		tStrips[idx].gamma += gamma[i]
@@ -836,7 +885,7 @@ func extractSpanLoad(mesh *aero.VLMMesh, gamma []float64) aero.SpanLoad {
 		y, chord, gamma float64
 	}
 	idxMap := make(map[stripKey]int, len(mesh.Panels))
-	accs := make([]acc, 0, math.MaxInt16)
+	var accs []acc
 	if mesh.NumStrips > 0 {
 		accs = make([]acc, 0, mesh.NumStrips)
 	} else {
@@ -869,96 +918,4 @@ func extractSpanLoad(mesh *aero.VLMMesh, gamma []float64) aero.SpanLoad {
 		}
 	}
 	return sl
-}
-
-// CompareIGE evaluates both in-ground-effect (IGE) and free-air out-of-ground-effect
-// (OGE) solutions at cfg and returns aerodynamic ratios and pitching-moment shifts.
-func CompareIGE(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.SolveOption) (*Comparison, error) {
-	igeCfg := cfg
-	igeCfg.DisableImage = false
-	ige, err := Solve(ctx, mesh, igeCfg, opts...)
-	if err != nil {
-		return nil, err
-	}
-
-	ogeCfg := cfg
-	ogeCfg.DisableImage = true
-	oge, err := Solve(ctx, mesh, ogeCfg, opts...)
-	if err != nil {
-		return nil, err
-	}
-
-	var clRatio, cdiRatio float64
-	if math.Abs(oge.CL) > 1e-9 {
-		clRatio = ige.CL / oge.CL
-	}
-	if oge.CDi > 1e-12 {
-		cdiRatio = ige.CDi / oge.CDi
-	}
-	return &Comparison{
-		HeightAGL:      cfg.HeightAGL,
-		HeightOverSpan: cfg.HeightAGL / mesh.Ref.BRef,
-		IGE:            ige,
-		OGE:            oge,
-		CLRatio:        clRatio,
-		CDiRatio:       cdiRatio,
-		DeltaCL:        ige.CL - oge.CL,
-		DeltaCDi:       ige.CDi - oge.CDi,
-		DeltaCm:        ige.Cm - oge.Cm,
-		DeltaCLAlpha:   ige.CLAlpha - oge.CLAlpha,
-	}, nil
-}
-
-// SweepHeight evaluates a ground-effect height sweep across heightsAGL [m],
-// computing the OGE baseline once and pairing each height with its IGE result.
-func SweepHeight(ctx context.Context, mesh *aero.VLMMesh, baseCfg Config, heightsAGL []float64, opts ...aero.SolveOption) ([]Comparison, error) {
-	if len(heightsAGL) == 0 {
-		return nil, errors.New("groundeffect: heightsAGL sweep slice is empty")
-	}
-	for _, h := range heightsAGL {
-		if !isFinite(h) || h <= 0 {
-			return nil, fmt.Errorf("%w: sweep height %.6f m", ErrInvalidHeightAGL, h)
-		}
-	}
-
-	ogeCfg := baseCfg
-	ogeCfg.DisableImage = true
-	if ogeCfg.HeightAGL <= 0 {
-		ogeCfg.HeightAGL = heightsAGL[0]
-	}
-	oge, err := Solve(ctx, mesh, ogeCfg, opts...)
-	if err != nil {
-		return nil, err
-	}
-
-	results := make([]Comparison, len(heightsAGL))
-	for idx, h := range heightsAGL {
-		c := baseCfg
-		c.HeightAGL = h
-		c.DisableImage = false
-		ige, err := Solve(ctx, mesh, c, opts...)
-		if err != nil {
-			return nil, err
-		}
-		var clRatio, cdiRatio float64
-		if math.Abs(oge.CL) > 1e-9 {
-			clRatio = ige.CL / oge.CL
-		}
-		if oge.CDi > 1e-12 {
-			cdiRatio = ige.CDi / oge.CDi
-		}
-		results[idx] = Comparison{
-			HeightAGL:      h,
-			HeightOverSpan: h / mesh.Ref.BRef,
-			IGE:            ige,
-			OGE:            oge,
-			CLRatio:        clRatio,
-			CDiRatio:       cdiRatio,
-			DeltaCL:        ige.CL - oge.CL,
-			DeltaCDi:       ige.CDi - oge.CDi,
-			DeltaCm:        ige.Cm - oge.Cm,
-			DeltaCLAlpha:   ige.CLAlpha - oge.CLAlpha,
-		}
-	}
-	return results, nil
 }

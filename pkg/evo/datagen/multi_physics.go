@@ -10,7 +10,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Aperture/pkg/radar/ir"
@@ -18,6 +17,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // StealthRCSSpec returns the canonical 12-input -> 5-output spec for StealthRCS-v1.
@@ -145,7 +145,7 @@ func GenerateStealthRCSDataset(ctx context.Context, n int, seed int64, workers i
 
 		// Reconcile wing span & area consistently
 		effSpan := math.Sqrt(math.Max(10.0, wingArea*ar))
-		effSpan = 0.5*(effSpan+span)
+		effSpan = 0.5 * (effSpan + span)
 		halfSpan := 0.5 * effSpan
 		meanChord := wingArea / math.Max(2.0, effSpan)
 		leRad := leSweepDeg * math.Pi / 180.0
