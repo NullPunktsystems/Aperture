@@ -138,6 +138,10 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 		return activeGizmoGeometry{}
 	}
 
+	if p.gizmoAxis < 0 {
+		p.ov.gizmoDragBaseValid = false
+	}
+
 	sc := p.ctrl.Scene()
 	var origin math3d.Vec3
 	axisLen := clampF64(cam.Distance*0.13, 0.75, 2.6)
@@ -145,9 +149,21 @@ func (p *ViewportPanel) resolveActiveGizmoGeometry(cam camera.State, physW, phys
 	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Scale > 0 {
 		axisLen = sc.Gizmo.Scale
 	}
-	if pivot, ok := p.selectedGizmoOrigin(); ok {
+	fastMoveDrag := p.gizmoAxis >= 0 && p.gizmoMode == "move" && !p.ctrl.HasMultiSelection() && !p.ctrl.ShowLoopEditor
+	if fastMoveDrag && p.ov.gizmoDragBaseValid &&
+		p.ov.gizmoDragBaseComp == p.ctrl.SelectedComp &&
+		p.ov.gizmoDragBaseHWID == p.ctrl.SelectedHardwareID {
+		origin = p.ov.gizmoDragBaseOrigin.Add(p.gizmoPreviewDelta)
+		fromLiveMesh = true
+	} else if pivot, ok := p.selectedGizmoOrigin(); ok {
 		origin = pivot
 		fromLiveMesh = true
+		if fastMoveDrag {
+			p.ov.gizmoDragBaseOrigin = origin.Sub(p.gizmoPreviewDelta)
+			p.ov.gizmoDragBaseComp = p.ctrl.SelectedComp
+			p.ov.gizmoDragBaseHWID = p.ctrl.SelectedHardwareID
+			p.ov.gizmoDragBaseValid = true
+		}
 	} else if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
 		origin = sc.Gizmo.Origin
 	} else if info := p.ctrl.ResolvePartInspectInfo(); info.Valid {

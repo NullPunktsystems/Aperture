@@ -63,6 +63,14 @@ type viewportOverlayWidgets struct {
 	viewCubeAspect      float64
 	viewCubeCBInit      bool
 	viewCubeCB          coreoverlays.ViewCubeCallbacks
+	canvasCBInit        bool
+	canvasCB            viewport.CanvasCallbacks
+	canvasPhysW         int
+	canvasPhysH         int
+	gizmoDragBaseValid  bool
+	gizmoDragBaseComp   uint32
+	gizmoDragBaseHWID   string
+	gizmoDragBaseOrigin math3d.Vec3
 	cubeBackdropVer     uint64
 	cubeBackdropScene   uint64
 	cubeBackdropSize    image.Point
@@ -219,15 +227,16 @@ func (p *ViewportPanel) layoutViewportCanvasOverlays(
 			blurOp, blurSz = p.CachedBackdrop()
 		}
 		// Throttle ViewCube Snell's Law Liquid Glass bezel re-renders during
-		// high-FPS continuous camera orbit while updating immediately on scene,
-		// theme, or viewport resize changes.
+		// high-FPS continuous camera orbit or active gizmo drag while updating
+		// immediately on idle scene, theme, or viewport resize changes.
 		sceneVer := p.ctrl.SceneVersion()
 		now := gtx.Now
 		if now.IsZero() {
 			now = time.Now()
 		}
+		sceneChanged := p.ov.cubeBackdropScene != sceneVer && p.gizmoAxis < 0
 		if p.ov.cubeBackdropVer == 0 ||
-			p.ov.cubeBackdropScene != sceneVer ||
+			sceneChanged ||
 			p.ov.cubeBackdropSize != blurSz ||
 			p.ov.cubeBackdropDark != th.Dark ||
 			now.Sub(p.ov.cubeBackdropAt) >= 120*time.Millisecond {
@@ -288,14 +297,20 @@ func (p *ViewportPanel) viewCubeCallbacks(aspect float64) coreoverlays.ViewCubeC
 // canvasCallbacks builds Gongjang-core CanvasCallbacks wired to Aperture's
 // secondary-click context menu (#7/#51) and cursor-anchored zoom (#50).
 func (p *ViewportPanel) canvasCallbacks(physW, physH int) viewport.CanvasCallbacks {
-	return viewport.CanvasCallbacks{
-		OnSecondaryClick: func(pos f32.Point, _ key.Modifiers, _ time.Time) {
-			p.handleSecondaryClick(pos)
-		},
-		OnScrollAt: func(pos f32.Point, scrollY float32, _ float64) {
-			p.zoomCameraAtCursor(pos, scrollY, physW, physH)
-		},
+	p.ov.canvasPhysW = physW
+	p.ov.canvasPhysH = physH
+	if !p.ov.canvasCBInit {
+		p.ov.canvasCBInit = true
+		p.ov.canvasCB = viewport.CanvasCallbacks{
+			OnSecondaryClick: func(pos f32.Point, _ key.Modifiers, _ time.Time) {
+				p.handleSecondaryClick(pos)
+			},
+			OnScrollAt: func(pos f32.Point, scrollY float32, _ float64) {
+				p.zoomCameraAtCursor(pos, scrollY, p.ov.canvasPhysW, p.ov.canvasPhysH)
+			},
+		}
 	}
+	return p.ov.canvasCB
 }
 
 func (p *ViewportPanel) handleSecondaryClick(pos f32.Point) {
@@ -308,7 +323,10 @@ func (p *ViewportPanel) handleSecondaryClick(pos f32.Point) {
 		compID = 0
 	}
 	if compID != 0 {
-		p.SelectPickedComponent(compID)
+		alreadySelected := p.ctrl.SelectedComp == compID && p.ctrl.SelectedHardwareID == "" && !p.ctrl.HasMultiSelection()
+		if !alreadySelected {
+			p.SelectPickedComponent(compID)
+		}
 		p.SetContextMenuOpen(true, pt, true)
 	} else {
 		p.SetContextMenuOpen(true, pt, false)

@@ -15,6 +15,8 @@ import (
 	"strings"
 )
 
+var hudShadingLabels = []string{"EDGES", "SHADED", "WIRE"}
+
 func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, physW, physH int) int {
 	c := p.ctrl
 
@@ -74,10 +76,10 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 	rgtx.Constraints.Min = image.Point{}
 	rgtx.Constraints.Max = image.Pt(max(120, physW-32), maxInnerH)
 	_, shadingIdx, isXRay := ResolveUnifiedShading(c)
-	rightChildren := []layout.FlexChild{
+	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return components.SegmentedControl(gtx, th,
-				[]string{"EDGES", "SHADED", "WIRE"},
+				hudShadingLabels,
 				shadingIdx,
 				p.hudShadingClicks[:],
 				components.SegmentedOpts{HeightDp: unit.Dp(22)},
@@ -101,8 +103,7 @@ func (p *ViewportPanel) layoutFloatingHUD(gtx layout.Context, th *theme.Theme, p
 				ToggleXRayShading(c)
 			}, components.ButtonOpts{AccentTint: true})
 		}),
-	}
-	rightDims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(rgtx, rightChildren...)
+	)
 	rightCall := rightMacro.Stop()
 
 	padX := gtx.Dp(unit.Dp(12))
