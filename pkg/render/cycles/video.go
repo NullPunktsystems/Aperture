@@ -662,7 +662,7 @@ func writeFramePNG(path string, img *image.RGBA) error {
 	bw := turntableBufPool.Get().(*bufio.Writer)
 	bw.Reset(f)
 	enc := png.Encoder{
-		CompressionLevel: png.BestSpeed,
+		CompressionLevel: png.NoCompression,
 		BufferPool:       turntablePNGPool,
 	}
 	encErr := enc.Encode(bw, img)

@@ -13,41 +13,51 @@ import (
 
 func TestMultiPhysicsDatasetGenerators(t *testing.T) {
 	type genCase struct {
-		name      string
-		spec      SurrogateSpec
-		fn        func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error)
-		minValid  int
+		name     string
+		spec     SurrogateSpec
+		fn       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error)
+		minValid int
 	}
 
 	cases := []genCase{
 		{
-			name:     "stealth_rcs",
-			spec:     StealthRCSSpec(),
-			fn:       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) { return GenerateStealthRCSDataset(ctx, n, seed, workers, format, w) },
+			name: "stealth_rcs",
+			spec: StealthRCSSpec(),
+			fn: func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) {
+				return GenerateStealthRCSDataset(ctx, n, seed, workers, format, w)
+			},
 			minValid: 12,
 		},
 		{
-			name:     "propulsion_cycle",
-			spec:     PropulsionCycleSpec(),
-			fn:       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) { return GeneratePropulsionCycleDataset(ctx, n, seed, workers, format, w) },
+			name: "propulsion_cycle",
+			spec: PropulsionCycleSpec(),
+			fn: func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) {
+				return GeneratePropulsionCycleDataset(ctx, n, seed, workers, format, w)
+			},
 			minValid: 12,
 		},
 		{
-			name:     "fbw_autotuner",
-			spec:     FBWAutotunerSpec(),
-			fn:       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) { return GenerateFBWAutotunerDataset(ctx, n, seed, workers, format, w) },
+			name: "fbw_autotuner",
+			spec: FBWAutotunerSpec(),
+			fn: func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) {
+				return GenerateFBWAutotunerDataset(ctx, n, seed, workers, format, w)
+			},
 			minValid: 12,
 		},
 		{
-			name:     "structures_flutter",
-			spec:     StructuresFlutterSpec(),
-			fn:       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) { return GenerateStructuresFlutterDataset(ctx, n, seed, workers, format, w) },
+			name: "structures_flutter",
+			spec: StructuresFlutterSpec(),
+			fn: func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) {
+				return GenerateStructuresFlutterDataset(ctx, n, seed, workers, format, w)
+			},
 			minValid: 12,
 		},
 		{
-			name:     "inverse_designer",
-			spec:     InverseDesignerSpec(),
-			fn:       func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) { return GenerateInverseDesignerDataset(ctx, n, seed, workers, format, w) },
+			name: "inverse_designer",
+			spec: InverseDesignerSpec(),
+			fn: func(ctx context.Context, n int, seed int64, workers int, format string, w *bytes.Buffer) (int, error) {
+				return GenerateInverseDesignerDataset(ctx, n, seed, workers, format, w)
+			},
 			minValid: 12,
 		},
 	}

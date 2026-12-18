@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Aperture/pkg/evo/topology"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // PartKind identifies which aircraft subsystem/part is being evolved.
@@ -68,34 +68,34 @@ const (
 
 // EvolutionConfig configures an evolutionary or topology optimization run.
 type EvolutionConfig struct {
-	Part             PartKind           `json:"part"`
-	Objective        ObjectivePreset    `json:"objective,omitempty"`
-	Backend          ComputeBackendKind `json:"backend"`
-	ColabGPU         ColabGPU           `json:"colab_gpu"`
-	AutoPolicy       AutoOffloadPolicy  `json:"auto_policy"`
-	PopSize            int                  `json:"pop_size"`                 // Population size (8..128, default 16)
-	Generations        int                  `json:"generations"`              // Evolution loops (5..500, default 20)
-	Seed               int64                `json:"seed"`
-	CrossoverProb      float64              `json:"crossover_prob"`           // SBX crossover probability (default 0.9)
-	MutationProb       float64              `json:"mutation_prob"`            // Per-gene polynomial mutation prob (default 1/N)
-	MutationSigma      float64              `json:"mutation_sigma,omitempty"` // Mutation perturbation scale (default 0.25)
-	EtaC               float64              `json:"eta_c"`                    // SBX distribution index (default 15)
-	EtaM               float64              `json:"eta_m"`                    // Polynomial mutation index (default 20)
-	FlightMach         float64              `json:"flight_mach"`              // Design point Mach
-	TargetMach         float64              `json:"target_mach,omitempty"`    // Optional UI alias for FlightMach
-	AltitudeM          float64              `json:"altitude_m"`               // Design point altitude [m]
-	AlphaDeg           float64              `json:"alpha_deg"`                // Design AoA [deg]
-	MinThickness       float64              `json:"min_thickness"`            // Airfoil min t/c constraint
-	MaxThickness       float64              `json:"max_thickness"`            // Airfoil max t/c constraint
-	MinStaticMarginPct      float64              `json:"min_static_margin_pct,omitempty"`   // Optional static margin floor [% MAC]
-	MaxRCSdBsm              float64              `json:"max_rcs_dbsm,omitempty"`            // Optional frontal RCS ceiling [dBsm] (0 = disabled)
-	MaxStallSpeedMS         float64              `json:"max_stall_speed_ms,omitempty"`      // Optional stall speed ceiling [m/s] (0 = disabled)
-	MinFuelVolumeM3         float64              `json:"min_fuel_volume_m3,omitempty"`      // Optional internal wing volume floor [m^3] (0 = disabled)
+	Part                    PartKind             `json:"part"`
+	Objective               ObjectivePreset      `json:"objective,omitempty"`
+	Backend                 ComputeBackendKind   `json:"backend"`
+	ColabGPU                ColabGPU             `json:"colab_gpu"`
+	AutoPolicy              AutoOffloadPolicy    `json:"auto_policy"`
+	PopSize                 int                  `json:"pop_size"`    // Population size (8..128, default 16)
+	Generations             int                  `json:"generations"` // Evolution loops (5..500, default 20)
+	Seed                    int64                `json:"seed"`
+	CrossoverProb           float64              `json:"crossover_prob"`                      // SBX crossover probability (default 0.9)
+	MutationProb            float64              `json:"mutation_prob"`                       // Per-gene polynomial mutation prob (default 1/N)
+	MutationSigma           float64              `json:"mutation_sigma,omitempty"`            // Mutation perturbation scale (default 0.25)
+	EtaC                    float64              `json:"eta_c"`                               // SBX distribution index (default 15)
+	EtaM                    float64              `json:"eta_m"`                               // Polynomial mutation index (default 20)
+	FlightMach              float64              `json:"flight_mach"`                         // Design point Mach
+	TargetMach              float64              `json:"target_mach,omitempty"`               // Optional UI alias for FlightMach
+	AltitudeM               float64              `json:"altitude_m"`                          // Design point altitude [m]
+	AlphaDeg                float64              `json:"alpha_deg"`                           // Design AoA [deg]
+	MinThickness            float64              `json:"min_thickness"`                       // Airfoil min t/c constraint
+	MaxThickness            float64              `json:"max_thickness"`                       // Airfoil max t/c constraint
+	MinStaticMarginPct      float64              `json:"min_static_margin_pct,omitempty"`     // Optional static margin floor [% MAC]
+	MaxRCSdBsm              float64              `json:"max_rcs_dbsm,omitempty"`              // Optional frontal RCS ceiling [dBsm] (0 = disabled)
+	MaxStallSpeedMS         float64              `json:"max_stall_speed_ms,omitempty"`        // Optional stall speed ceiling [m/s] (0 = disabled)
+	MinFuelVolumeM3         float64              `json:"min_fuel_volume_m3,omitempty"`        // Optional internal wing volume floor [m^3] (0 = disabled)
 	PreserveSubsonicAirfoil bool                 `json:"preserve_subsonic_airfoil,omitempty"` // Keep subsonic airfoil family during full-aircraft optimization
-	VariableConstraints     []VariableConstraint `json:"variable_constraints,omitempty"`    // Per-gene lock & [min, max] bounds
+	VariableConstraints     []VariableConstraint `json:"variable_constraints,omitempty"`      // Per-gene lock & [min, max] bounds
 	SIMPConfig              *topology.SIMPConfig `json:"simp_config,omitempty"`
 	TargetWingID            string               `json:"target_wing_id,omitempty"` // Optional wing ID override
-	ColabClient      *colab.Client      `json:"-"`                        // Optional injected Colab client for tests/UI
+	ColabClient             *colab.Client        `json:"-"`                        // Optional injected Colab client for tests/UI
 
 	// Online Neural-Ensemble Surrogate-Assisted Evolution settings (pkg/evo/neural)
 	UseNeuralSurrogate  bool             `json:"use_neural_surrogate"` // Enable 5-MLP deep ensemble UCB screening
@@ -233,18 +233,18 @@ func (c EvolutionConfig) WorkloadScore() int {
 
 // Candidate represents one evaluated design in the evolutionary population.
 type Candidate struct {
-	ID            string             `json:"id"`
-	Part          PartKind           `json:"part"`
-	Generation    int                `json:"generation"`
-	Genome        []float64          `json:"genome"`
-	Objectives    []float64          `json:"objectives"`     // Minimization objectives for NSGA-II
-	ObjectiveNames []string          `json:"objective_names"`
-	Metrics       map[string]float64 `json:"metrics"`        // Human-readable physical metrics (L/D, RCS_dBsm, etc.)
-	ConstraintViol float64           `json:"constraint_viol"`
-	ScalarScore   float64            `json:"scalar_score"`   // Higher is better (convenience ranking)
-	Rank          int                `json:"rank"`           // Pareto front rank (0 = non-dominated)
-	CrowdingDist  float64            `json:"crowding_dist"`
-	Topology      *topology.SIMPResult `json:"topology,omitempty"`
+	ID             string               `json:"id"`
+	Part           PartKind             `json:"part"`
+	Generation     int                  `json:"generation"`
+	Genome         []float64            `json:"genome"`
+	Objectives     []float64            `json:"objectives"` // Minimization objectives for NSGA-II
+	ObjectiveNames []string             `json:"objective_names"`
+	Metrics        map[string]float64   `json:"metrics"` // Human-readable physical metrics (L/D, RCS_dBsm, etc.)
+	ConstraintViol float64              `json:"constraint_viol"`
+	ScalarScore    float64              `json:"scalar_score"` // Higher is better (convenience ranking)
+	Rank           int                  `json:"rank"`         // Pareto front rank (0 = non-dominated)
+	CrowdingDist   float64              `json:"crowding_dist"`
+	Topology       *topology.SIMPResult `json:"topology,omitempty"`
 }
 
 // GenerationEvent is streamed live to the Gio UI and MCP clients after each generation.
@@ -270,20 +270,20 @@ type ProgressFunc func(ev GenerationEvent)
 
 // EvolutionResult summarizes the completed evolutionary run.
 type EvolutionResult struct {
-	Part            PartKind             `json:"part"`
-	BackendRequested ComputeBackendKind  `json:"backend_requested"`
-	BackendUsed     ComputeBackendKind   `json:"backend_used"`
-	RoutingReason   string               `json:"routing_reason"`
-	ColabSession    string               `json:"colab_session,omitempty"`
-	GPUProbe        compute.GPUProbe     `json:"gpu_probe"`
-	Baseline        Candidate            `json:"baseline"`
-	Best            Candidate            `json:"best"`
-	ParetoFront     []Candidate          `json:"pareto_front"`
-	History         []GenerationEvent    `json:"history"`
-	TopologyResult  *topology.SIMPResult `json:"topology_result,omitempty"`
-	MAPElites       *MAPElitesArchive    `json:"map_elites,omitempty"`
-	ElapsedMS       int64                `json:"elapsed_ms"`
-	FallbackWarning string               `json:"fallback_warning,omitempty"`
+	Part             PartKind             `json:"part"`
+	BackendRequested ComputeBackendKind   `json:"backend_requested"`
+	BackendUsed      ComputeBackendKind   `json:"backend_used"`
+	RoutingReason    string               `json:"routing_reason"`
+	ColabSession     string               `json:"colab_session,omitempty"`
+	GPUProbe         compute.GPUProbe     `json:"gpu_probe"`
+	Baseline         Candidate            `json:"baseline"`
+	Best             Candidate            `json:"best"`
+	ParetoFront      []Candidate          `json:"pareto_front"`
+	History          []GenerationEvent    `json:"history"`
+	TopologyResult   *topology.SIMPResult `json:"topology_result,omitempty"`
+	MAPElites        *MAPElitesArchive    `json:"map_elites,omitempty"`
+	ElapsedMS        int64                `json:"elapsed_ms"`
+	FallbackWarning  string               `json:"fallback_warning,omitempty"`
 }
 
 // ApplyCandidateToModel returns an atomic, reversible model.Command that applies
@@ -291,9 +291,9 @@ type EvolutionResult struct {
 func ApplyCandidateToModel(m *model.AircraftModel, cand Candidate) model.Command {
 	if m == nil {
 		return &model.FuncCommand{
-			CmdID: "evo:apply:nil",
-			Desc:  "Apply evolved candidate (nil model)",
-			DoFn:  func(*model.AircraftModel) error { return fmt.Errorf("evo: nil AircraftModel") },
+			CmdID:  "evo:apply:nil",
+			Desc:   "Apply evolved candidate (nil model)",
+			DoFn:   func(*model.AircraftModel) error { return fmt.Errorf("evo: nil AircraftModel") },
 			UndoFn: func(*model.AircraftModel) error { return nil },
 		}
 	}

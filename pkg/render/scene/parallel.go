@@ -2,6 +2,8 @@ package scene
 
 import (
 	"math"
+	"sync"
+	"unsafe"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
@@ -35,9 +37,65 @@ type previewCompJob struct {
 }
 
 type previewCompResult struct {
-	mb         *MeshBuffer
-	panelCount uint32
-	isWing     bool
+	positions     []float32
+	normals       []float32 // nil when identity-indexed and 1:1 with smoothNormals
+	smoothNormals [][3]float32
+	indices       []uint32 // nil when identity-indexed (0..nCorners-1)
+	panelID       []uint32
+	bbox          math3d.BBox3
+	compID        uint32
+	panelCount    uint32
+	isWing        bool
+}
+
+type compBuildScratch struct {
+	normals []float32
+	indices []uint32
+	compID  []uint32
+}
+
+const compBuildScratchMaxTris = 128 << 10
+
+var compBuildScratchPool = sync.Pool{
+	New: func() any {
+		return &compBuildScratch{}
+	},
+}
+
+func getCompBuildScratch(estTris int) *compBuildScratch {
+	sc := compBuildScratchPool.Get().(*compBuildScratch)
+	if cap(sc.normals) < estTris*9 {
+		sc.normals = make([]float32, 0, estTris*9)
+	} else {
+		sc.normals = sc.normals[:0]
+	}
+	if cap(sc.indices) < estTris*3 {
+		sc.indices = make([]uint32, 0, estTris*3)
+	} else {
+		sc.indices = sc.indices[:0]
+	}
+	if cap(sc.compID) < estTris {
+		sc.compID = make([]uint32, 0, estTris)
+	} else {
+		sc.compID = sc.compID[:0]
+	}
+	return sc
+}
+
+func putCompBuildScratch(sc *compBuildScratch) {
+	if cap(sc.compID) <= compBuildScratchMaxTris && cap(sc.normals) <= compBuildScratchMaxTris*9 {
+		sc.normals = sc.normals[:0]
+		sc.indices = sc.indices[:0]
+		sc.compID = sc.compID[:0]
+		compBuildScratchPool.Put(sc)
+	}
+}
+
+func smoothNormalsAsFloat32(sn [][3]float32) []float32 {
+	if len(sn) == 0 {
+		return nil
+	}
+	return unsafe.Slice((*float32)(unsafe.Pointer(&sn[0][0])), len(sn)*3)
 }
 
 func estimatePreviewMeshTriangles(m *model.AircraftModel) int {
@@ -112,11 +170,12 @@ func buildPreviewComponentJob(
 	default:
 		estTris = estimateFuselageTriangles(job.fuse)
 	}
+	sc := getCompBuildScratch(estTris)
 	mb := &MeshBuffer{
 		Positions:   make([]float32, 0, estTris*9),
-		Normals:     make([]float32, 0, estTris*9),
-		Indices:     make([]uint32, 0, estTris*3),
-		ComponentID: make([]uint32, 0, estTris),
+		Normals:     sc.normals,
+		Indices:     sc.indices,
+		ComponentID: sc.compID,
 		PanelID:     make([]uint32, 0, estTris),
 		BBox:        math3d.EmptyBBox3(),
 	}
@@ -182,16 +241,51 @@ func buildPreviewComponentJob(
 	// Each component owns a unique ComponentID, and ComputeSmoothNormals buckets
 	// vertices by (ComponentID, quantized XYZ), so per-component smooth normals
 	// and pole overrides are bit-for-bit identical to running them post-merge.
-	mb.ComputeBBox()
-	recalcSmoothNormalsFast(mb, 0)
-	if len(poleRecs) > 0 {
-		applyPoleNormalsAndSyncFlat(mb, poleRecs)
+	nCorners := mb.TriangleCount() * 3
+	isIdentityNoPole := len(poleRecs) == 0 && len(mb.Indices) == nCorners && len(mb.Positions) == nCorners*3
+	if isIdentityNoPole {
+		for j := 0; j < nCorners; j++ {
+			if mb.Indices[j] != uint32(j) {
+				isIdentityNoPole = false
+				break
+			}
+		}
+	}
+
+	var savedNormals []float32
+	var savedIndices []uint32
+	if isIdentityNoPole {
+		recalcSmoothNormalsFastSerialNoFlatWithBBox(mb, 0)
+		sc.normals = mb.Normals
+		sc.indices = mb.Indices
+		sc.compID = mb.ComponentID
+		putCompBuildScratch(sc)
+	} else {
+		mb.ComputeBBox()
+		recalcSmoothNormalsFastSerial(mb, 0)
+		if len(poleRecs) > 0 {
+			applyPoleNormalsAndSyncFlat(mb, poleRecs)
+		}
+		savedNormals = make([]float32, len(mb.Normals))
+		copy(savedNormals, mb.Normals)
+		savedIndices = make([]uint32, len(mb.Indices))
+		copy(savedIndices, mb.Indices)
+		sc.normals = mb.Normals
+		sc.indices = mb.Indices
+		sc.compID = mb.ComponentID
+		putCompBuildScratch(sc)
 	}
 
 	return previewCompResult{
-		mb:         mb,
-		panelCount: localPanelID,
-		isWing:     job.kind == previewCompWing,
+		positions:     mb.Positions,
+		normals:       savedNormals,
+		smoothNormals: mb.SmoothNormals,
+		indices:       savedIndices,
+		panelID:       mb.PanelID,
+		bbox:          mb.BBox,
+		compID:        job.compID,
+		panelCount:    localPanelID,
+		isWing:        job.kind == previewCompWing,
 	}
 }
 
@@ -275,16 +369,36 @@ func BuildAircraftPreviewMeshWithWorkers(
 		})
 	}
 
-	// Deterministic sequential merge into exact-sized SoA slices.
+	// Deterministic parallel merge into exact-sized SoA slices via precomputed offsets.
+	type mergeOffset struct {
+		posOff      int
+		idxOff      int
+		triOff      int
+		smOff       int
+		vertOffset  uint32
+		basePanelID uint32
+	}
+	offsets := make([]mergeOffset, len(results))
 	var totalPos, totalIdx, totalTri, totalSmooth int
-	for _, res := range results {
-		if res.mb == nil || res.mb.TriangleCount() == 0 {
-			continue
+	basePanelID := uint32(1)
+	vertOffset := uint32(0)
+	for i, res := range results {
+		offsets[i] = mergeOffset{
+			posOff:      totalPos,
+			idxOff:      totalIdx,
+			triOff:      totalTri,
+			smOff:       totalSmooth,
+			vertOffset:  vertOffset,
+			basePanelID: basePanelID,
 		}
-		totalPos += len(res.mb.Positions)
-		totalIdx += len(res.mb.Indices)
-		totalTri += res.mb.TriangleCount()
-		totalSmooth += len(res.mb.SmoothNormals)
+		if nTri := len(res.panelID); nTri > 0 {
+			totalPos += len(res.positions)
+			totalIdx += nTri * 3
+			totalTri += nTri
+			totalSmooth += len(res.smoothNormals)
+			vertOffset += uint32(len(res.positions) / 3)
+		}
+		basePanelID += res.panelCount
 	}
 
 	out := &MeshBuffer{
@@ -298,53 +412,74 @@ func BuildAircraftPreviewMeshWithWorkers(
 		BBox:          math3d.EmptyBBox3(),
 	}
 
-	basePanelID := uint32(1)
-	vertOffset := uint32(0)
-	posOff, idxOff, triOff, smOff := 0, 0, 0, 0
-	for _, res := range results {
-		cb := res.mb
-		if cb != nil && cb.TriangleCount() > 0 {
-			copy(out.Positions[posOff:], cb.Positions)
-			copy(out.Normals[posOff:], cb.Normals)
-			posOff += len(cb.Positions)
-
-			copy(out.SmoothNormals[smOff:], cb.SmoothNormals)
-			smOff += len(cb.SmoothNormals)
-
-			copy(out.ComponentID[triOff:], cb.ComponentID)
-
-			dstIdx := out.Indices[idxOff : idxOff+len(cb.Indices)]
-			if vertOffset == 0 {
-				copy(dstIdx, cb.Indices)
-			} else {
-				for j, idx := range cb.Indices {
-					dstIdx[j] = idx + vertOffset
-				}
-			}
-			idxOff += len(cb.Indices)
-
-			dstPID := out.PanelID[triOff : triOff+len(cb.PanelID)]
-			if res.isWing {
-				for j, pid := range cb.PanelID {
-					flags := pid & panelFlagMask
-					dstPID[j] = ((pid + basePanelID) & 0xFFFF) | flags
-				}
-			} else {
-				for j, pid := range cb.PanelID {
-					flags := pid & panelFlagMask
-					local := pid &^ panelFlagMask
-					dstPID[j] = (local + basePanelID) | flags
-				}
-			}
-			triOff += len(cb.PanelID)
-
-			if cb.BBox.Min.X <= cb.BBox.Max.X {
-				out.BBox.Expand(cb.BBox.Min)
-				out.BBox.Expand(cb.BBox.Max)
-			}
-			vertOffset += uint32(len(cb.Positions) / 3)
+	copyOne := func(i int) {
+		res := results[i]
+		nTri := len(res.panelID)
+		if nTri == 0 {
+			return
 		}
-		basePanelID += res.panelCount
+		off := offsets[i]
+		copy(out.Positions[off.posOff:], res.positions)
+		copy(out.SmoothNormals[off.smOff:], res.smoothNormals)
+		dstNorm := out.Normals[off.posOff : off.posOff+len(res.positions)]
+		if res.normals != nil {
+			copy(dstNorm, res.normals)
+		} else {
+			copy(dstNorm, smoothNormalsAsFloat32(res.smoothNormals))
+		}
+
+		dstComp := out.ComponentID[off.triOff : off.triOff+nTri]
+		cid := res.compID
+		for j := range dstComp {
+			dstComp[j] = cid
+		}
+
+		nIdx := nTri * 3
+		dstIdx := out.Indices[off.idxOff : off.idxOff+nIdx]
+		vo := off.vertOffset
+		if res.indices != nil {
+			if vo == 0 {
+				copy(dstIdx, res.indices)
+			} else {
+				for j, idx := range res.indices {
+					dstIdx[j] = idx + vo
+				}
+			}
+		} else {
+			for j := 0; j < nIdx; j++ {
+				dstIdx[j] = vo + uint32(j)
+			}
+		}
+
+		dstPID := out.PanelID[off.triOff : off.triOff+nTri]
+		bp := off.basePanelID
+		if res.isWing {
+			for j, pid := range res.panelID {
+				flags := pid & panelFlagMask
+				dstPID[j] = ((pid + bp) & 0xFFFF) | flags
+			}
+		} else {
+			for j, pid := range res.panelID {
+				flags := pid & panelFlagMask
+				local := pid &^ panelFlagMask
+				dstPID[j] = (local + bp) | flags
+			}
+		}
+	}
+
+	if len(results) > 1 && totalTri >= 8192 {
+		runIndexedParallel(len(results), workers, copyOne)
+	} else {
+		for i := range results {
+			copyOne(i)
+		}
+	}
+
+	for _, res := range results {
+		if len(res.panelID) > 0 && res.bbox.Min.X <= res.bbox.Max.X {
+			out.BBox.Expand(res.bbox.Min)
+			out.BBox.Expand(res.bbox.Max)
+		}
 	}
 	return out
 }

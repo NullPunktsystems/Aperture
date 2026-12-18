@@ -23,16 +23,16 @@ type symPlan struct {
 
 // panelForceCache holds invariant per-panel geometry for force/moment/RHS loops.
 type panelForceCache struct {
-	n              int
-	midX, midY, midZ   []float64
-	lx, ly, lz         []float64
-	rRelX, rRelY, rRelZ []float64
+	n                         int
+	midX, midY, midZ          []float64
+	lx, ly, lz                []float64
+	rRelX, rRelY, rRelZ       []float64
 	colRelX, colRelY, colRelZ []float64
-	area, chord        []float64
-	ctrlSlot           []int
-	ctrlGain           []float64
-	hasAnyControl      bool
-	activeSlots        [model.NumControlSlots]bool
+	area, chord               []float64
+	ctrlSlot                  []int
+	ctrlGain                  []float64
+	hasAnyControl             bool
+	activeSlots               [model.NumControlSlots]bool
 }
 
 // Solver holds a pre-assembled, pre-factored Level-2 VLM system for a fixed
@@ -55,9 +55,9 @@ type Solver struct {
 	isPlanar bool
 
 	sym    *symPlan
-	luSym  *linalg.DenseLU
-	luAnti *linalg.DenseLU
-	luFull *linalg.DenseLU
+	luSym  *denseLUFast
+	luAnti *denseLUFast
+	luFull *denseLUFast
 
 	antiMu sync.Mutex
 }
@@ -101,8 +101,17 @@ func validateMeshAndConfig(mesh *aero.VLMMesh, cfg Config) error {
 }
 
 func newSolverInternal(ctx context.Context, mesh *aero.VLMMesh, cfg Config, buildAnti bool, opts ...aero.SolveOption) (*Solver, error) {
+	s, _, err := newSolverCore(ctx, mesh, cfg, buildAnti, false, opts...)
+	return s, err
+}
+
+func newSolverPooled(ctx context.Context, mesh *aero.VLMMesh, cfg Config, buildAnti bool, opts ...aero.SolveOption) (*Solver, func(), error) {
+	return newSolverCore(ctx, mesh, cfg, buildAnti, true, opts...)
+}
+
+func newSolverCore(ctx context.Context, mesh *aero.VLMMesh, cfg Config, buildAnti, pooled bool, opts ...aero.SolveOption) (*Solver, func(), error) {
 	if err := validateMeshAndConfig(mesh, cfg); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	o := aero.ApplyOptions(opts)
 	mach := cfg.Mach
@@ -120,9 +129,9 @@ func newSolverInternal(ctx context.Context, mesh *aero.VLMMesh, cfg Config, buil
 	hasGround := cfg.HeightAGL > 0 && cfg.HeightAGL < 2.0*math.Max(1.0, mesh.Ref.BRef)
 	zGround := -cfg.HeightAGL
 
-	soa := packSoA(mesh, beta, coreFrac)
+	soa, soaBuf := packSoAWithBuf(mesh, beta, coreFrac, pooled)
 	plan := buildTrefftzPlan(mesh)
-	fcache := buildPanelForceCache(mesh)
+	fcache, fcBuf := buildPanelForceCacheWithBuf(mesh, pooled)
 	isPlanar := !hasGround && isPlanarMesh(mesh, math.Max(1e-6, mesh.Ref.BRef))
 
 	s := &Solver{
@@ -141,39 +150,78 @@ func newSolverInternal(ctx context.Context, mesh *aero.VLMMesh, cfg Config, buil
 		sym:        detectYSymmetry(mesh),
 	}
 
+	var matSlabs [][]float64
 	if s.sym != nil {
-		if err := s.assembleAndFactorSym(ctx, buildAnti); err != nil {
-			return nil, err
+		var err error
+		matSlabs, err = s.assembleAndFactorSymInternal(ctx, buildAnti, pooled)
+		if err != nil {
+			if pooled {
+				putFloatSlab(soaBuf)
+				putFloatSlab(fcBuf)
+				for _, sl := range matSlabs {
+					putFloatSlab(sl)
+				}
+			}
+			return nil, nil, err
 		}
 	} else {
-		if err := s.assembleAndFactorFull(ctx); err != nil {
-			return nil, err
+		var err error
+		matSlabs, err = s.assembleAndFactorFullInternal(ctx, pooled)
+		if err != nil {
+			if pooled {
+				putFloatSlab(soaBuf)
+				putFloatSlab(fcBuf)
+				for _, sl := range matSlabs {
+					putFloatSlab(sl)
+				}
+			}
+			return nil, nil, err
 		}
 	}
-	return s, nil
+	release := func() {
+		if !pooled {
+			return
+		}
+		putFloatSlab(soaBuf)
+		putFloatSlab(fcBuf)
+		for _, sl := range matSlabs {
+			putFloatSlab(sl)
+		}
+	}
+	return s, release, nil
 }
 
 func buildPanelForceCache(mesh *aero.VLMMesh) panelForceCache {
+	fc, _ := buildPanelForceCacheWithBuf(mesh, false)
+	return fc
+}
+
+func buildPanelForceCacheWithBuf(mesh *aero.VLMMesh, pooled bool) (panelForceCache, []float64) {
 	n := len(mesh.Panels)
-	buf := make([]float64, 15*n)
+	var buf []float64
+	if pooled {
+		buf = getFloatSlab(15 * n)
+	} else {
+		buf = make([]float64, 15*n)
+	}
 	fc := panelForceCache{
-		n:         n,
-		midX:      buf[0*n : 1*n],
-		midY:      buf[1*n : 2*n],
-		midZ:      buf[2*n : 3*n],
-		lx:        buf[3*n : 4*n],
-		ly:        buf[4*n : 5*n],
-		lz:        buf[5*n : 6*n],
-		rRelX:     buf[6*n : 7*n],
-		rRelY:     buf[7*n : 8*n],
-		rRelZ:     buf[8*n : 9*n],
-		colRelX:   buf[9*n : 10*n],
-		colRelY:   buf[10*n : 11*n],
-		colRelZ:   buf[11*n : 12*n],
-		area:      buf[12*n : 13*n],
-		chord:     buf[13*n : 14*n],
-		ctrlGain:  buf[14*n : 15*n],
-		ctrlSlot:  make([]int, n),
+		n:        n,
+		midX:     buf[0*n : 1*n],
+		midY:     buf[1*n : 2*n],
+		midZ:     buf[2*n : 3*n],
+		lx:       buf[3*n : 4*n],
+		ly:       buf[4*n : 5*n],
+		lz:       buf[5*n : 6*n],
+		rRelX:    buf[6*n : 7*n],
+		rRelY:    buf[7*n : 8*n],
+		rRelZ:    buf[8*n : 9*n],
+		colRelX:  buf[9*n : 10*n],
+		colRelY:  buf[10*n : 11*n],
+		colRelZ:  buf[11*n : 12*n],
+		area:     buf[12*n : 13*n],
+		chord:    buf[13*n : 14*n],
+		ctrlGain: buf[14*n : 15*n],
+		ctrlSlot: make([]int, n),
 	}
 	mrc := mesh.Ref.MRCCAD
 	for i, p := range mesh.Panels {
@@ -193,7 +241,7 @@ func buildPanelForceCache(mesh *aero.VLMMesh) panelForceCache {
 			fc.activeSlots[p.ControlSlot] = true
 		}
 	}
-	return fc
+	return fc, buf
 }
 
 // detectYSymmetry checks whether mesh has exact Y-mirror symmetry:
@@ -328,8 +376,19 @@ func (s *Solver) aicEntry(i, j int, px, py, pz, nx, ny, nz float64, surfI int, t
 }
 
 func (s *Solver) assembleAndFactorFull(ctx context.Context) error {
+	_, err := s.assembleAndFactorFullInternal(ctx, false)
+	return err
+}
+
+func (s *Solver) assembleAndFactorFullInternal(ctx context.Context, pooled bool) ([][]float64, error) {
 	n := s.soa.n
-	aic := make([]float64, n*n)
+	var aic []float64
+	if pooled {
+		aic = getFloatSlab(n * n)
+	} else {
+		aic = make([]float64, n*n)
+	}
+	slabs := [][]float64{aic}
 	soa := &s.soa
 	twoZG := 2.0 * s.zGround
 	hasGround := s.hasGround
@@ -364,26 +423,125 @@ func (s *Solver) assembleAndFactorFull(ctx context.Context) error {
 		}
 	})
 	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+		return slabs, ctx.Err()
 	}
-	lu, err := linalg.FactorLUInPlace(n, aic)
+	lu, err := factorLUFast(n, aic)
 	if err != nil {
-		return err
+		return slabs, err
 	}
 	s.luFull = lu
-	return nil
+	return slabs, nil
 }
 
-func (s *Solver) assembleAndFactorSym(ctx context.Context, buildAnti bool) error {
+type packedHalfSoA struct {
+	n      int
+	n4     int
+	padded int
+	ax     []float64
+	ay     []float64
+	az     []float64
+	bx     []float64
+	by     []float64
+	bz     []float64
+	r0x    []float64
+	r0y    []float64
+	r0z    []float64
+	rc2    []float64
+	rc2r02 []float64
+}
+
+var l2FloatSlabPool = sync.Pool{}
+
+func getFloatSlab(n int) []float64 {
+	if v := l2FloatSlabPool.Get(); v != nil {
+		s := v.([]float64)
+		if cap(s) >= n {
+			return s[:n]
+		}
+	}
+	return make([]float64, n)
+}
+
+func putFloatSlab(s []float64) {
+	if cap(s) > 0 && cap(s) <= 262144 {
+		l2FloatSlabPool.Put(s[:0])
+	}
+}
+
+func packHalfSoA(soa *horseshoeSoA, indices []int) (packedHalfSoA, []float64) {
+	n := len(indices)
+	if n == 0 {
+		return packedHalfSoA{}, nil
+	}
+	n4 := (n + 3) / 4
+	padded := n4 * 4
+	slab := getFloatSlab(11 * padded)
+	p := packedHalfSoA{
+		n:      n,
+		n4:     n4,
+		padded: padded,
+		ax:     slab[0*padded : 1*padded],
+		ay:     slab[1*padded : 2*padded],
+		az:     slab[2*padded : 3*padded],
+		bx:     slab[3*padded : 4*padded],
+		by:     slab[4*padded : 5*padded],
+		bz:     slab[5*padded : 6*padded],
+		r0x:    slab[6*padded : 7*padded],
+		r0y:    slab[7*padded : 8*padded],
+		r0z:    slab[8*padded : 9*padded],
+		rc2:    slab[9*padded : 10*padded],
+		rc2r02: slab[10*padded : 11*padded],
+	}
+	for k, idx := range indices {
+		p.ax[k] = soa.ax[idx]
+		p.ay[k] = soa.ay[idx]
+		p.az[k] = soa.az[idx]
+		p.bx[k] = soa.bx[idx]
+		p.by[k] = soa.by[idx]
+		p.bz[k] = soa.bz[idx]
+		p.r0x[k] = soa.r0x[idx]
+		p.r0y[k] = soa.r0y[idx]
+		p.r0z[k] = soa.r0z[idx]
+		p.rc2[k] = soa.rc2[idx]
+		p.rc2r02[k] = soa.rc2r02[idx]
+	}
+	// Pad trailing lanes with safe non-degenerate coordinates so SIMD never hits r1sq < 1e-24.
+	for k := n; k < padded; k++ {
+		p.ax[k] = 1e6
+		p.ay[k] = 1e6
+		p.az[k] = 1e6
+		p.bx[k] = 1e6 + 1.0
+		p.by[k] = 1e6
+		p.bz[k] = 1e6
+		p.r0x[k] = 1.0
+		p.r0y[k] = 0
+		p.r0z[k] = 0
+		p.rc2[k] = 1.0
+		p.rc2r02[k] = 1.0
+	}
+	return p, slab
+}
+
+func (s *Solver) assembleAndFactorSymInternal(ctx context.Context, buildAnti, pooled bool) ([][]float64, error) {
 	sym := s.sym
 	m := len(sym.leftIdx)
 	k := len(sym.centerIdx)
 	mAnti := m + k
 
-	aSym := make([]float64, m*m)
-	var aAnti []float64
+	var aSym, aAnti []float64
+	if pooled {
+		aSym = getFloatSlab(m * m)
+	} else {
+		aSym = make([]float64, m*m)
+	}
+	slabs := [][]float64{aSym}
 	if buildAnti {
-		aAnti = make([]float64, mAnti*mAnti)
+		if pooled {
+			aAnti = getFloatSlab(mAnti * mAnti)
+		} else {
+			aAnti = make([]float64, mAnti*mAnti)
+		}
+		slabs = append(slabs, aAnti)
 	}
 
 	soa := &s.soa
@@ -392,8 +550,30 @@ func (s *Solver) assembleAndFactorSym(ctx context.Context, buildAnti bool) error
 	rightIdx := sym.rightIdx
 	centerIdx := sym.centerIdx
 
+	useSIMD := useAVX2 && soa.singleSurface && !s.hasGround && m >= 4
+	var leftPacked, rightPacked packedHalfSoA
+	var leftSlab, rightSlab []float64
+	if useSIMD {
+		leftPacked, leftSlab = packHalfSoA(soa, leftIdx)
+		rightPacked, rightSlab = packHalfSoA(soa, rightIdx)
+		defer putFloatSlab(leftSlab)
+		defer putFloatSlab(rightSlab)
+	}
+
 	// Assemble top m rows: (A+B) in aSym, and (A-B | D) in aAnti when requested.
 	linalg.ParallelFor(ctx, 0, m, s.maxWorkers, func(iStart, iEnd int) {
+		var stackBuf [256]float64
+		var tmpA, tmpB []float64
+		if useSIMD {
+			pad := leftPacked.padded
+			if 2*pad <= len(stackBuf) {
+				tmpA = stackBuf[:pad]
+				tmpB = stackBuf[pad : 2*pad]
+			} else {
+				tmpA = make([]float64, pad)
+				tmpB = make([]float64, pad)
+			}
+		}
 		for ii := iStart; ii < iEnd; ii++ {
 			i := leftIdx[ii]
 			surfI := soa.surfID[i]
@@ -404,12 +584,28 @@ func (s *Solver) assembleAndFactorSym(ctx context.Context, buildAnti bool) error
 			if buildAnti {
 				antiRow = aAnti[ii*mAnti : (ii+1)*mAnti]
 			}
-			for jj := 0; jj < m; jj++ {
-				a := s.aicEntry(i, leftIdx[jj], px, py, pz, nx, ny, nz, surfI, twoZG)
-				b := s.aicEntry(i, rightIdx[jj], px, py, pz, nx, ny, nz, surfI, twoZG)
-				symRow[jj] = a + b
+			if useSIMD &&
+				evalHorseshoeDotRowFast(px, py, pz, nx, ny, nz, &leftPacked, tmpA) &&
+				evalHorseshoeDotRowFast(px, py, pz, nx, ny, nz, &rightPacked, tmpB) {
 				if buildAnti {
-					antiRow[jj] = a - b
+					for jj := 0; jj < m; jj++ {
+						a, b := tmpA[jj], tmpB[jj]
+						symRow[jj] = a + b
+						antiRow[jj] = a - b
+					}
+				} else {
+					for jj := 0; jj < m; jj++ {
+						symRow[jj] = tmpA[jj] + tmpB[jj]
+					}
+				}
+			} else {
+				for jj := 0; jj < m; jj++ {
+					a := s.aicEntry(i, leftIdx[jj], px, py, pz, nx, ny, nz, surfI, twoZG)
+					b := s.aicEntry(i, rightIdx[jj], px, py, pz, nx, ny, nz, surfI, twoZG)
+					symRow[jj] = a + b
+					if buildAnti {
+						antiRow[jj] = a - b
+					}
 				}
 			}
 			if buildAnti && k > 0 {
@@ -438,38 +634,38 @@ func (s *Solver) assembleAndFactorSym(ctx context.Context, buildAnti bool) error
 		})
 	}
 	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+		return slabs, ctx.Err()
 	}
 
 	if !buildAnti {
-		luS, err := linalg.FactorLUInPlace(m, aSym)
+		luS, err := factorLUFast(m, aSym)
 		if err != nil {
-			return err
+			return slabs, err
 		}
 		s.luSym = luS
-		return nil
+		return slabs, nil
 	}
 
 	// Factor symmetric and antisymmetric blocks concurrently.
-	var luS, luA *linalg.DenseLU
+	var luS, luA *denseLUFast
 	var errS, errA error
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		luA, errA = linalg.FactorLUInPlace(mAnti, aAnti)
+		luA, errA = factorLUFast(mAnti, aAnti)
 	}()
-	luS, errS = linalg.FactorLUInPlace(m, aSym)
+	luS, errS = factorLUFast(m, aSym)
 	wg.Wait()
 	if errS != nil {
-		return errS
+		return slabs, errS
 	}
 	if errA != nil {
-		return errA
+		return slabs, errA
 	}
 	s.luSym = luS
 	s.luAnti = luA
-	return nil
+	return slabs, nil
 }
 
 func (s *Solver) ensureAntiFactored() error {
@@ -523,7 +719,7 @@ func (s *Solver) ensureAntiFactored() error {
 			}
 		})
 	}
-	luA, err := linalg.FactorLUInPlace(mAnti, aAnti)
+	luA, err := factorLUFast(mAnti, aAnti)
 	if err != nil {
 		return err
 	}
@@ -532,16 +728,16 @@ func (s *Solver) ensureAntiFactored() error {
 }
 
 type solveScratch struct {
-	rhs     []float64
-	gamma   []float64
-	rSym    []float64
-	gSym    []float64
-	rAnti   []float64
-	gAnti   []float64
-	stripG  []float64
+	rhs    []float64
+	gamma  []float64
+	rSym   []float64
+	gSym   []float64
+	rAnti  []float64
+	gAnti  []float64
+	stripG []float64
 }
 
-func (s *Solver) newScratch() solveScratch {
+func (s *Solver) newScratch() (solveScratch, []float64) {
 	n := s.soa.n
 	ns := len(s.plan.strips)
 	total := 2*n + ns
@@ -551,7 +747,7 @@ func (s *Solver) newScratch() solveScratch {
 		mAnti = m + len(s.sym.centerIdx)
 		total += 2*m + 2*mAnti
 	}
-	slab := make([]float64, total)
+	slab := getFloatSlab(total)
 	off := 0
 	sc := solveScratch{
 		rhs:    slab[off : off+n],
@@ -565,7 +761,7 @@ func (s *Solver) newScratch() solveScratch {
 		sc.rAnti = slab[off+2*m : off+2*m+mAnti]
 		sc.gAnti = slab[off+2*m+mAnti : off+2*m+2*mAnti]
 	}
-	return sc
+	return sc, slab
 }
 
 func (s *Solver) solveLinear(rhs, dst []float64, sc *solveScratch) error {
@@ -637,7 +833,8 @@ func (s *Solver) SolveConfig(cfg Config) (*Solution, error) {
 		return nil, err
 	}
 	n := s.soa.n
-	sc := s.newScratch()
+	sc, scSlab := s.newScratch()
+	defer putFloatSlab(scSlab)
 
 	baseGamma := make([]float64, n)
 	baseDCp := make([]float64, n)

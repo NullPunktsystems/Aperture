@@ -523,7 +523,7 @@ func checkHealthFormalInvariants(
 
 	// 2. Finite & non-negative mass and CG convex-hull guard.
 	if math.IsNaN(massSt.MassKg) || math.IsInf(massSt.MassKg, 0) || massSt.MassKg < 0 ||
-		math.IsNaN(massSt.CGCAD.X) || math.IsInf(massSt.CGCAD.X, 0) {
+		!massSt.CGCAD.IsFinite() {
 		return ModelHealthItem{
 			ID:          "HEALTH-FORMAL-007",
 			Category:    "Formal",
@@ -536,7 +536,7 @@ func checkHealthFormalInvariants(
 	for _, it := range m.MassItems {
 		if math.IsNaN(it.MassKg) || math.IsInf(it.MassKg, 0) || it.MassKg < 0 ||
 			math.IsNaN(it.FuelMassKg) || math.IsInf(it.FuelMassKg, 0) || it.FuelMassKg < 0 ||
-			math.IsNaN(it.CGCAD.X) || math.IsInf(it.CGCAD.X, 0) {
+			!it.CGCAD.IsFinite() {
 			return ModelHealthItem{
 				ID:          "HEALTH-FORMAL-007",
 				Category:    "Formal",
@@ -578,7 +578,8 @@ func checkHealthFormalInvariants(
 	if math.IsNaN(aero.CLAlpha) || math.IsInf(aero.CLAlpha, 0) ||
 		math.IsNaN(aero.CmAlpha) || math.IsInf(aero.CmAlpha, 0) ||
 		math.IsNaN(aero.XNP) || math.IsInf(aero.XNP, 0) ||
-		math.IsNaN(aero.XCG) || math.IsInf(aero.XCG, 0) {
+		math.IsNaN(aero.XCG) || math.IsInf(aero.XCG, 0) ||
+		math.IsNaN(aero.MAC) || math.IsInf(aero.MAC, 0) {
 		return ModelHealthItem{
 			ID:          "HEALTH-FORMAL-007",
 			Category:    "Formal",

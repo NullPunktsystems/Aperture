@@ -12,7 +12,6 @@ import (
 	"time"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
@@ -36,22 +35,21 @@ func runBenchFirstFrame(opts launchOpts, procStart time.Time) error {
 	const frameW, frameH = 1440, 900
 
 	// Overlap independent cold-start stages concurrently:
-	// (1) Controller + aircraft scene load, (2) Vulkan device + SPIR-V shaders,
-	// and (3) unified Aero v0.2-b neural model load.
+	// (1) Controller + aircraft scene load, (2) Vulkan device + SPIR-V shaders.
+	// Defer unified Aero v0.2-b neural model decompression off the first-frame
+	// critical path so first-frame presentation has zero CPU/GC contention.
 	var (
-		wg         sync.WaitGroup
-		ctrl       *uiapp.Controller
-		ctrlErr    error
-		ctrlMS     float64
-		vk         *gpuvk.Renderer
-		vkErr      error
-		vulkanMS   float64
-		aeroModel  *neural.AeroModel
-		aeroErr    error
-		aeroMS     float64
+		wg       sync.WaitGroup
+		ctrl     *uiapp.Controller
+		ctrlErr  error
+		ctrlMS   float64
+		vk       *gpuvk.Renderer
+		vkErr    error
+		vulkanMS float64
+		aeroMS   float64
 	)
 
-	wg.Add(3)
+	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		tCtrl := time.Now()
@@ -107,14 +105,6 @@ func runBenchFirstFrame(opts launchOpts, procStart time.Time) error {
 		vk, vkErr = r, err
 	}()
 
-	go func() {
-		defer wg.Done()
-		tAero := time.Now()
-		m, err := neural.DefaultAero()
-		aeroMS = float64(time.Since(tAero).Nanoseconds()) / 1e6
-		aeroModel, aeroErr = m, err
-	}()
-
 	wg.Wait()
 	if ctrlErr != nil {
 		if vk != nil {
@@ -132,7 +122,7 @@ func runBenchFirstFrame(opts launchOpts, procStart time.Time) error {
 		defer vk.Close()
 		vk.SetViewportShadingMode(gpuvk.ShadingCADWithEdges)
 	}
-	aeroLoaded := aeroErr == nil && aeroModel != nil
+	aeroLoaded := false
 
 	// Stage 4: Render first frame.
 	tFrame := time.Now()

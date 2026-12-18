@@ -47,7 +47,7 @@ func RunEvolution(ctx context.Context, baseModel *model.AircraftModel, cfg Evolu
 	cfg = cfg.Normalized()
 
 	// 1. Hardware & Colab probing + deterministic BackendAuto routing
-	gpuProbe := compute.ProbeLocalGPU(ctx)
+	gpuProbe := cachedLocalGPUProbe(ctx)
 	colabClient := cfg.ColabClient
 	if colabClient == nil && (cfg.Backend == BackendColabGPU || cfg.Backend == BackendAuto) {
 		colabClient = colab.NewClient()

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestEllipticWingOswaldUnity(t *testing.T) {

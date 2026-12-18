@@ -104,6 +104,7 @@ func TestWorkstationChromeGPUScreenshots(t *testing.T) {
 		}
 		var clicks [32]widget.Clickable
 
+		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 
 		layout.Stack{}.Layout(gtx,
@@ -436,6 +437,7 @@ func TestWaveIApertureProofScreenshots(t *testing.T) {
 		}
 		var clicks [32]widget.Clickable
 
+		paint.FillShape(gtx.Ops, th.Pal.BgCanvas, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		paint.FillShape(gtx.Ops, th.Pal.BgPanel, clip.Rect{Max: gtx.Constraints.Max}.Op())
 		layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

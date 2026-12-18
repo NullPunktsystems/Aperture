@@ -7,6 +7,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -242,8 +243,9 @@ func GeneratePrintableShellSections(spec ShellSlicerSpec) ([]ShellSectionMesh, e
 		baseName = "LWPLA_SHELL"
 	}
 
-	results := make([]ShellSectionMesh, 0, numSections)
-	for secIdx := range numSections {
+	results := make([]ShellSectionMesh, numSections)
+	secErrs := make([]error, numSections)
+	compute.RunIndexedParallel(numSections, 0, func(secIdx int) {
 		z0 := zMin + (float64(secIdx)/float64(numSections))*totalZ
 		z1 := zMin + (float64(secIdx+1)/float64(numSections))*totalZ
 		secHeight := z1 - z0
@@ -256,16 +258,8 @@ func GeneratePrintableShellSections(spec ShellSlicerSpec) ([]ShellSectionMesh, e
 		for k := range kLayers {
 			uZ := float64(k) / float64(kLayers-1)
 			zk := z0 + uZ*secHeight
-			// Diagonal baffle normalized chord sweep across Z inside each section:
-			// fixed at exact split planes (uZ=0 and uZ=1 -> diagShift=0) so mating
-			// split faces match vertex-for-vertex, while sweeping diagonally inside!
 			diagShift := 0.0
 			if mode == BaffleDiagonalLattice {
-				// Smooth diagonal slant: linear across interior or half-wave, wait:
-				// if uDiag(z) is a continuous function of global Z (e.g. triangle wave),
-				// BOTH Section[m] at z1 and Section[m+1] at z1 evaluate the EXACT SAME
-				// global Z, so they STILL match 100% at z1 AND the baffle runs diagonally
-				// all the way across the split plane!
 				wave := 2.0*math.Abs(2.0*math.Mod((zk-zMin)/math.Max(45.0, 0.35*totalZ), 1.0)-1.0) - 1.0
 				diagShift = 0.085 * wave
 			}
@@ -285,10 +279,11 @@ func GeneratePrintableShellSections(spec ShellSlicerSpec) ([]ShellSectionMesh, e
 
 		report, err := ValidateWatertightMesh(tris)
 		if err != nil {
-			return nil, fmt.Errorf("section %d (%s): %w", secIdx, baseName, err)
+			secErrs[secIdx] = fmt.Errorf("section %d (%s): %w", secIdx, baseName, err)
+			return
 		}
 
-		results = append(results, ShellSectionMesh{
+		results[secIdx] = ShellSectionMesh{
 			Index:       secIdx,
 			Name:        fmt.Sprintf("%s_SEC_%02d", baseName, secIdx+1),
 			ZMinMM:      z0 + zShift,
@@ -298,7 +293,12 @@ func GeneratePrintableShellSections(spec ShellSlicerSpec) ([]ShellSectionMesh, e
 			Pins:        pinReports,
 			Triangles:   tris,
 			Validation:  report,
-		})
+		}
+	})
+	for _, err := range secErrs {
+		if err != nil {
+			return nil, err
+		}
 	}
 	return results, nil
 }
