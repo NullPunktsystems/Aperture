@@ -183,7 +183,7 @@ func buildPreviewComponentJob(
 	// vertices by (ComponentID, quantized XYZ), so per-component smooth normals
 	// and pole overrides are bit-for-bit identical to running them post-merge.
 	mb.ComputeBBox()
-	recalcSmoothNormalsFast(mb, 0)
+	recalcSmoothNormalsFastSerial(mb, 0)
 	if len(poleRecs) > 0 {
 		applyPoleNormalsAndSyncFlat(mb, poleRecs)
 	}
@@ -275,16 +275,36 @@ func BuildAircraftPreviewMeshWithWorkers(
 		})
 	}
 
-	// Deterministic sequential merge into exact-sized SoA slices.
+	// Deterministic parallel merge into exact-sized SoA slices via precomputed offsets.
+	type mergeOffset struct {
+		posOff      int
+		idxOff      int
+		triOff      int
+		smOff       int
+		vertOffset  uint32
+		basePanelID uint32
+	}
+	offsets := make([]mergeOffset, len(results))
 	var totalPos, totalIdx, totalTri, totalSmooth int
-	for _, res := range results {
-		if res.mb == nil || res.mb.TriangleCount() == 0 {
-			continue
+	basePanelID := uint32(1)
+	vertOffset := uint32(0)
+	for i, res := range results {
+		offsets[i] = mergeOffset{
+			posOff:      totalPos,
+			idxOff:      totalIdx,
+			triOff:      totalTri,
+			smOff:       totalSmooth,
+			vertOffset:  vertOffset,
+			basePanelID: basePanelID,
 		}
-		totalPos += len(res.mb.Positions)
-		totalIdx += len(res.mb.Indices)
-		totalTri += res.mb.TriangleCount()
-		totalSmooth += len(res.mb.SmoothNormals)
+		if res.mb != nil && res.mb.TriangleCount() > 0 {
+			totalPos += len(res.mb.Positions)
+			totalIdx += len(res.mb.Indices)
+			totalTri += res.mb.TriangleCount()
+			totalSmooth += len(res.mb.SmoothNormals)
+			vertOffset += uint32(len(res.mb.Positions) / 3)
+		}
+		basePanelID += res.panelCount
 	}
 
 	out := &MeshBuffer{
@@ -298,53 +318,58 @@ func BuildAircraftPreviewMeshWithWorkers(
 		BBox:          math3d.EmptyBBox3(),
 	}
 
-	basePanelID := uint32(1)
-	vertOffset := uint32(0)
-	posOff, idxOff, triOff, smOff := 0, 0, 0, 0
+	copyOne := func(i int) {
+		res := results[i]
+		cb := res.mb
+		if cb == nil || cb.TriangleCount() == 0 {
+			return
+		}
+		off := offsets[i]
+		copy(out.Positions[off.posOff:], cb.Positions)
+		copy(out.Normals[off.posOff:], cb.Normals)
+		copy(out.SmoothNormals[off.smOff:], cb.SmoothNormals)
+		copy(out.ComponentID[off.triOff:], cb.ComponentID)
+
+		dstIdx := out.Indices[off.idxOff : off.idxOff+len(cb.Indices)]
+		if off.vertOffset == 0 {
+			copy(dstIdx, cb.Indices)
+		} else {
+			vo := off.vertOffset
+			for j, idx := range cb.Indices {
+				dstIdx[j] = idx + vo
+			}
+		}
+
+		dstPID := out.PanelID[off.triOff : off.triOff+len(cb.PanelID)]
+		bp := off.basePanelID
+		if res.isWing {
+			for j, pid := range cb.PanelID {
+				flags := pid & panelFlagMask
+				dstPID[j] = ((pid + bp) & 0xFFFF) | flags
+			}
+		} else {
+			for j, pid := range cb.PanelID {
+				flags := pid & panelFlagMask
+				local := pid &^ panelFlagMask
+				dstPID[j] = (local + bp) | flags
+			}
+		}
+	}
+
+	if len(results) > 1 && totalTri >= 8192 {
+		runIndexedParallel(len(results), workers, copyOne)
+	} else {
+		for i := range results {
+			copyOne(i)
+		}
+	}
+
 	for _, res := range results {
 		cb := res.mb
-		if cb != nil && cb.TriangleCount() > 0 {
-			copy(out.Positions[posOff:], cb.Positions)
-			copy(out.Normals[posOff:], cb.Normals)
-			posOff += len(cb.Positions)
-
-			copy(out.SmoothNormals[smOff:], cb.SmoothNormals)
-			smOff += len(cb.SmoothNormals)
-
-			copy(out.ComponentID[triOff:], cb.ComponentID)
-
-			dstIdx := out.Indices[idxOff : idxOff+len(cb.Indices)]
-			if vertOffset == 0 {
-				copy(dstIdx, cb.Indices)
-			} else {
-				for j, idx := range cb.Indices {
-					dstIdx[j] = idx + vertOffset
-				}
-			}
-			idxOff += len(cb.Indices)
-
-			dstPID := out.PanelID[triOff : triOff+len(cb.PanelID)]
-			if res.isWing {
-				for j, pid := range cb.PanelID {
-					flags := pid & panelFlagMask
-					dstPID[j] = ((pid + basePanelID) & 0xFFFF) | flags
-				}
-			} else {
-				for j, pid := range cb.PanelID {
-					flags := pid & panelFlagMask
-					local := pid &^ panelFlagMask
-					dstPID[j] = (local + basePanelID) | flags
-				}
-			}
-			triOff += len(cb.PanelID)
-
-			if cb.BBox.Min.X <= cb.BBox.Max.X {
-				out.BBox.Expand(cb.BBox.Min)
-				out.BBox.Expand(cb.BBox.Max)
-			}
-			vertOffset += uint32(len(cb.Positions) / 3)
+		if cb != nil && cb.TriangleCount() > 0 && cb.BBox.Min.X <= cb.BBox.Max.X {
+			out.BBox.Expand(cb.BBox.Min)
+			out.BBox.Expand(cb.BBox.Max)
 		}
-		basePanelID += res.panelCount
 	}
 	return out
 }

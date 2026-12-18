@@ -262,24 +262,98 @@ func ValidateWatertightMesh(tris []TriangleMM) (MeshValidationReport, error) {
 	if len(tris) < 4 {
 		return MeshValidationReport{}, fmt.Errorf("%w: too few triangles (%d)", ErrNonManifoldMesh, len(tris))
 	}
-	vertIDs := make(map[qVert]int, len(tris)/2)
+
+	estVerts := len(tris)/2 + 16
+	vSize := 64
+	for vSize < estVerts*2 {
+		vSize <<= 1
+	}
+	vSlots := make([]qVertSlot, vSize)
+	vMask := uint64(vSize - 1)
+	uniqueVerts := 0
+
+	growVerts := func() {
+		newSize := len(vSlots) * 2
+		newMask := uint64(newSize - 1)
+		ns := make([]qVertSlot, newSize)
+		for i := range vSlots {
+			if vSlots[i].idPlus1 == 0 {
+				continue
+			}
+			p := hashQVert(vSlots[i].key) & newMask
+			for ns[p].idPlus1 != 0 {
+				p = (p + 1) & newMask
+			}
+			ns[p] = vSlots[i]
+		}
+		vSlots = ns
+		vMask = newMask
+	}
+
 	idOf := func(v math3d.Vec3) (int, error) {
 		if !v.IsFinite() {
 			return -1, fmt.Errorf("%w: non-finite vertex (%v)", ErrNonManifoldMesh, v)
 		}
 		q := quantizeVert(v)
-		if id, ok := vertIDs[q]; ok {
-			return id, nil
+		p := hashQVert(q) & vMask
+		for {
+			s := &vSlots[p]
+			if s.idPlus1 == 0 {
+				id := uniqueVerts
+				uniqueVerts++
+				s.key = q
+				s.idPlus1 = uint32(id + 1)
+				if uniqueVerts*10 >= len(vSlots)*7 {
+					growVerts()
+				}
+				return id, nil
+			}
+			if s.key == q {
+				return int(s.idPlus1 - 1), nil
+			}
+			p = (p + 1) & vMask
 		}
-		id := len(vertIDs)
-		vertIDs[q] = id
-		return id, nil
 	}
 
-	type halfEdge struct{ u, v int }
-	directedCount := make(map[halfEdge]int, len(tris)*3)
-	var vol6 float64
+	eSize := 64
+	for eSize < len(tris)*6 {
+		eSize <<= 1
+	}
+	eSlots := make([]halfEdgeSlot, eSize)
+	eMask := uint64(eSize - 1)
+	addHalfEdge := func(u, v int) {
+		key := (uint64(uint32(u)) << 32) | uint64(uint32(v))
+		p := hashHalfEdge(key) & eMask
+		for {
+			s := &eSlots[p]
+			if s.count == 0 {
+				s.key = key
+				s.count = 1
+				return
+			}
+			if s.key == key {
+				s.count++
+				return
+			}
+			p = (p + 1) & eMask
+		}
+	}
+	getHalfEdgeCount := func(u, v uint32) uint32 {
+		key := (uint64(u) << 32) | uint64(v)
+		p := hashHalfEdge(key) & eMask
+		for {
+			s := &eSlots[p]
+			if s.count == 0 {
+				return 0
+			}
+			if s.key == key {
+				return s.count
+			}
+			p = (p + 1) & eMask
+		}
+	}
 
+	var vol6 float64
 	for ti, tr := range tris {
 		if !tr.N.IsFinite() {
 			return MeshValidationReport{}, fmt.Errorf("%w: non-finite normal at triangle %d", ErrNonManifoldMesh, ti)
@@ -299,17 +373,22 @@ func ValidateWatertightMesh(tris []TriangleMM) (MeshValidationReport, error) {
 		if ia == ib || ib == ic || ic == ia {
 			return MeshValidationReport{}, fmt.Errorf("%w: degenerate collapsed triangle %d", ErrNonManifoldMesh, ti)
 		}
-		directedCount[halfEdge{ia, ib}]++
-		directedCount[halfEdge{ib, ic}]++
-		directedCount[halfEdge{ic, ia}]++
-
+		addHalfEdge(ia, ib)
+		addHalfEdge(ib, ic)
+		addHalfEdge(ic, ia)
 		vol6 += tr.A.Dot(tr.B.Cross(tr.C))
 	}
 
 	boundary := 0
 	nonManifold := 0
-	for he, cnt := range directedCount {
-		revCnt := directedCount[halfEdge{he.v, he.u}]
+	for i := range eSlots {
+		cnt := eSlots[i].count
+		if cnt == 0 {
+			continue
+		}
+		u := uint32(eSlots[i].key >> 32)
+		v := uint32(eSlots[i].key)
+		revCnt := getHalfEdgeCount(v, u)
 		if cnt > 1 {
 			nonManifold++
 		}
@@ -323,7 +402,7 @@ func ValidateWatertightMesh(tris []TriangleMM) (MeshValidationReport, error) {
 	signedVol := vol6 / 6.0
 	rep := MeshValidationReport{
 		TriangleCount:    len(tris),
-		UniqueVertices:   len(vertIDs),
+		UniqueVertices:   uniqueVerts,
 		BoundaryEdges:    boundary,
 		NonManifoldEdges: nonManifold,
 		SignedVolumeMM3:  signedVol,

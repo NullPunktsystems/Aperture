@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -325,7 +326,8 @@ func findBestPlacementOnSheet(
 	xs = dedupSortedCoords(xs, stock.EdgeMarginMM, xLimit)
 	ys = dedupSortedCoords(ys, stock.EdgeMarginMM, yLimit)
 
-	var best PlacedPart2D
+	var bestVariantIdx int
+	var bestOrigin math3d.Vec2
 	bestScore := math.Inf(1)
 	found := false
 
@@ -335,18 +337,28 @@ func findBestPlacementOnSheet(
 			maxVerts = len(v.cutOuter)
 		}
 	}
-	candBuf := make([]math3d.Vec2, maxVerts)
-	tightObstacles := make([]int, 0, len(existing))
 
-	for _, v := range variants {
+	type variantBest struct {
+		found  bool
+		score  float64
+		origin math3d.Vec2
+	}
+	vResults := make([]variantBest, len(variants))
+	evalVariant := func(vi int) {
+		v := variants[vi]
 		maxOriginX := xLimit - v.widthMM
 		maxOriginY := yLimit - v.heightMM
 		if maxOriginX < stock.EdgeMarginMM-1e-7 || maxOriginY < stock.EdgeMarginMM-1e-7 {
-			continue
+			return
 		}
 
+		candBuf := make([]math3d.Vec2, len(v.cutOuter))
+		tightObstacles := make([]int, 0, len(existing))
+		candXs := make([]float64, 0, len(xs)+len(existing))
+		var scratch polyOverlapScratch
+
 		// Also include right-aligned and NFP-tight X probes for tapered fins and airfoil ribs.
-		candXs := append([]float64(nil), xs...)
+		candXs = append(candXs, xs...)
 		for _, ex := range existing {
 			if rx := ex.AABBMax.X - v.widthMM; rx >= stock.EdgeMarginMM && rx <= maxOriginX {
 				candXs = append(candXs, rx)
@@ -354,12 +366,16 @@ func findBestPlacementOnSheet(
 		}
 		candXs = dedupSortedCoords(candXs, stock.EdgeMarginMM, maxOriginX+1e-7)
 
+		localBest := math.Inf(1)
+		localFound := false
+		var localOrigin math3d.Vec2
+
 		for _, ox := range candXs {
 			if ox > maxOriginX+1e-7 {
 				continue
 			}
 			clampedX := math.Min(ox, maxOriginX)
-			if clampedX+1.35*stock.EdgeMarginMM >= bestScore {
+			if clampedX+1.35*stock.EdgeMarginMM >= localBest {
 				break
 			}
 			for _, oy := range ys {
@@ -369,7 +385,7 @@ func findBestPlacementOnSheet(
 				clampedY := math.Min(oy, maxOriginY)
 				// Score favors compact left-and-bottom packing along the stock sheet.
 				score := clampedX + 1.35*clampedY
-				if score >= bestScore {
+				if score >= localBest {
 					break
 				}
 
@@ -399,26 +415,48 @@ func findBestPlacementOnSheet(
 
 				collision := false
 				if len(tightObstacles) > 0 {
-					candPoly := candBuf[:len(v.cutOuter)]
 					for i, p := range v.cutOuter {
-						candPoly[i] = math3d.Vec2{X: p.X + origin.X, Y: p.Y + origin.Y}
+						candBuf[i] = math3d.Vec2{X: p.X + origin.X, Y: p.Y + origin.Y}
 					}
 					for _, idx := range tightObstacles {
-						if PolygonsOverlapOrTooClose(candPoly, existing[idx].CutOuter, sp) {
+						ex := &existing[idx]
+						if polygonsOverlapOrTooCloseWithAABB(candBuf, minA, maxA, ex.CutOuter, ex.AABBMin, ex.AABBMax, sp, &scratch) {
 							collision = true
 							break
 						}
 					}
 				}
 				if !collision {
-					bestScore = score
-					best = instantiatePlacement(inst, v, sheetIdx, origin)
-					found = true
+					localBest = score
+					localOrigin = origin
+					localFound = true
+					break
 				}
 			}
 		}
+		vResults[vi] = variantBest{found: localFound, score: localBest, origin: localOrigin}
 	}
-	return best, found
+
+	if len(variants) > 1 && len(existing) >= 3 {
+		compute.RunIndexedParallel(len(variants), len(variants), evalVariant)
+	} else {
+		for vi := range variants {
+			evalVariant(vi)
+		}
+	}
+
+	for vi, vr := range vResults {
+		if vr.found && vr.score < bestScore {
+			bestScore = vr.score
+			bestVariantIdx = vi
+			bestOrigin = vr.origin
+			found = true
+		}
+	}
+	if !found {
+		return PlacedPart2D{}, false
+	}
+	return instantiatePlacement(inst, variants[bestVariantIdx], sheetIdx, bestOrigin), true
 }
 
 func instantiatePlacement(inst preparedInstance, v orientedVariant, sheetIdx int, origin math3d.Vec2) PlacedPart2D {
@@ -512,50 +550,103 @@ func PolygonsOverlapOrTooClose(polyA, polyB []math3d.Vec2, minClearanceMM float6
 	}
 	minA, maxA := polygonAABB(polyA)
 	minB, maxB := polygonAABB(polyB)
+	var scratch polyOverlapScratch
+	return polygonsOverlapOrTooCloseWithAABB(polyA, minA, maxA, polyB, minB, maxB, minClearanceMM, &scratch)
+}
+
+type edge2DBox struct {
+	a, b                   math3d.Vec2
+	minX, maxX, minY, maxY float64
+}
+
+type polyOverlapScratch struct {
+	activeA []edge2DBox
+	activeB []edge2DBox
+}
+
+func polygonsOverlapOrTooCloseWithAABB(
+	polyA []math3d.Vec2, minA, maxA math3d.Vec2,
+	polyB []math3d.Vec2, minB, maxB math3d.Vec2,
+	minClearanceMM float64,
+	scratch *polyOverlapScratch,
+) bool {
 	if maxA.X+minClearanceMM < minB.X || maxB.X+minClearanceMM < minA.X ||
 		maxA.Y+minClearanceMM < minB.Y || maxB.Y+minClearanceMM < minA.Y {
 		return false
 	}
 
+	ixMin := math.Max(minA.X, minB.X) - minClearanceMM
+	ixMax := math.Min(maxA.X, maxB.X) + minClearanceMM
+	iyMin := math.Max(minA.Y, minB.Y) - minClearanceMM
+	iyMax := math.Min(maxA.Y, maxB.Y) + minClearanceMM
+
 	na, nb := len(polyA), len(polyB)
-	minDistSq := minClearanceMM * minClearanceMM
+	activeA := scratch.activeA[:0]
 	for i := range na {
-		a0, a1 := polyA[i], polyA[(i+1)%na]
+		a0 := polyA[i]
+		a1 := polyA[0]
+		if i+1 < na {
+			a1 = polyA[i+1]
+		}
 		aMinX, aMaxX := a0.X, a1.X
 		if aMinX > aMaxX {
 			aMinX, aMaxX = aMaxX, aMinX
 		}
-		if aMaxX+minClearanceMM < minB.X || maxB.X+minClearanceMM < aMinX {
+		if aMaxX < ixMin || aMinX > ixMax {
 			continue
 		}
 		aMinY, aMaxY := a0.Y, a1.Y
 		if aMinY > aMaxY {
 			aMinY, aMaxY = aMaxY, aMinY
 		}
-		if aMaxY+minClearanceMM < minB.Y || maxB.Y+minClearanceMM < aMinY {
+		if aMaxY < iyMin || aMinY > iyMax {
 			continue
 		}
+		activeA = append(activeA, edge2DBox{a: a0, b: a1, minX: aMinX, maxX: aMaxX, minY: aMinY, maxY: aMaxY})
+	}
+	scratch.activeA = activeA
+
+	if len(activeA) > 0 {
+		activeB := scratch.activeB[:0]
 		for j := range nb {
-			b0, b1 := polyB[j], polyB[(j+1)%nb]
+			b0 := polyB[j]
+			b1 := polyB[0]
+			if j+1 < nb {
+				b1 = polyB[j+1]
+			}
 			bMinX, bMaxX := b0.X, b1.X
 			if bMinX > bMaxX {
 				bMinX, bMaxX = bMaxX, bMinX
 			}
-			if aMaxX+minClearanceMM < bMinX || bMaxX+minClearanceMM < aMinX {
+			if bMaxX < ixMin || bMinX > ixMax {
 				continue
 			}
 			bMinY, bMaxY := b0.Y, b1.Y
 			if bMinY > bMaxY {
 				bMinY, bMaxY = bMaxY, bMinY
 			}
-			if aMaxY+minClearanceMM < bMinY || bMaxY+minClearanceMM < aMinY {
+			if bMaxY < iyMin || bMinY > iyMax {
 				continue
 			}
-			if segmentsIntersect2D(a0, a1, b0, b1) {
-				return true
-			}
-			if minDistSq > 0 && segmentDistanceSq2D(a0, a1, b0, b1) < minDistSq-1e-9 {
-				return true
+			activeB = append(activeB, edge2DBox{a: b0, b: b1, minX: bMinX, maxX: bMaxX, minY: bMinY, maxY: bMaxY})
+		}
+		scratch.activeB = activeB
+
+		minDistSq := minClearanceMM * minClearanceMM
+		for i := range activeA {
+			ea := &activeA[i]
+			for j := range activeB {
+				eb := &activeB[j]
+				if ea.maxX+minClearanceMM < eb.minX || eb.maxX+minClearanceMM < ea.minX ||
+					ea.maxY+minClearanceMM < eb.minY || eb.maxY+minClearanceMM < ea.minY {
+					continue
+				}
+				if segmentsIntersect2D(ea.a, ea.b, eb.a, eb.b) {
+					return true
+				}
+				if minDistSq > 0 && segmentDistanceSq2D(ea.a, ea.b, eb.a, eb.b) < minDistSq-1e-9 {
+					return true
+				}
 			}
 		}
 	}

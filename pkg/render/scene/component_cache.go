@@ -14,7 +14,9 @@ const (
 	fnvOffset64B uint64 = 0x9e3779b97f4a7c15
 	fnvPrime64B  uint64 = 0xbf58476d1ce4e5b9
 
-	previewCompCacheCap = 256
+	previewCompCacheCap      = 256
+	previewCompCacheMaxBytes = 48 << 20
+	previewCompMaxEntryBytes = 24 << 20
 )
 
 type compHash128 [2]uint64
@@ -222,15 +224,27 @@ func hashPreviewComponentJob(
 }
 
 type previewCompCache struct {
-	mu      sync.RWMutex
-	entries map[compHash128]previewCompResult
-	ring    [previewCompCacheCap]compHash128
-	ringPos int
-	filled  bool
+	mu         sync.RWMutex
+	entries    map[compHash128]previewCompResult
+	entryBytes map[compHash128]int
+	totalBytes int
+	ring       [previewCompCacheCap]compHash128
+	ringPos    int
+	ringTail   int
+	count      int
 }
 
 var globalPreviewCompCache = &previewCompCache{
-	entries: make(map[compHash128]previewCompResult, previewCompCacheCap),
+	entries:    make(map[compHash128]previewCompResult, previewCompCacheCap),
+	entryBytes: make(map[compHash128]int, previewCompCacheCap),
+}
+
+func estimatePreviewResultBytes(v previewCompResult) int {
+	if v.mb == nil {
+		return 0
+	}
+	return len(v.mb.Positions)*4 + len(v.mb.Normals)*4 + len(v.mb.SmoothNormals)*12 +
+		len(v.mb.Indices)*4 + len(v.mb.ComponentID)*4 + len(v.mb.PanelID)*4
 }
 
 func (c *previewCompCache) get(k compHash128) (previewCompResult, bool) {
@@ -240,20 +254,45 @@ func (c *previewCompCache) get(k compHash128) (previewCompResult, bool) {
 	return v, ok
 }
 
-func (c *previewCompCache) put(k compHash128, v previewCompResult) {
-	c.mu.Lock()
-	if _, exists := c.entries[k]; !exists {
-		if c.filled {
-			delete(c.entries, c.ring[c.ringPos])
-		}
-		c.ring[c.ringPos] = k
-		c.ringPos++
-		if c.ringPos >= previewCompCacheCap {
-			c.ringPos = 0
-			c.filled = true
-		}
+func (c *previewCompCache) evictOldestLocked() {
+	if c.count == 0 {
+		return
 	}
+	oldKey := c.ring[c.ringTail]
+	c.ringTail = (c.ringTail + 1) % previewCompCacheCap
+	c.count--
+	if sz, ok := c.entryBytes[oldKey]; ok {
+		c.totalBytes -= sz
+		delete(c.entryBytes, oldKey)
+	}
+	delete(c.entries, oldKey)
+}
+
+func (c *previewCompCache) put(k compHash128, v previewCompResult) {
+	sz := estimatePreviewResultBytes(v)
+	if sz > previewCompMaxEntryBytes {
+		return
+	}
+	c.mu.Lock()
+	if oldSz, exists := c.entryBytes[k]; exists {
+		c.totalBytes += sz - oldSz
+		c.entryBytes[k] = sz
+		c.entries[k] = v
+		for c.totalBytes > previewCompCacheMaxBytes && c.count > 1 {
+			c.evictOldestLocked()
+		}
+		c.mu.Unlock()
+		return
+	}
+	for (c.count >= previewCompCacheCap || c.totalBytes+sz > previewCompCacheMaxBytes) && c.count > 0 {
+		c.evictOldestLocked()
+	}
+	c.ring[c.ringPos] = k
+	c.ringPos = (c.ringPos + 1) % previewCompCacheCap
+	c.count++
 	c.entries[k] = v
+	c.entryBytes[k] = sz
+	c.totalBytes += sz
 	c.mu.Unlock()
 }
 
@@ -261,7 +300,10 @@ func (c *previewCompCache) put(k compHash128, v previewCompResult) {
 func ResetPreviewComponentCache() {
 	globalPreviewCompCache.mu.Lock()
 	clear(globalPreviewCompCache.entries)
+	clear(globalPreviewCompCache.entryBytes)
+	globalPreviewCompCache.totalBytes = 0
 	globalPreviewCompCache.ringPos = 0
-	globalPreviewCompCache.filled = false
+	globalPreviewCompCache.ringTail = 0
+	globalPreviewCompCache.count = 0
 	globalPreviewCompCache.mu.Unlock()
 }

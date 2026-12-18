@@ -14,6 +14,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/loft"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
@@ -50,28 +51,50 @@ func ExportSTEPAP242Extended(m *model.AircraftModel, opts STEPExportOptions) ([]
 		asm.Parts = append(asm.Parts, hardwareLayoutToCADParts(opts.Hardware, m.Structure.MaterialSpec)...)
 	}
 
-	raw, err := cadexport.ExportSTEPAP242(asm, opts.PMI)
-	if err != nil {
-		return nil, err
+	var (
+		raw        []byte
+		exportErr  error
+		patches    []cadexport.NURBSSurface
+		wingDoneCh chan struct{}
+	)
+	if (opts.IncludeNURBSPatches || opts.IncludeControlCutouts) && len(m.Geometry.Wings) > 0 {
+		wingDoneCh = make(chan struct{})
+		go func() {
+			defer close(wingDoneCh)
+			perWing := make([][]cadexport.NURBSSurface, len(m.Geometry.Wings))
+			compute.RunIndexedParallel(len(m.Geometry.Wings), 0, func(i int) {
+				w := m.Geometry.Wings[i]
+				if len(w.Sections) < 2 {
+					return
+				}
+				if wp, err := BuildWingMultiSegmentNURBSPatches(w, m.Geometry.Controls, opts.IncludeControlCutouts); err == nil {
+					perWing[i] = wp
+				}
+			})
+			total := 0
+			for _, wp := range perWing {
+				total += len(wp)
+			}
+			patches = make([]cadexport.NURBSSurface, 0, total)
+			for _, wp := range perWing {
+				patches = append(patches, wp...)
+			}
+		}()
 	}
 
-	if opts.IncludeNURBSPatches || opts.IncludeControlCutouts {
-		var patches []cadexport.NURBSSurface
-		for _, w := range m.Geometry.Wings {
-			if len(w.Sections) < 2 {
-				continue
-			}
-			wp, err := BuildWingMultiSegmentNURBSPatches(w, m.Geometry.Controls, opts.IncludeControlCutouts)
-			if err != nil {
-				continue
-			}
-			patches = append(patches, wp...)
-		}
-		if len(patches) > 0 {
-			raw, err = appendNURBSSurfacesToSTEP(raw, m.Meta.ID, patches)
-			if err != nil {
-				return nil, err
-			}
+	raw, exportErr = cadexport.ExportSTEPAP242(asm, opts.PMI)
+	if wingDoneCh != nil {
+		<-wingDoneCh
+	}
+	if exportErr != nil {
+		return nil, exportErr
+	}
+
+	if len(patches) > 0 {
+		var err error
+		raw, err = appendNURBSSurfacesToSTEP(raw, m.Meta.ID, patches)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -632,25 +655,23 @@ func emitSTEPLineEdge(buf *bytes.Buffer, alloc func() int, vStart, vEnd, ptStart
 func maxSTEPEntityID(data []byte) int {
 	maxID := 100
 	n := len(data)
-	for i := 0; i < n; i++ {
-		if data[i] != '#' {
-			continue
+	for i := 0; i < n; {
+		if data[i] == '#' {
+			j := i + 1
+			val := 0
+			for j < n && data[j] >= '0' && data[j] <= '9' {
+				val = val*10 + int(data[j]-'0')
+				j++
+			}
+			if j > i+1 && j < n && data[j] == '=' && val > maxID {
+				maxID = val
+			}
 		}
-		if i > 0 && data[i-1] != '\n' {
-			continue
+		nl := bytes.IndexByte(data[i:], '\n')
+		if nl < 0 {
+			break
 		}
-		j := i + 1
-		val := 0
-		digits := 0
-		for j < n && data[j] >= '0' && data[j] <= '9' {
-			val = val*10 + int(data[j]-'0')
-			j++
-			digits++
-		}
-		if digits > 0 && j < n && data[j] == '=' && val > maxID {
-			maxID = val
-		}
-		i = j
+		i += nl + 1
 	}
 	return maxID
 }

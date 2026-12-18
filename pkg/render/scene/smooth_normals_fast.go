@@ -171,7 +171,7 @@ func (s *smoothNormalsScratch) intern(k fastSmoothVertKey) uint32 {
 
 // recalcSmoothNormalsFast computes area-weighted auto-smooth vertex normals
 // bit-identically to gjscene.RecalcSmoothNormals while pooling scratch tables
-// and parallelizing the per-corner accumulation pass for large meshes.
+// and parallelizing across disjoint ComponentID runs or corners for large meshes.
 func recalcSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	if m == nil {
 		return
@@ -179,10 +179,215 @@ func recalcSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	if creaseAngleDeg <= 0 {
 		creaseAngleDeg = defaultSmoothCreaseAngleDeg
 	}
-	computeSmoothNormalsFast(m, creaseAngleDeg)
+	computeSmoothNormalsFastWithWorkers(m, creaseAngleDeg, 0)
+}
+
+func recalcSmoothNormalsFastSerial(m *MeshBuffer, creaseAngleDeg float64) {
+	if m == nil {
+		return
+	}
+	if creaseAngleDeg <= 0 {
+		creaseAngleDeg = defaultSmoothCreaseAngleDeg
+	}
+	computeSmoothNormalsFastWithWorkers(m, creaseAngleDeg, 1)
+}
+
+type compTriRange struct {
+	lo, hi int
+}
+
+// detectDisjointComponentRanges returns contiguous [lo, hi) triangle ranges
+// when m.ComponentID partitions into >= 2 disjoint component runs and indices
+// are identity-ordered (0..nCorners-1), allowing bit-exact lock-free parallel
+// smooth normal computation per component.
+func detectDisjointComponentRanges(m *MeshBuffer, triCount int) ([]compTriRange, bool) {
+	if len(m.ComponentID) != triCount || triCount < 4096 {
+		return nil, false
+	}
+	nCorners := triCount * 3
+	if len(m.Indices) < nCorners || len(m.Positions) < nCorners*3 {
+		return nil, false
+	}
+	var ranges []compTriRange
+	seen := make(map[uint32]struct{}, 32)
+	curComp := m.ComponentID[0]
+	start := 0
+	for t := 1; t < triCount; t++ {
+		c := m.ComponentID[t]
+		if c != curComp {
+			if _, dup := seen[c]; dup {
+				return nil, false
+			}
+			seen[curComp] = struct{}{}
+			ranges = append(ranges, compTriRange{lo: start, hi: t})
+			curComp = c
+			start = t
+		}
+	}
+	ranges = append(ranges, compTriRange{lo: start, hi: triCount})
+	if len(ranges) < 2 {
+		return nil, false
+	}
+	// Verify identity indices so each component writes disjoint vertex normals.
+	indices := m.Indices
+	for c := 0; c < nCorners; c++ {
+		if indices[c] != uint32(c) {
+			return nil, false
+		}
+	}
+	return ranges, true
+}
+
+func computeSmoothNormalsRangeSerial(m *MeshBuffer, loTri, hiTri int, cosCrease float64, canUpdateFlat bool) {
+	triCount := hiTri - loTri
+	if triCount <= 0 {
+		return
+	}
+	nCorners := triCount * 3
+	pos := m.Positions
+	normals := m.Normals
+	compIDs := m.ComponentID
+	smoothNormals := m.SmoothNormals
+
+	sc := smoothNormalsPool.Get().(*smoothNormalsScratch)
+	defer func() {
+		if cap(sc.slots) <= 256<<10 {
+			smoothNormalsPool.Put(sc)
+		}
+	}()
+
+	if cap(sc.tris) < triCount {
+		sc.tris = make([]fastTriNormalData, triCount)
+	} else {
+		sc.tris = sc.tris[:triCount]
+	}
+	if cap(sc.cornerVID) < nCorners {
+		sc.cornerVID = make([]uint32, nCorners)
+	} else {
+		sc.cornerVID = sc.cornerVID[:nCorners]
+	}
+	if cap(sc.next) < nCorners {
+		sc.next = make([]int32, nCorners)
+	} else {
+		sc.next = sc.next[:nCorners]
+	}
+
+	estVerts := triCount
+	if estVerts < 16 {
+		estVerts = 16
+	}
+	sc.resetTable(estVerts)
+
+	tris := sc.tris
+	cornerVID := sc.cornerVID
+	next := sc.next
+	comp := compIDs[loTri]
+
+	for lt := 0; lt < triCount; lt++ {
+		gt := loTri + lt
+		gt3 := gt * 3
+		lt3 := lt * 3
+		b0, b1, b2 := gt3*3, (gt3+1)*3, (gt3+2)*3
+
+		p0x, p0y, p0z := float64(pos[b0]), float64(pos[b0+1]), float64(pos[b0+2])
+		e1x, e1y, e1z := float64(pos[b1])-p0x, float64(pos[b1+1])-p0y, float64(pos[b1+2])-p0z
+		e2x, e2y, e2z := float64(pos[b2])-p0x, float64(pos[b2+1])-p0y, float64(pos[b2+2])-p0z
+
+		cx := e1y*e2z - e1z*e2y
+		cy := e1z*e2x - e1x*e2z
+		cz := e1x*e2y - e1y*e2x
+		cLen := math.Sqrt(cx*cx + cy*cy + cz*cz)
+		if cLen > 1e-12 && !math.IsInf(cLen, 0) {
+			invLen := 1.0 / cLen
+			tris[lt] = fastTriNormalData{
+				ux: cx * invLen, uy: cy * invLen, uz: cz * invLen,
+				wx: cx, wy: cy, wz: cz,
+			}
+		} else {
+			ux, uy, uz := fallbackTriNormalFast(normals, uint32(gt3))
+			tris[lt] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
+		}
+
+		vid0 := sc.intern(fastSmoothVertKey{
+			comp: comp,
+			x:    quantizeCoordFast(pos[b0]),
+			y:    quantizeCoordFast(pos[b0+1]),
+			z:    quantizeCoordFast(pos[b0+2]),
+		})
+		cornerVID[lt3] = vid0
+		next[lt3] = sc.head[vid0]
+		sc.head[vid0] = int32(lt3 + 1)
+
+		vid1 := sc.intern(fastSmoothVertKey{
+			comp: comp,
+			x:    quantizeCoordFast(pos[b1]),
+			y:    quantizeCoordFast(pos[b1+1]),
+			z:    quantizeCoordFast(pos[b1+2]),
+		})
+		cornerVID[lt3+1] = vid1
+		next[lt3+1] = sc.head[vid1]
+		sc.head[vid1] = int32(lt3 + 2)
+
+		vid2 := sc.intern(fastSmoothVertKey{
+			comp: comp,
+			x:    quantizeCoordFast(pos[b2]),
+			y:    quantizeCoordFast(pos[b2+1]),
+			z:    quantizeCoordFast(pos[b2+2]),
+		})
+		cornerVID[lt3+2] = vid2
+		next[lt3+2] = sc.head[vid2]
+		sc.head[vid2] = int32(lt3 + 3)
+	}
+
+	head := sc.head
+	for lt := 0; lt < triCount; lt++ {
+		td := tris[lt]
+		ux, uy, uz := td.ux, td.uy, td.uz
+		tDegen := td.degen
+		lt3 := lt * 3
+		gt3 := (loTri + lt) * 3
+		for k := 0; k < 3; k++ {
+			cIdx := lt3 + k
+			var accX, accY, accZ float64
+			for e := head[cornerVID[cIdx]]; e != 0; e = next[e-1] {
+				nt := (e - 1) / 3
+				ntd := tris[nt]
+				if ntd.degen {
+					continue
+				}
+				dot := ux*ntd.ux + uy*ntd.uy + uz*ntd.uz
+				if (tDegen && dot >= 0) || (!tDegen && dot >= cosCrease) {
+					accX += ntd.wx
+					accY += ntd.wy
+					accZ += ntd.wz
+				}
+			}
+
+			accLen := math.Sqrt(accX*accX + accY*accY + accZ*accZ)
+			var out [3]float32
+			if accLen > 1e-12 && !math.IsInf(accLen, 0) {
+				invAcc := 1.0 / accLen
+				out = [3]float32{float32(accX * invAcc), float32(accY * invAcc), float32(accZ * invAcc)}
+			} else {
+				out = [3]float32{float32(ux), float32(uy), float32(uz)}
+			}
+			gc := gt3 + k
+			smoothNormals[gc] = out
+			if canUpdateFlat {
+				vb := gc * 3
+				normals[vb] = out[0]
+				normals[vb+1] = out[1]
+				normals[vb+2] = out[2]
+			}
+		}
+	}
 }
 
 func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
+	computeSmoothNormalsFastWithWorkers(m, creaseAngleDeg, 0)
+}
+
+func computeSmoothNormalsFastWithWorkers(m *MeshBuffer, creaseAngleDeg float64, maxWorkers int) {
 	if m == nil {
 		return
 	}
@@ -199,6 +404,31 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	}
 	cosCrease := math.Cos(creaseAngleDeg * math.Pi / 180.0)
 
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 16 {
+		workers = 16
+	}
+	if maxWorkers > 0 && maxWorkers < workers {
+		workers = maxWorkers
+	}
+
+	if workers > 1 {
+		if ranges, ok := detectDisjointComponentRanges(m, triCount); ok {
+			nCorners := triCount * 3
+			if cap(m.SmoothNormals) >= nCorners {
+				m.SmoothNormals = m.SmoothNormals[:nCorners]
+			} else {
+				m.SmoothNormals = make([][3]float32, nCorners)
+			}
+			canUpdateFlat := len(m.Normals) == len(m.Positions) && len(m.Positions)/3 >= nCorners
+			runIndexedParallel(len(ranges), workers, func(i int) {
+				r := ranges[i]
+				computeSmoothNormalsRangeSerial(m, r.lo, r.hi, cosCrease, canUpdateFlat)
+			})
+			return
+		}
+	}
+
 	pos := m.Positions
 	indices := m.Indices
 	compIDs := m.ComponentID
@@ -209,8 +439,8 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 
 	sc := smoothNormalsPool.Get().(*smoothNormalsScratch)
 	defer func() {
-		// Avoid retaining oversized scratch buffers indefinitely (>2M slots).
-		if cap(sc.slots) <= 2<<20 {
+		// Avoid retaining oversized scratch buffers indefinitely (>256k slots).
+		if cap(sc.slots) <= 256<<10 {
 			smoothNormalsPool.Put(sc)
 		}
 	}()
@@ -253,10 +483,6 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	type quantizedTriKeys struct {
 		k0, k1, k2 fastSmoothVertKey
 		valid      bool
-	}
-	workers := runtime.GOMAXPROCS(0)
-	if workers > 8 {
-		workers = 8
 	}
 
 	if triCount >= 4096 && workers > 1 && identityIndices {
