@@ -51,9 +51,11 @@ type fuselageSculptState struct {
 	modalFine       bool
 	modalReadout    string
 	gizmoModeClicks [3]widget.Clickable
-	btnSplit        widget.Clickable
-	btnExtrude      widget.Clickable
-	btnMerge        widget.Clickable
+	btnSplit         widget.Clickable
+	btnExtrude       widget.Clickable
+	btnMerge         widget.Clickable
+	hotkeyFilters    []event.Filter
+	hotkeyFiltersEsc []event.Filter
 }
 
 var (
@@ -509,19 +511,25 @@ func (p *ViewportPanel) handleFuselageShapeHotkeys(gtx layout.Context, physW, ph
 		return
 	}
 
-	filters := []event.Filter{
-		key.Filter{Focus: &p.focusTag, Name: "E"},
-		key.Filter{Focus: &p.focusTag, Name: "S"},
-		key.Filter{Focus: &p.focusTag, Name: "R"},
-		key.Filter{Focus: &p.focusTag, Name: "M"},
-		key.Filter{Focus: &p.focusTag, Name: "G"},
-		key.Filter{Focus: &p.focusTag, Name: "Y"},
-		key.Filter{Focus: &p.focusTag, Name: "Z"},
-		key.Filter{Focus: &p.focusTag, Name: key.NameReturn},
-		key.Filter{Focus: &p.focusTag, Name: key.NameEnter},
+	if len(st.hotkeyFilters) == 0 {
+		st.hotkeyFilters = []event.Filter{
+			key.Filter{Focus: &p.focusTag, Name: "E"},
+			key.Filter{Focus: &p.focusTag, Name: "S"},
+			key.Filter{Focus: &p.focusTag, Name: "R"},
+			key.Filter{Focus: &p.focusTag, Name: "M"},
+			key.Filter{Focus: &p.focusTag, Name: "G"},
+			key.Filter{Focus: &p.focusTag, Name: "Y"},
+			key.Filter{Focus: &p.focusTag, Name: "Z"},
+			key.Filter{Focus: &p.focusTag, Name: key.NameReturn},
+			key.Filter{Focus: &p.focusTag, Name: key.NameEnter},
+		}
+		st.hotkeyFiltersEsc = make([]event.Filter, len(st.hotkeyFilters)+1)
+		copy(st.hotkeyFiltersEsc, st.hotkeyFilters)
+		st.hotkeyFiltersEsc[len(st.hotkeyFilters)] = key.Filter{Focus: &p.focusTag, Name: key.NameEscape}
 	}
+	filters := st.hotkeyFilters
 	if st.modalKind != "" {
-		filters = append(filters, key.Filter{Focus: &p.focusTag, Name: key.NameEscape})
+		filters = st.hotkeyFiltersEsc
 	}
 	for {
 		ev, ok := gtx.Event(filters...)

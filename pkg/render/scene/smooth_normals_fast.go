@@ -28,8 +28,13 @@ type fastTriNormalData struct {
 	degen      bool
 }
 
+const smoothNormalsTileTris = 65536
+
 type fastQuantizedTriKeys struct {
-	k0, k1, k2 fastSmoothVertKey
+	comp       uint32
+	x0, y0, z0 int32
+	x1, y1, z1 int32
+	x2, y2, z2 int32
 	h0, h1, h2 uint32
 	valid      bool
 }
@@ -204,8 +209,8 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 
 	sc := smoothNormalsPool.Get().(*smoothNormalsScratch)
 	defer func() {
-		// Avoid retaining huge buffers indefinitely (>4M slots).
-		if cap(sc.slots) <= 4<<20 {
+		// Avoid retaining oversized scratch buffers indefinitely (>2M slots).
+		if cap(sc.slots) <= 2<<20 {
 			smoothNormalsPool.Put(sc)
 		}
 	}()
@@ -255,80 +260,120 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	}
 
 	if triCount >= 4096 && workers > 1 && identityIndices {
-		// Verify identity indices and compute face normals + quantized keys in parallel.
-		if cap(sc.qkeys) < triCount {
-			sc.qkeys = make([]fastQuantizedTriKeys, triCount)
+		// Tile parallel face-normal + quantization + sequential interning in
+		// L2/L3-friendly chunks so qkeys stays <= ~850 KB even on 300k+ tri meshes.
+		tileCap := smoothNormalsTileTris
+		if triCount < tileCap {
+			tileCap = triCount
+		}
+		if cap(sc.qkeys) < tileCap {
+			sc.qkeys = make([]fastQuantizedTriKeys, tileCap)
 		} else {
-			sc.qkeys = sc.qkeys[:triCount]
+			sc.qkeys = sc.qkeys[:tileCap]
 		}
 		qkeys := sc.qkeys
 		var nonIdentity int32
-		chunk := (triCount + workers - 1) / workers
-		var wg sync.WaitGroup
-		for w := 0; w < workers; w++ {
-			lo := w * chunk
-			if lo >= triCount {
-				break
+		for tileStart := 0; tileStart < triCount; tileStart += smoothNormalsTileTris {
+			tileEnd := tileStart + smoothNormalsTileTris
+			if tileEnd > triCount {
+				tileEnd = triCount
 			}
-			hi := lo + chunk
-			if hi > triCount {
-				hi = triCount
-			}
-			wg.Add(1)
-			go func(a, b int) {
-				defer wg.Done()
-				localNonID := false
-				for t := a; t < b; t++ {
-					t3 := t * 3
-					i0, i1, i2 := indices[t3], indices[t3+1], indices[t3+2]
-					if i0 != uint32(t3) || i1 != uint32(t3+1) || i2 != uint32(t3+2) {
-						localNonID = true
-					}
-					b0, b1, b2 := int(i0)*3, int(i1)*3, int(i2)*3
-					if b0+2 >= nPos || b1+2 >= nPos || b2+2 >= nPos {
-						ux, uy, uz := fallbackTriNormalFast(normals, i0)
-						tris[t] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
-						qkeys[t].valid = false
-						continue
-					}
-					p0x, p0y, p0z := float64(pos[b0]), float64(pos[b0+1]), float64(pos[b0+2])
-					p1x, p1y, p1z := float64(pos[b1]), float64(pos[b1+1]), float64(pos[b1+2])
-					p2x, p2y, p2z := float64(pos[b2]), float64(pos[b2+1]), float64(pos[b2+2])
-					e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
-					e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
-					cx := e1y*e2z - e1z*e2y
-					cy := e1z*e2x - e1x*e2z
-					cz := e1x*e2y - e1y*e2x
-					cLen := math.Sqrt(cx*cx + cy*cy + cz*cz)
-					if cLen > 1e-12 && !math.IsInf(cLen, 0) {
-						invLen := 1.0 / cLen
-						tris[t] = fastTriNormalData{
-							ux: cx * invLen, uy: cy * invLen, uz: cz * invLen,
-							wx: cx, wy: cy, wz: cz,
+			tileLen := tileEnd - tileStart
+			chunk := (tileLen + workers - 1) / workers
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				loOff := w * chunk
+				if loOff >= tileLen {
+					break
+				}
+				hiOff := loOff + chunk
+				if hiOff > tileLen {
+					hiOff = tileLen
+				}
+				wg.Add(1)
+				go func(aOff, bOff int) {
+					defer wg.Done()
+					localNonID := false
+					for off := aOff; off < bOff; off++ {
+						t := tileStart + off
+						t3 := t * 3
+						i0, i1, i2 := indices[t3], indices[t3+1], indices[t3+2]
+						if i0 != uint32(t3) || i1 != uint32(t3+1) || i2 != uint32(t3+2) {
+							localNonID = true
 						}
-					} else {
-						ux, uy, uz := fallbackTriNormalFast(normals, i0)
-						tris[t] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
+						b0, b1, b2 := int(i0)*3, int(i1)*3, int(i2)*3
+						if b0+2 >= nPos || b1+2 >= nPos || b2+2 >= nPos {
+							ux, uy, uz := fallbackTriNormalFast(normals, i0)
+							tris[t] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
+							qkeys[off].valid = false
+							continue
+						}
+						p0x, p0y, p0z := float64(pos[b0]), float64(pos[b0+1]), float64(pos[b0+2])
+						p1x, p1y, p1z := float64(pos[b1]), float64(pos[b1+1]), float64(pos[b1+2])
+						p2x, p2y, p2z := float64(pos[b2]), float64(pos[b2+1]), float64(pos[b2+2])
+						e1x, e1y, e1z := p1x-p0x, p1y-p0y, p1z-p0z
+						e2x, e2y, e2z := p2x-p0x, p2y-p0y, p2z-p0z
+						cx := e1y*e2z - e1z*e2y
+						cy := e1z*e2x - e1x*e2z
+						cz := e1x*e2y - e1y*e2x
+						cLen := math.Sqrt(cx*cx + cy*cy + cz*cz)
+						if cLen > 1e-12 && !math.IsInf(cLen, 0) {
+							invLen := 1.0 / cLen
+							tris[t] = fastTriNormalData{
+								ux: cx * invLen, uy: cy * invLen, uz: cz * invLen,
+								wx: cx, wy: cy, wz: cz,
+							}
+						} else {
+							ux, uy, uz := fallbackTriNormalFast(normals, i0)
+							tris[t] = fastTriNormalData{ux: ux, uy: uy, uz: uz, degen: true}
+						}
+						var comp uint32
+						if t < nComp {
+							comp = compIDs[t]
+						}
+						x0, y0, z0 := quantizeCoordFast(pos[b0]), quantizeCoordFast(pos[b0+1]), quantizeCoordFast(pos[b0+2])
+						x1, y1, z1 := quantizeCoordFast(pos[b1]), quantizeCoordFast(pos[b1+1]), quantizeCoordFast(pos[b1+2])
+						x2, y2, z2 := quantizeCoordFast(pos[b2]), quantizeCoordFast(pos[b2+1]), quantizeCoordFast(pos[b2+2])
+						qkeys[off] = fastQuantizedTriKeys{
+							comp: comp,
+							x0:   x0, y0: y0, z0: z0,
+							x1:   x1, y1: y1, z1: z1,
+							x2:   x2, y2: y2, z2: z2,
+							h0:    hashFastSmoothKey(fastSmoothVertKey{comp: comp, x: x0, y: y0, z: z0}),
+							h1:    hashFastSmoothKey(fastSmoothVertKey{comp: comp, x: x1, y: y1, z: z1}),
+							h2:    hashFastSmoothKey(fastSmoothVertKey{comp: comp, x: x2, y: y2, z: z2}),
+							valid: true,
+						}
 					}
-					var comp uint32
-					if t < nComp {
-						comp = compIDs[t]
+					if localNonID {
+						atomic.StoreInt32(&nonIdentity, 1)
 					}
-					k0 := fastSmoothVertKey{comp: comp, x: quantizeCoordFast(pos[b0]), y: quantizeCoordFast(pos[b0+1]), z: quantizeCoordFast(pos[b0+2])}
-					k1 := fastSmoothVertKey{comp: comp, x: quantizeCoordFast(pos[b1]), y: quantizeCoordFast(pos[b1+1]), z: quantizeCoordFast(pos[b1+2])}
-					k2 := fastSmoothVertKey{comp: comp, x: quantizeCoordFast(pos[b2]), y: quantizeCoordFast(pos[b2+1]), z: quantizeCoordFast(pos[b2+2])}
-					qkeys[t] = fastQuantizedTriKeys{
-						k0: k0, k1: k1, k2: k2,
-						h0: hashFastSmoothKey(k0), h1: hashFastSmoothKey(k1), h2: hashFastSmoothKey(k2),
-						valid: true,
-					}
+				}(loOff, hiOff)
+			}
+			wg.Wait()
+
+			for off := 0; off < tileLen; off++ {
+				qk := &qkeys[off]
+				if !qk.valid {
+					continue
 				}
-				if localNonID {
-					atomic.StoreInt32(&nonIdentity, 1)
-				}
-			}(lo, hi)
+				t3 := (tileStart + off) * 3
+				vid0 := sc.internHashed(fastSmoothVertKey{comp: qk.comp, x: qk.x0, y: qk.y0, z: qk.z0}, qk.h0)
+				cornerVID[t3] = vid0
+				next[t3] = sc.head[vid0]
+				sc.head[vid0] = int32(t3 + 1)
+
+				vid1 := sc.internHashed(fastSmoothVertKey{comp: qk.comp, x: qk.x1, y: qk.y1, z: qk.z1}, qk.h1)
+				cornerVID[t3+1] = vid1
+				next[t3+1] = sc.head[vid1]
+				sc.head[vid1] = int32(t3 + 2)
+
+				vid2 := sc.internHashed(fastSmoothVertKey{comp: qk.comp, x: qk.x2, y: qk.y2, z: qk.z2}, qk.h2)
+				cornerVID[t3+2] = vid2
+				next[t3+2] = sc.head[vid2]
+				sc.head[vid2] = int32(t3 + 3)
+			}
 		}
-		wg.Wait()
 
 		if nonIdentity != 0 {
 			identityIndices = false
@@ -347,28 +392,6 @@ func computeSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 				}
 				seenVert[vi] = true
 			}
-		}
-
-		for t := 0; t < triCount; t++ {
-			qk := &qkeys[t]
-			if !qk.valid {
-				continue
-			}
-			t3 := t * 3
-			vid0 := sc.internHashed(qk.k0, qk.h0)
-			cornerVID[t3] = vid0
-			next[t3] = sc.head[vid0]
-			sc.head[vid0] = int32(t3 + 1)
-
-			vid1 := sc.internHashed(qk.k1, qk.h1)
-			cornerVID[t3+1] = vid1
-			next[t3+1] = sc.head[vid1]
-			sc.head[vid1] = int32(t3 + 2)
-
-			vid2 := sc.internHashed(qk.k2, qk.h2)
-			cornerVID[t3+2] = vid2
-			next[t3+2] = sc.head[vid2]
-			sc.head[vid2] = int32(t3 + 3)
 		}
 		_ = quantizedTriKeys{}
 	} else {

@@ -163,11 +163,27 @@ func (xf HingeTransform) ApplyMesh(pm *mesh.PanelMesh) (*mesh.PanelMesh, error) 
 		ComponentID: make([]uint32, len(pm.ComponentID)),
 		SurfaceID:   make([]uint32, len(pm.SurfaceID)),
 	}
+	k := xf.HingeAxis.Normalized()
+	hasRot := k.NormSq() != 0 && math.Abs(xf.RotationRad) != 0
+	var sinA, cosA, oneMinusCos float64
+	if hasRot {
+		sinA, cosA = math.Sincos(xf.RotationRad)
+		oneMinusCos = 1.0 - cosA
+	}
 	for i, v := range pm.Vertices {
 		if !v.IsFinite() {
 			return nil, fmt.Errorf("controlmesh: non-finite mesh vertex at index %d", i)
 		}
-		out.Vertices[i] = xf.ApplyPoint(v)
+		p1 := v.Add(xf.Translation)
+		if !hasRot {
+			out.Vertices[i] = p1
+			continue
+		}
+		dv := p1.Sub(xf.TranslatedHingeRoot)
+		rot := dv.Scale(cosA).
+			Add(k.Cross(dv).Scale(sinA)).
+			Add(k.Scale(k.Dot(dv) * oneMinusCos))
+		out.Vertices[i] = xf.TranslatedHingeRoot.Add(rot)
 	}
 	copy(out.Faces, pm.Faces)
 	copy(out.FaceIsTri, pm.FaceIsTri)
