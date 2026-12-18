@@ -37,9 +37,32 @@ type FieldConfig struct {
 }
 
 type vortexSegment struct {
-	a, b  math3d.Vec3
-	gamma float64
-	rc    float64
+	a, b     math3d.Vec3
+	r0       math3d.Vec3
+	r02      float64
+	gamma    float64
+	rc       float64
+	rc2      float64
+	qRc2     float64
+	rc2r02sq float64
+}
+
+func makeVortexSegment(a, b math3d.Vec3, gamma, rc float64) vortexSegment {
+	r0 := b.Sub(a)
+	r02 := r0.NormSq()
+	rc2 := rc * rc
+	rc2r02 := rc2 * r02
+	return vortexSegment{
+		a:        a,
+		b:        b,
+		r0:       r0,
+		r02:      r02,
+		gamma:    gamma,
+		rc:       rc,
+		rc2:      rc2,
+		qRc2:     0.25 * rc2,
+		rc2r02sq: rc2r02 * rc2r02,
+	}
 }
 
 type semiInfFilament struct {
@@ -47,6 +70,22 @@ type semiInfFilament struct {
 	dir    math3d.Vec3
 	gamma  float64
 	rc     float64
+	rc2    float64
+	qRc2   float64
+	rc4    float64
+}
+
+func makeSemiInfFilament(origin, dir math3d.Vec3, gamma, rc float64) semiInfFilament {
+	rc2 := rc * rc
+	return semiInfFilament{
+		origin: origin,
+		dir:    dir,
+		gamma:  gamma,
+		rc:     rc,
+		rc2:    rc2,
+		qRc2:   0.25 * rc2,
+		rc4:    rc2 * rc2,
+	}
 }
 
 // VelocityField evaluates regularized 3D Biot-Savart induced velocities and
@@ -121,19 +160,19 @@ func NewField(mesh *aero.VLMMesh, gamma []float64, cfg FieldConfig) (*VelocityFi
 		}
 		rc := math.Max(1e-4, rcDef)
 		// Bound segment A -> B
-		segs = append(segs, vortexSegment{a: p.BoundA, b: p.BoundB, gamma: gDim, rc: rc})
+		segs = append(segs, makeVortexSegment(p.BoundA, p.BoundB, gDim, rc))
 
 		// Chordwise side legs from 1/4-chord bound endpoints to panel TE corners (P3, P2),
 		// then semi-infinite trailing wake filaments convecting downstream along eWake.
 		if p.BoundA.Dist(p.P3) > 1e-9 {
-			segs = append(segs, vortexSegment{a: p.P3, b: p.BoundA, gamma: gDim, rc: rc})
+			segs = append(segs, makeVortexSegment(p.P3, p.BoundA, gDim, rc))
 		}
 		if p.BoundB.Dist(p.P2) > 1e-9 {
-			segs = append(segs, vortexSegment{a: p.BoundB, b: p.P2, gamma: gDim, rc: rc})
+			segs = append(segs, makeVortexSegment(p.BoundB, p.P2, gDim, rc))
 		}
 		trails = append(trails,
-			semiInfFilament{origin: p.P2, dir: eWake, gamma: +gDim, rc: rc},
-			semiInfFilament{origin: p.P3, dir: eWake, gamma: -gDim, rc: rc},
+			makeSemiInfFilament(p.P2, eWake, +gDim, rc),
+			makeSemiInfFilament(p.P3, eWake, -gDim, rc),
 		)
 	}
 
@@ -184,11 +223,11 @@ func (f *VelocityField) AttachRolledWake(ru *WakeRollUpResult) {
 		for k := 0; k < nSteps-1; k++ {
 			p0 := math3d.Vec3{X: ru.NodeX[k], Y: ru.NodeY[k][m], Z: ru.NodeZ[k][m]}
 			p1 := math3d.Vec3{X: ru.NodeX[k+1], Y: ru.NodeY[k+1][m], Z: ru.NodeZ[k+1][m]}
-			newSegs = append(newSegs, vortexSegment{a: p0, b: p1, gamma: gDim, rc: f.rcDef})
+			newSegs = append(newSegs, makeVortexSegment(p0, p1, gDim, f.rcDef))
 		}
 		last := nSteps - 1
 		pEnd := math3d.Vec3{X: ru.NodeX[last], Y: ru.NodeY[last][m], Z: ru.NodeZ[last][m]}
-		newTrails = append(newTrails, semiInfFilament{origin: pEnd, dir: f.eWake, gamma: gDim, rc: f.rcDef})
+		newTrails = append(newTrails, makeSemiInfFilament(pEnd, f.eWake, gDim, f.rcDef))
 	}
 	f.segments = newSegs
 	f.trails = newTrails
@@ -211,19 +250,66 @@ func (f *VelocityField) InducedVelocityAt(p math3d.Vec3) math3d.Vec3 {
 	var vx, vy, vz float64
 	model := f.cfg.CoreModel
 
-	for i := range f.segments {
-		s := &f.segments[i]
-		dx, dy, dz := segmentVelocity(p, s.a, s.b, s.rc, model)
-		vx += s.gamma * dx
-		vy += s.gamma * dy
-		vz += s.gamma * dz
-	}
-	for i := range f.trails {
-		tr := &f.trails[i]
-		dx, dy, dz := semiInfVelocity(p, tr.origin, tr.dir, tr.rc, model)
-		vx += tr.gamma * dx
-		vy += tr.gamma * dy
-		vz += tr.gamma * dz
+	if model == CoreRankine {
+		for i := range f.segments {
+			s := &f.segments[i]
+			dx, dy, dz := segmentVelocityPrecomp(p, s, CoreRankine)
+			vx += s.gamma * dx
+			vy += s.gamma * dy
+			vz += s.gamma * dz
+		}
+		for i := range f.trails {
+			tr := &f.trails[i]
+			dx, dy, dz := semiInfVelocityPrecomp(p, tr, CoreRankine)
+			vx += tr.gamma * dx
+			vy += tr.gamma * dy
+			vz += tr.gamma * dz
+		}
+	} else {
+		px, py, pz := p.X, p.Y, p.Z
+		for i := range f.segments {
+			s := &f.segments[i]
+			if s.r02 < 1e-20 {
+				continue
+			}
+			r1x, r1y, r1z := px-s.a.X, py-s.a.Y, pz-s.a.Z
+			r2x, r2y, r2z := px-s.b.X, py-s.b.Y, pz-s.b.Z
+			cx := r1y*r2z - r1z*r2y
+			cy := r1z*r2x - r1x*r2z
+			cz := r1x*r2y - r1y*r2x
+			c2 := cx*cx + cy*cy + cz*cz
+			denom := math.Sqrt(c2*c2 + s.rc2r02sq)
+			if denom < 1e-24 {
+				continue
+			}
+			r1Safe := math.Sqrt(r1x*r1x + r1y*r1y + r1z*r1z + s.qRc2)
+			r2Safe := math.Sqrt(r2x*r2x + r2y*r2y + r2z*r2z + s.qRc2)
+			dot := (s.r0.X*r1x+s.r0.Y*r1y+s.r0.Z*r1z)/r1Safe - (s.r0.X*r2x+s.r0.Y*r2y+s.r0.Z*r2z)/r2Safe
+			fac := s.gamma * dot * inv4Pi / denom
+			vx += cx * fac
+			vy += cy * fac
+			vz += cz * fac
+		}
+		for i := range f.trails {
+			tr := &f.trails[i]
+			rx, ry, rz := px-tr.origin.X, py-tr.origin.Y, pz-tr.origin.Z
+			rLen := math.Sqrt(rx*rx + ry*ry + rz*rz + tr.qRc2)
+			if rLen < 1e-12 {
+				continue
+			}
+			ux := tr.dir.Y*rz - tr.dir.Z*ry
+			uy := tr.dir.Z*rx - tr.dir.X*rz
+			uz := tr.dir.X*ry - tr.dir.Y*rx
+			d2 := ux*ux + uy*uy + uz*uz
+			denom := math.Sqrt(d2*d2 + tr.rc4)
+			if denom < 1e-24 {
+				continue
+			}
+			fac := tr.gamma * (1.0 + (tr.dir.X*rx+tr.dir.Y*ry+tr.dir.Z*rz)/rLen) * inv4Pi / denom
+			vx += ux * fac
+			vy += uy * fac
+			vz += uz * fac
+		}
 	}
 	if !isFinite(vx) || !isFinite(vy) || !isFinite(vz) {
 		return math3d.Vec3{}
@@ -269,41 +355,31 @@ func (f *VelocityField) VorticityMagAt(p math3d.Vec3) float64 {
 	return mag
 }
 
-func segmentVelocity(p, a, b math3d.Vec3, rc float64, model CoreModel) (vx, vy, vz float64) {
-	r0 := b.Sub(a)
-	r02 := r0.NormSq()
-	if r02 < 1e-20 {
+func segmentVelocityPrecomp(p math3d.Vec3, s *vortexSegment, model CoreModel) (vx, vy, vz float64) {
+	if s.r02 < 1e-20 {
 		return 0, 0, 0
 	}
-	r1 := p.Sub(a)
-	r2 := p.Sub(b)
-	r1Len := r1.Norm()
-	r2Len := r2.Norm()
+	r1 := p.Sub(s.a)
+	r2 := p.Sub(s.b)
 	c := r1.Cross(r2)
 	c2 := c.NormSq()
-	rc2 := rc * rc
 
-	// Perpendicular distance squared from infinite line A-B is h^2 = c^2 / r0^2.
 	if model == CoreRankine {
-		h2 := c2 / r02
-		r1Safe := math.Max(1e-9, math.Hypot(r1Len, 0.1*rc))
-		r2Safe := math.Max(1e-9, math.Hypot(r2Len, 0.1*rc))
-		dot := r0.Dot(r1)/r1Safe - r0.Dot(r2)/r2Safe
-		denom := math.Max(c2, rc2*r02)
+		r1Safe := math.Max(1e-9, math.Hypot(r1.Norm(), 0.1*s.rc))
+		r2Safe := math.Max(1e-9, math.Hypot(r2.Norm(), 0.1*s.rc))
+		dot := s.r0.Dot(r1)/r1Safe - s.r0.Dot(r2)/r2Safe
+		denom := math.Max(c2, s.rc2*s.r02)
 		if denom < 1e-24 {
 			return 0, 0, 0
 		}
-		_ = h2
 		fac := dot * inv4Pi / denom
 		return c.X * fac, c.Y * fac, c.Z * fac
 	}
 
-	// Vatistas (n=2) smooth algebraic core: denom = sqrt(c^4 + (rc^2 * r0^2)^2) or smooth quadratic core.
-	r1Safe := math.Sqrt(r1Len*r1Len + 0.25*rc2)
-	r2Safe := math.Sqrt(r2Len*r2Len + 0.25*rc2)
-	dot := r0.Dot(r1)/r1Safe - r0.Dot(r2)/r2Safe
-	rc2r02 := rc2 * r02
-	denom := math.Sqrt(c2*c2 + rc2r02*rc2r02)
+	r1Safe := math.Sqrt(r1.NormSq() + s.qRc2)
+	r2Safe := math.Sqrt(r2.NormSq() + s.qRc2)
+	dot := s.r0.Dot(r1)/r1Safe - s.r0.Dot(r2)/r2Safe
+	denom := math.Sqrt(c2*c2 + s.rc2r02sq)
 	if denom < 1e-24 {
 		return 0, 0, 0
 	}
@@ -311,24 +387,23 @@ func segmentVelocity(p, a, b math3d.Vec3, rc float64, model CoreModel) (vx, vy, 
 	return c.X * fac, c.Y * fac, c.Z * fac
 }
 
-func semiInfVelocity(p, origin, dir math3d.Vec3, rc float64, model CoreModel) (vx, vy, vz float64) {
-	r := p.Sub(origin)
-	rc2 := rc * rc
-	rLen := math.Sqrt(r.NormSq() + 0.25*rc2)
+func semiInfVelocityPrecomp(p math3d.Vec3, tr *semiInfFilament, model CoreModel) (vx, vy, vz float64) {
+	r := p.Sub(tr.origin)
+	rLen := math.Sqrt(r.NormSq() + tr.qRc2)
 	if rLen < 1e-12 {
 		return 0, 0, 0
 	}
-	uCrossR := dir.Cross(r)
+	uCrossR := tr.dir.Cross(r)
 	d2 := uCrossR.NormSq()
 	var denom float64
 	if model == CoreRankine {
-		denom = math.Max(d2, rc2)
+		denom = math.Max(d2, tr.rc2)
 	} else {
-		denom = math.Sqrt(d2*d2 + rc2*rc2)
+		denom = math.Sqrt(d2*d2 + tr.rc4)
 	}
 	if denom < 1e-24 {
 		return 0, 0, 0
 	}
-	fac := (1.0 + dir.Dot(r)/rLen) * inv4Pi / denom
+	fac := (1.0 + tr.dir.Dot(r)/rLen) * inv4Pi / denom
 	return uCrossR.X * fac, uCrossR.Y * fac, uCrossR.Z * fac
 }

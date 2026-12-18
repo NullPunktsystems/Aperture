@@ -349,31 +349,78 @@ func biotSavartSemiInfX(px, py, pz, ax, ay, az, rc2 float64) (vx, vy, vz float64
 	return 0, -rz * fac, ry * fac
 }
 
+func biotSavartSegmentPreDist(
+	r1x, r1y, r1z, r1 float64,
+	r2x, r2y, r2z, r2 float64,
+	r0x, r0y, r0z, r02, rc2 float64,
+) (vx, vy, vz float64) {
+	if r02 < 1e-24 || r1 < 1e-12 || r2 < 1e-12 {
+		return 0, 0, 0
+	}
+	cx := r1y*r2z - r1z*r2y
+	cy := r1z*r2x - r1x*r2z
+	cz := r1x*r2y - r1y*r2x
+	denom := cx*cx + cy*cy + cz*cz + rc2*r02
+	if denom < 1e-24 {
+		return 0, 0, 0
+	}
+	dot1 := (r0x*r1x + r0y*r1y + r0z*r1z) / r1
+	dot2 := (r0x*r2x + r0y*r2y + r0z*r2z) / r2
+	fac := (dot1 - dot2) * inv4Pi / denom
+	return cx * fac, cy * fac, cz * fac
+}
+
 // surfaceHorseshoeVel evaluates the unit-circulation induced velocity at P from a
 // surface-conforming 5-segment horseshoe (+inf -> TE_A -> BoundA -> BoundB -> TE_B -> +inf).
 // Setting zSign = -1 reflects all vortex coordinates across the ground plane z = 0 (x, y, -z).
+// Shares the 4 vertex distances across all 5 segments (4 sqrts instead of 8).
 func surfaceHorseshoeVel(px, py, pz float64, gp *groundPanel, zSign, rc2 float64) (vx, vy, vz float64) {
 	az := zSign * gp.az
 	bz := zSign * gp.bz
 	tza := zSign * gp.tza
 	tzb := zSign * gp.tzb
 
+	rAx, rAy, rAz := px-gp.ax, py-gp.ay, pz-az
+	rBx, rBy, rBz := px-gp.bx, py-gp.by, pz-bz
+	rTAx, rTAy, rTAz := px-gp.txa, py-gp.tya, pz-tza
+	rTBx, rTBy, rTBz := px-gp.txb, py-gp.tyb, pz-tzb
+
+	dA := math.Sqrt(rAx*rAx + rAy*rAy + rAz*rAz)
+	dB := math.Sqrt(rBx*rBx + rBy*rBy + rBz*rBz)
+	dTA := math.Sqrt(rTAx*rTAx + rTAy*rTAy + rTAz*rTAz)
+	dTB := math.Sqrt(rTBx*rTBx + rTBy*rTBy + rTBz*rTBz)
+
 	// 1. Quarter-chord bound segment BoundA -> BoundB
-	vx, vy, vz = biotSavartSegment(px, py, pz, gp.ax, gp.ay, az, gp.bx, gp.by, bz, rc2)
+	abx, aby, abz := gp.bx-gp.ax, gp.by-gp.ay, bz-az
+	vx, vy, vz = biotSavartSegmentPreDist(rAx, rAy, rAz, dA, rBx, rBy, rBz, dB, abx, aby, abz, abx*abx+aby*aby+abz*abz, rc2)
 
 	// 2. Chordwise side segments TE_A -> BoundA and BoundB -> TE_B
-	s1x, s1y, s1z := biotSavartSegment(px, py, pz, gp.txa, gp.tya, tza, gp.ax, gp.ay, az, rc2)
-	s2x, s2y, s2z := biotSavartSegment(px, py, pz, gp.bx, gp.by, bz, gp.txb, gp.tyb, tzb, rc2)
+	s1x0, s1y0, s1z0 := gp.ax-gp.txa, gp.ay-gp.tya, az-tza
+	s1x, s1y, s1z := biotSavartSegmentPreDist(rTAx, rTAy, rTAz, dTA, rAx, rAy, rAz, dA, s1x0, s1y0, s1z0, s1x0*s1x0+s1y0*s1y0+s1z0*s1z0, rc2)
+	s2x0, s2y0, s2z0 := gp.txb-gp.bx, gp.tyb-gp.by, tzb-bz
+	s2x, s2y, s2z := biotSavartSegmentPreDist(rBx, rBy, rBz, dB, rTBx, rTBy, rTBz, dTB, s2x0, s2y0, s2z0, s2x0*s2x0+s2y0*s2y0+s2z0*s2z0, rc2)
 	vx += s1x + s2x
 	vy += s1y + s2y
 	vz += s1z + s2z
 
 	// 3. Ground-parallel semi-infinite wake legs (+inf -> TE_A and TE_B -> +inf)
-	_, wAy, wAz := biotSavartSemiInfX(px, py, pz, gp.txa, gp.tya, tza, rc2)
-	_, wBy, wBz := biotSavartSemiInfX(px, py, pz, gp.txb, gp.tyb, tzb, rc2)
-	vy += wBy - wAy
-	vz += wBz - wAz
+	if dTA >= 1e-12 {
+		facA := (1.0 + rTAx/dTA) * inv4Pi / (rTAy*rTAy + rTAz*rTAz + rc2)
+		vy += rTAz * facA
+		vz -= rTAy * facA
+	}
+	if dTB >= 1e-12 {
+		facB := (1.0 + rTBx/dTB) * inv4Pi / (rTBy*rTBy + rTBz*rTBz + rc2)
+		vy -= rTBz * facB
+		vz += rTBy * facB
+	}
 	return vx, vy, vz
+}
+
+type solveScratch struct {
+	aic   []float64
+	rhs   []float64
+	gamma []float64
 }
 
 // Solve executes the Mirror-VLM ground-effect solver on mesh for cfg.
@@ -382,15 +429,16 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 		return nil, err
 	}
 	o := aero.ApplyOptions(opts)
-	res, err := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha, o.MaxWorkers, true)
+	var scratch solveScratch
+	res, err := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha, o.MaxWorkers, true, &scratch)
 	if err != nil {
 		return nil, err
 	}
 	if cfg.ComputeDerivs {
 		const dAlpha = 1e-3
 		// Clamp step if very close to ground so alpha+dAlpha stays clear when possible.
-		resP, errP := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha+dAlpha, o.MaxWorkers, false)
-		resM, errM := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha-dAlpha, o.MaxWorkers, false)
+		resP, errP := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha+dAlpha, o.MaxWorkers, false, &scratch)
+		resM, errM := solveAtAlpha(ctx, mesh, cfg, cfg.Alpha-dAlpha, o.MaxWorkers, false, &scratch)
 		switch {
 		case errP == nil && errM == nil:
 			res.CLAlpha = (resP.CL - resM.CL) / (2.0 * dAlpha)
@@ -406,7 +454,7 @@ func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.Sol
 	return res, nil
 }
 
-func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha float64, maxWorkers int, fullDiag bool) (*Result, error) {
+func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha float64, maxWorkers int, fullDiag bool, scratch *solveScratch) (*Result, error) {
 	panels, mrcG, minZ, err := transformPanels(mesh, cfg, alpha)
 	if err != nil {
 		return nil, err
@@ -415,7 +463,15 @@ func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha flo
 	hasImage := !cfg.DisableImage
 
 	// Assemble [A_real + A_image] where image filaments at (x, y, -z) carry opposite sign (-Gamma_j).
-	aic := make([]float64, n*n)
+	var aic []float64
+	if scratch != nil && cap(scratch.aic) >= n*n {
+		aic = scratch.aic[:n*n]
+	} else {
+		aic = make([]float64, n*n)
+		if scratch != nil {
+			scratch.aic = aic
+		}
+	}
 	linalg.ParallelFor(ctx, 0, n, maxWorkers, func(iStart, iEnd int) {
 		for i := iStart; i < iEnd; i++ {
 			pi := &panels[i]
@@ -453,13 +509,29 @@ func solveAtAlpha(ctx context.Context, mesh *aero.VLMMesh, cfg Config, alpha flo
 	cosB, sinB := math.Cos(cfg.Beta), math.Sin(cfg.Beta)
 	vInfG := math3d.Vec3{X: cosB, Y: -sinB, Z: 0}
 
-	rhs := make([]float64, n)
+	var rhs []float64
+	if scratch != nil && cap(scratch.rhs) >= n {
+		rhs = scratch.rhs[:n]
+	} else {
+		rhs = make([]float64, n)
+		if scratch != nil {
+			scratch.rhs = rhs
+		}
+	}
 	for i := range panels {
 		pi := &panels[i]
 		rhs[i] = -(vInfG.X*pi.nx + vInfG.Y*pi.ny + vInfG.Z*pi.nz)
 	}
 
-	gamma := make([]float64, n)
+	var gamma []float64
+	if !fullDiag && scratch != nil && cap(scratch.gamma) >= n {
+		gamma = scratch.gamma[:n]
+	} else if !fullDiag && scratch != nil {
+		gamma = make([]float64, n)
+		scratch.gamma = gamma
+	} else {
+		gamma = make([]float64, n)
+	}
 	lu.SolveInto(rhs, gamma)
 
 	var dcp []float64

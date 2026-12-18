@@ -292,13 +292,13 @@ func Run(ctx context.Context, cfg Config, evalFn EvalFunc) (*Report, error) {
 	samples := make([]SampleRecord, cfg.NumSamples)
 	errs := make([]error, cfg.NumSamples)
 
-	runOne := func(idx int) {
+	runOne := func(idx int, pcg *rand.PCG, rng *rand.Rand) {
 		if err := ctx.Err(); err != nil {
 			errs[idx] = err
 			return
 		}
 		hi, lo := DeriveSampleSeeds(cfg.Seed, idx)
-		rng := rand.New(rand.NewPCG(hi, lo))
+		pcg.Seed(hi, lo)
 		params := make(map[string]float64, len(dists))
 		for _, d := range dists {
 			params[d.Name] = d.Sample(rng)
@@ -364,32 +364,35 @@ func Run(ctx context.Context, cfg Config, evalFn EvalFunc) (*Report, error) {
 	}
 
 	if workers == 1 {
+		pcg := rand.NewPCG(0, 0)
+		rng := rand.New(pcg)
 		for i := 0; i < cfg.NumSamples; i++ {
-			runOne(i)
+			runOne(i, pcg, rng)
 			if errs[i] != nil {
 				return nil, errs[i]
 			}
 		}
 	} else {
-		jobs := make(chan int, cfg.NumSamples)
-		for i := 0; i < cfg.NumSamples; i++ {
-			jobs <- i
-		}
-		close(jobs)
-
 		var wg sync.WaitGroup
 		for w := 0; w < workers; w++ {
+			start := (w * cfg.NumSamples) / workers
+			end := ((w + 1) * cfg.NumSamples) / workers
+			if start >= end {
+				continue
+			}
 			wg.Add(1)
-			go func() {
+			go func(lo, hi int) {
 				defer wg.Done()
-				for idx := range jobs {
+				pcg := rand.NewPCG(0, 0)
+				rng := rand.New(pcg)
+				for idx := lo; idx < hi; idx++ {
 					if ctx.Err() != nil {
 						errs[idx] = ctx.Err()
 						continue
 					}
-					runOne(idx)
+					runOne(idx, pcg, rng)
 				}
-			}()
+			}(start, end)
 		}
 		wg.Wait()
 		for i := 0; i < cfg.NumSamples; i++ {
@@ -419,8 +422,9 @@ func summarizeDeterministically(cfg Config, workers int, samples []SampleRecord)
 	metricsOut := make(map[string]MetricStats, len(metricKeys))
 	convOut := make(map[string][]ConvergencePoint, len(metricKeys))
 
+	vals := make([]float64, 0, n)
 	for _, key := range metricKeys {
-		vals := make([]float64, 0, n)
+		vals = vals[:0]
 		var wMean, wM2 float64
 		var conv []ConvergencePoint
 		for i, s := range samples {
