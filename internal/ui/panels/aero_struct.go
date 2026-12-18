@@ -566,7 +566,7 @@ func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
 func (p *StructVnPanel) Title() string    { return "Structures & FSI" }
 
 func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	vn := p.ctrl.LiveVn
+	vn := p.ctrl.LiveVnSnapshot()
 	st := p.ctrl.LiveStructSnapshot()
 
 	mosVal, massVal, vfVal, qdVal := "+1.20", "—", "—", "—"

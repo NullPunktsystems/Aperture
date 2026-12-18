@@ -98,3 +98,29 @@ func TestUndoRedoAndIntentBridgeConcurrentRaceStress(t *testing.T) {
 
 	wg.Wait()
 }
+
+func TestLiveVnSnapshotConcurrentReadWriteRaceFree(t *testing.T) {
+	ctrl, err := NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Close()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			ctrl.mu.Lock()
+			ctrl.LiveVn.NMax = 3.8 + float64(i%3)*0.1
+			ctrl.mu.Unlock()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 100; i++ {
+			_ = ctrl.LiveVnSnapshot()
+		}
+	}()
+	wg.Wait()
+}

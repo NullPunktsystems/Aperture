@@ -8,6 +8,7 @@ import (
 
 	flightbridge "github.com/NullPunktsystems/Aperture/pkg/flight/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	structbridge "github.com/NullPunktsystems/Aperture/pkg/structures/bridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/app/async"
 )
@@ -147,6 +148,16 @@ func (c *Controller) LiveStructSnapshot() *structbridge.AircraftStructuresReport
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.LiveStruct
+}
+
+// LiveVnSnapshot returns a race-safe copy of the latest V-n flight envelope.
+func (c *Controller) LiveVnSnapshot() structures.VnEnvelope {
+	if c == nil {
+		return structures.VnEnvelope{}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.LiveVn
 }
 
 // IsStructuresSizingRunning reports whether an asynchronous wingbox sizing job is active.
