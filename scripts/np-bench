@@ -87,6 +87,11 @@ CUSTOM_METRIC_KEYS = (
     "fps",
     "vram_mb",
     "evals_s",
+    "frame_ms",
+    "aero_ms",
+    "vulkan_ms",
+    "ui_submit_p99_ms",
+    "tris",
 )
 
 BENCH_HEADER_RE = re.compile(r"^(Benchmark\S+?)(?:-\d+)?\s+(\d+)\s+(.+)$")
@@ -210,6 +215,7 @@ def run_suite(
             go_cmd = [
                 "go",
                 "test",
+                "-timeout=20m",
                 "-run=^$",
                 f"-bench={pattern}",
                 "-benchmem",
@@ -400,6 +406,13 @@ def main() -> None:
         help="Invoke go directly instead of wrapping with nix develop --command",
     )
     parser.add_argument(
+        "--parse-raw",
+        nargs="+",
+        type=Path,
+        default=None,
+        help="Parse one or more existing raw go test output files into --out JSON",
+    )
+    parser.add_argument(
         "--compare",
         nargs=2,
         metavar=("BEFORE_JSON", "AFTER_JSON"),
@@ -407,6 +420,40 @@ def main() -> None:
         help="Compare two JSON benchmark snapshots and print a Markdown table",
     )
     args = parser.parse_args()
+
+    if args.parse_raw:
+        samples: dict[str, dict[str, list[float]]] = {}
+        for raw_path in args.parse_raw:
+            parse_bench_output(raw_path.read_text(encoding="utf-8"), samples)
+        benchmarks: dict[str, dict[str, Any]] = {}
+        for name, vals in sorted(samples.items()):
+            med_ns = statistics.median(vals["ns"])
+            entry: dict[str, Any] = {
+                "ns_per_op": med_ns,
+                "ms_per_op": med_ns / 1e6,
+                "bytes_per_op": statistics.median(vals["bytes"]),
+                "allocs_per_op": statistics.median(vals["allocs"]),
+                "samples_ns": vals["ns"],
+            }
+            for key in CUSTOM_METRIC_KEYS:
+                cvals = vals.get(key)
+                if cvals:
+                    entry[key] = statistics.median(cvals)
+            benchmarks[name] = entry
+        payload: dict[str, Any] = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "git_sha": "parsed-raw",
+            "suites": ["all"],
+            "count": args.count,
+            "benchmarks": benchmarks,
+        }
+        out_text = json.dumps(payload, indent=2) + "\n"
+        if args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(out_text, encoding="utf-8")
+        else:
+            sys.stdout.write(out_text)
+        return
 
     if args.compare:
         md = compare_reports(Path(args.compare[0]), Path(args.compare[1]))
