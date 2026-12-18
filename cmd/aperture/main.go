@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	gioapp "gioui.org/app"
 	"gioui.org/unit"
@@ -32,11 +33,13 @@ type launchOpts struct {
 	themeName     string
 	gpuName       string
 	gpuVRAMGB     int
-	allowHumanMCP bool
-	licensePath   string
+	allowHumanMCP   bool
+	licensePath     string
+	benchFirstFrame bool
 }
 
 func main() {
+	procStart := time.Now()
 	// Harden process memory before any secrets or projects are loaded.
 	if st := storage.HardenProcessMemory(); st.Err != nil {
 		log.Printf("warning: process memory hardening partial: %v", st.Err)
@@ -58,9 +61,17 @@ func main() {
 	flag.IntVar(&opts.gpuVRAMGB, "gpu-vram", 0, "Optional custom GPU VRAM size in GB when -gpu-name is set")
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.StringVar(&opts.licensePath, "license", "", "Optional explicit path to .nplic offline license file")
+	flag.BoolVar(&opts.benchFirstFrame, "bench-first-frame", false, "Run headless cold-start benchmark (Vulkan + shaders + Aero model + 1st frame), print JSON metrics, and exit")
 	flag.Parse()
 
 	evalgate.InitFromDiscovery(opts.licensePath)
+
+	if opts.benchFirstFrame {
+		if err := runBenchFirstFrame(opts, procStart); err != nil {
+			log.Fatal(err)
+		}
+		os.Exit(0)
+	}
 
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -95,7 +96,12 @@ func ExportShell3MF(title string, sections []ShellSectionMesh, metadata map[stri
 		title = "Aperture LW-PLA Airframe Shell"
 	}
 
+	totalTris := 0
+	for i := range sections {
+		totalTris += len(sections[i].Triangles)
+	}
 	var modelXML bytes.Buffer
+	modelXML.Grow(totalTris*110 + 1024)
 	modelXML.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	modelXML.WriteString(`<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">` + "\n")
 	fmt.Fprintf(&modelXML, `  <metadata name="Title">%s</metadata>`+"\n", xmlEscape(title))
@@ -120,12 +126,27 @@ func ExportShell3MF(title string, sections []ShellSectionMesh, metadata map[stri
 		verts, idxTris := indexDeduplicatedTriangles(sec.Triangles)
 		fmt.Fprintf(&modelXML, `    <object id="%d" name="%s" type="model">`+"\n      <mesh>\n        <vertices>\n",
 			objID, xmlEscape(objName))
+		lineBuf := make([]byte, 0, 96)
 		for _, v := range verts {
-			fmt.Fprintf(&modelXML, `          <vertex x="%.4f" y="%.4f" z="%.4f"/>`+"\n", v.X, v.Y, v.Z)
+			lineBuf = append(lineBuf[:0], `          <vertex x="`...)
+			lineBuf = strconv.AppendFloat(lineBuf, v.X, 'f', 4, 64)
+			lineBuf = append(lineBuf, `" y="`...)
+			lineBuf = strconv.AppendFloat(lineBuf, v.Y, 'f', 4, 64)
+			lineBuf = append(lineBuf, `" z="`...)
+			lineBuf = strconv.AppendFloat(lineBuf, v.Z, 'f', 4, 64)
+			lineBuf = append(lineBuf, `"/>`+"\n"...)
+			modelXML.Write(lineBuf)
 		}
 		modelXML.WriteString("        </vertices>\n        <triangles>\n")
 		for _, ft := range idxTris {
-			fmt.Fprintf(&modelXML, `          <triangle v1="%d" v2="%d" v3="%d"/>`+"\n", ft[0], ft[1], ft[2])
+			lineBuf = append(lineBuf[:0], `          <triangle v1="`...)
+			lineBuf = strconv.AppendInt(lineBuf, int64(ft[0]), 10)
+			lineBuf = append(lineBuf, `" v2="`...)
+			lineBuf = strconv.AppendInt(lineBuf, int64(ft[1]), 10)
+			lineBuf = append(lineBuf, `" v3="`...)
+			lineBuf = strconv.AppendInt(lineBuf, int64(ft[2]), 10)
+			lineBuf = append(lineBuf, `"/>`+"\n"...)
+			modelXML.Write(lineBuf)
 		}
 		modelXML.WriteString("        </triangles>\n      </mesh>\n    </object>\n")
 	}
