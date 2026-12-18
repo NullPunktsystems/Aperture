@@ -15,6 +15,7 @@ const (
 	MaxDefaultSteps        = 10000
 	MaxDefaultSweepPoints  = 2500
 	MaxDefaultNestingDepth = 8
+	MaxExprNestingDepth    = 64
 )
 
 var (
@@ -344,8 +345,9 @@ func Parse(src string) (*Program, error) {
 }
 
 type parser struct {
-	toks []token
-	pos  int
+	toks      []token
+	pos       int
+	exprDepth int
 }
 
 func (p *parser) peek() token {
@@ -597,6 +599,12 @@ func (p *parser) parseMulDiv() (expr, error) {
 func (p *parser) parseUnary() (expr, error) {
 	t := p.peek()
 	if t.kind == tokPlus || t.kind == tokMinus {
+		p.exprDepth++
+		if p.exprDepth > MaxExprNestingDepth {
+			p.exprDepth--
+			return nil, fmt.Errorf("script line %d: expression nesting depth exceeds %d", t.line, MaxExprNestingDepth)
+		}
+		defer func() { p.exprDepth-- }()
 		p.next()
 		sub, err := p.parseUnary()
 		if err != nil {
@@ -614,6 +622,12 @@ func (p *parser) parsePrimary() (expr, error) {
 		return &numExpr{val: t.num, raw: t.text}, nil
 	case tokIdent:
 		if p.peek().kind == tokLParen {
+			p.exprDepth++
+			if p.exprDepth > MaxExprNestingDepth {
+				p.exprDepth--
+				return nil, fmt.Errorf("script line %d: expression nesting depth exceeds %d", t.line, MaxExprNestingDepth)
+			}
+			defer func() { p.exprDepth-- }()
 			p.next()
 			var args []expr
 			if p.peek().kind != tokRParen {
@@ -637,6 +651,12 @@ func (p *parser) parsePrimary() (expr, error) {
 		}
 		return &identExpr{name: t.text}, nil
 	case tokLParen:
+		p.exprDepth++
+		if p.exprDepth > MaxExprNestingDepth {
+			p.exprDepth--
+			return nil, fmt.Errorf("script line %d: expression nesting depth exceeds %d", t.line, MaxExprNestingDepth)
+		}
+		defer func() { p.exprDepth-- }()
 		inner, err := p.parseExpr()
 		if err != nil {
 			return nil, err

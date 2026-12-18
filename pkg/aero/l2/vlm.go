@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 type Formulation uint8
@@ -24,31 +24,31 @@ const (
 
 // Config configures a Level-2 3D VLM solve.
 type Config struct {
-	Formulation       Formulation
-	Mach              float64 // Subsonic Mach (< 0.85)
-	Alpha             float64 // Angle of attack [rad]
-	Beta              float64 // Sideslip angle [rad]
-	PHat, QHat, RHat  float64 // Nondimensional body rates (pb/2V, qc/2V, rb/2V)
-	Controls          [model.NumControlSlots]float64
-	HeightAGL         float64 // > 0 enables image-vortex ground effect [m]
-	CoreRadiusFrac    float64 // Vatistas vortex core radius / panel span (default 1e-3)
-	ComputeDerivs     bool    // Solve batch stability, rotary, and control derivatives
+	Formulation      Formulation
+	Mach             float64 // Subsonic Mach (< 0.85)
+	Alpha            float64 // Angle of attack [rad]
+	Beta             float64 // Sideslip angle [rad]
+	PHat, QHat, RHat float64 // Nondimensional body rates (pb/2V, qc/2V, rb/2V)
+	Controls         [model.NumControlSlots]float64
+	HeightAGL        float64 // > 0 enables image-vortex ground effect [m]
+	CoreRadiusFrac   float64 // Vatistas vortex core radius / panel span (default 1e-3)
+	ComputeDerivs    bool    // Solve batch stability, rotary, and control derivatives
 }
 
 // Derivatives holds the complete linearized stability, rotary, and control derivatives.
 type Derivatives struct {
-	CLAlpha, CmAlpha                   float64
-	CYBeta, ClBeta, CnBeta             float64
-	CLq, Cmq, Clp, Cnp, Clr, Cnr       float64
-	CLAlphaDot, CmAlphaDot             float64
-	CLDelta [model.NumControlSlots]float64
-	CmDelta [model.NumControlSlots]float64
-	CYDelta [model.NumControlSlots]float64
-	ClDelta [model.NumControlSlots]float64
-	CnDelta [model.NumControlSlots]float64
-	Ch0     [model.NumControlSlots]float64
-	ChAlpha [model.NumControlSlots]float64
-	ChDelta [model.NumControlSlots]float64
+	CLAlpha, CmAlpha             float64
+	CYBeta, ClBeta, CnBeta       float64
+	CLq, Cmq, Clp, Cnp, Clr, Cnr float64
+	CLAlphaDot, CmAlphaDot       float64
+	CLDelta                      [model.NumControlSlots]float64
+	CmDelta                      [model.NumControlSlots]float64
+	CYDelta                      [model.NumControlSlots]float64
+	ClDelta                      [model.NumControlSlots]float64
+	CnDelta                      [model.NumControlSlots]float64
+	Ch0                          [model.NumControlSlots]float64
+	ChAlpha                      [model.NumControlSlots]float64
+	ChDelta                      [model.NumControlSlots]float64
 }
 
 // Solution holds the complete 3D VLM aerodynamic result, spanload, and diagnostics.
@@ -67,16 +67,16 @@ type Solution struct {
 // horseshoeSoA packs panel geometry in a single contiguous float64 slab for
 // cache-friendly Biot-Savart loops with zero per-field heap allocations.
 type horseshoeSoA struct {
-	n                       int
-	singleSurface           bool
-	surfID                  []int
-	ax, ay, az              []float64
-	bx, by, bz              []float64
-	cx, cy, cz              []float64
-	nx, ny, nz              []float64
-	r0x, r0y, r0z           []float64
-	rc2, rc2r02             []float64
-	rcCross2, rcCross2r02   []float64
+	n                     int
+	singleSurface         bool
+	surfID                []int
+	ax, ay, az            []float64
+	bx, by, bz            []float64
+	cx, cy, cz            []float64
+	nx, ny, nz            []float64
+	r0x, r0y, r0z         []float64
+	rc2, rc2r02           []float64
+	rcCross2, rcCross2r02 []float64
 }
 
 const (
@@ -85,8 +85,18 @@ const (
 )
 
 func packSoA(mesh *aero.VLMMesh, betaScale, coreFrac float64) horseshoeSoA {
+	soa, _ := packSoAWithBuf(mesh, betaScale, coreFrac, false)
+	return soa
+}
+
+func packSoAWithBuf(mesh *aero.VLMMesh, betaScale, coreFrac float64, pooled bool) (horseshoeSoA, []float64) {
 	n := len(mesh.Panels)
-	buf := make([]float64, 19*n)
+	var buf []float64
+	if pooled {
+		buf = getFloatSlab(19 * n)
+	} else {
+		buf = make([]float64, 19*n)
+	}
 	s := horseshoeSoA{
 		n:             n,
 		singleSurface: true,
@@ -146,7 +156,7 @@ func packSoA(mesh *aero.VLMMesh, betaScale, coreFrac float64) horseshoeSoA {
 		s.rcCross2[i] = rcCross2
 		s.rcCross2r02[i] = rcCross2 * r02
 	}
-	return s
+	return s, buf
 }
 
 // biotSavartSegment computes unit-circulation velocity induced at P by straight filament A->B
@@ -258,10 +268,11 @@ func horseshoeVelocityFused(px, py, pz, ax, ay, az, bx, by, bz, r0x, r0y, r0z, r
 // Solve runs the Level-2 3D VLM solver on mesh with optional batch derivative computation.
 func Solve(ctx context.Context, mesh *aero.VLMMesh, cfg Config, opts ...aero.SolveOption) (*Solution, error) {
 	t0 := time.Now()
-	s, err := newSolverInternal(ctx, mesh, cfg, needsAntisym(cfg), opts...)
+	s, release, err := newSolverPooled(ctx, mesh, cfg, needsAntisym(cfg), opts...)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	sol, err := s.SolveConfig(cfg)
 	if err != nil {
 		return nil, err
@@ -385,11 +396,11 @@ func buildTrefftzPlan(mesh *aero.VLMMesh) trefftzPlan {
 			strips = append(strips, trefftzStrip{
 				surf: p.SurfaceID,
 				ay:   ay, az: az,
-				by:   by, bz: bz,
-				my:   0.5 * (ay + by),
-				mz:   0.5 * (az + bz),
-				ny:   ny, nz: nz,
-				ds:   ds,
+				by: by, bz: bz,
+				my: 0.5 * (ay + by),
+				mz: 0.5 * (az + bz),
+				ny: ny, nz: nz,
+				ds: ds,
 			})
 		}
 		strips[idx].chord += p.Chord

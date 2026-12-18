@@ -69,6 +69,7 @@ type semiInfFilament struct {
 	origin math3d.Vec3
 	dir    math3d.Vec3
 	gamma  float64
+	g4pi   float64
 	rc     float64
 	rc2    float64
 	qRc2   float64
@@ -81,11 +82,111 @@ func makeSemiInfFilament(origin, dir math3d.Vec3, gamma, rc float64) semiInfFila
 		origin: origin,
 		dir:    dir,
 		gamma:  gamma,
+		g4pi:   gamma * inv4Pi,
 		rc:     rc,
 		rc2:    rc2,
 		qRc2:   0.25 * rc2,
 		rc4:    rc2 * rc2,
 	}
+}
+
+type segSoA struct {
+	n        int
+	n4       int
+	ax       []float64
+	ay       []float64
+	az       []float64
+	r0x      []float64
+	r0y      []float64
+	r0z      []float64
+	r02      []float64
+	g4pi     []float64
+	qRc2     []float64
+	rc2r02sq []float64
+}
+
+func packSegSoA(segs []vortexSegment) segSoA {
+	count := 0
+	for i := range segs {
+		if segs[i].r02 >= 1e-20 {
+			count++
+		}
+	}
+	if count == 0 {
+		return segSoA{}
+	}
+	n4 := (count + 3) / 4
+	padded := n4 * 4
+	slab := make([]float64, 10*padded)
+	soa := segSoA{
+		n:        count,
+		n4:       n4,
+		ax:       slab[0*padded : 1*padded],
+		ay:       slab[1*padded : 2*padded],
+		az:       slab[2*padded : 3*padded],
+		r0x:      slab[3*padded : 4*padded],
+		r0y:      slab[4*padded : 5*padded],
+		r0z:      slab[5*padded : 6*padded],
+		r02:      slab[6*padded : 7*padded],
+		g4pi:     slab[7*padded : 8*padded],
+		qRc2:     slab[8*padded : 9*padded],
+		rc2r02sq: slab[9*padded : 10*padded],
+	}
+	k := 0
+	for i := range segs {
+		s := &segs[i]
+		if s.r02 < 1e-20 {
+			continue
+		}
+		soa.ax[k] = s.a.X
+		soa.ay[k] = s.a.Y
+		soa.az[k] = s.a.Z
+		soa.r0x[k] = s.r0.X
+		soa.r0y[k] = s.r0.Y
+		soa.r0z[k] = s.r0.Z
+		soa.r02[k] = s.r02
+		soa.g4pi[k] = s.gamma * inv4Pi
+		soa.qRc2[k] = s.qRc2
+		soa.rc2r02sq[k] = s.rc2r02sq
+		k++
+	}
+	for ; k < padded; k++ {
+		soa.qRc2[k] = 1.0
+		soa.rc2r02sq[k] = 1.0
+	}
+	return soa
+}
+
+func evalVatistasSegmentsScalar(px, py, pz float64, soa *segSoA) (vx, vy, vz float64) {
+	n := soa.n
+	if n == 0 {
+		return 0, 0, 0
+	}
+	ax, ay, az := soa.ax, soa.ay, soa.az
+	r0x, r0y, r0z := soa.r0x, soa.r0y, soa.r0z
+	g4pi, qRc2, rc2r02sq := soa.g4pi, soa.qRc2, soa.rc2r02sq
+	for i := 0; i < n; i++ {
+		r1x, r1y, r1z := px-ax[i], py-ay[i], pz-az[i]
+		rx0, ry0, rz0 := r0x[i], r0y[i], r0z[i]
+		r2x, r2y, r2z := r1x-rx0, r1y-ry0, r1z-rz0
+		cx := r1y*r2z - r1z*r2y
+		cy := r1z*r2x - r1x*r2z
+		cz := r1x*r2y - r1y*r2x
+		c2 := cx*cx + cy*cy + cz*cz
+		denom := math.Sqrt(c2*c2 + rc2r02sq[i])
+		if denom < 1e-24 {
+			continue
+		}
+		q := qRc2[i]
+		r1Safe := math.Sqrt(r1x*r1x + r1y*r1y + r1z*r1z + q)
+		r2Safe := math.Sqrt(r2x*r2x + r2y*r2y + r2z*r2z + q)
+		dot := (rx0*r1x+ry0*r1y+rz0*r1z)/r1Safe - (rx0*r2x+ry0*r2y+rz0*r2z)/r2Safe
+		fac := g4pi[i] * dot / denom
+		vx += cx * fac
+		vy += cy * fac
+		vz += cz * fac
+	}
+	return vx, vy, vz
 }
 
 // VelocityField evaluates regularized 3D Biot-Savart induced velocities and
@@ -96,6 +197,7 @@ type VelocityField struct {
 	eWake    math3d.Vec3
 	rcDef    float64
 	segments []vortexSegment
+	segSoA   segSoA
 	trails   []semiInfFilament
 }
 
@@ -182,6 +284,7 @@ func NewField(mesh *aero.VLMMesh, gamma []float64, cfg FieldConfig) (*VelocityFi
 		eWake:    eWake,
 		rcDef:    rcDef,
 		segments: segs,
+		segSoA:   packSegSoA(segs),
 		trails:   trails,
 	}, nil
 }
@@ -230,6 +333,7 @@ func (f *VelocityField) AttachRolledWake(ru *WakeRollUpResult) {
 		newTrails = append(newTrails, makeSemiInfFilament(pEnd, f.eWake, gDim, f.rcDef))
 	}
 	f.segments = newSegs
+	f.segSoA = packSegSoA(newSegs)
 	f.trails = newTrails
 }
 
@@ -267,29 +371,7 @@ func (f *VelocityField) InducedVelocityAt(p math3d.Vec3) math3d.Vec3 {
 		}
 	} else {
 		px, py, pz := p.X, p.Y, p.Z
-		for i := range f.segments {
-			s := &f.segments[i]
-			if s.r02 < 1e-20 {
-				continue
-			}
-			r1x, r1y, r1z := px-s.a.X, py-s.a.Y, pz-s.a.Z
-			r2x, r2y, r2z := px-s.b.X, py-s.b.Y, pz-s.b.Z
-			cx := r1y*r2z - r1z*r2y
-			cy := r1z*r2x - r1x*r2z
-			cz := r1x*r2y - r1y*r2x
-			c2 := cx*cx + cy*cy + cz*cz
-			denom := math.Sqrt(c2*c2 + s.rc2r02sq)
-			if denom < 1e-24 {
-				continue
-			}
-			r1Safe := math.Sqrt(r1x*r1x + r1y*r1y + r1z*r1z + s.qRc2)
-			r2Safe := math.Sqrt(r2x*r2x + r2y*r2y + r2z*r2z + s.qRc2)
-			dot := (s.r0.X*r1x+s.r0.Y*r1y+s.r0.Z*r1z)/r1Safe - (s.r0.X*r2x+s.r0.Y*r2y+s.r0.Z*r2z)/r2Safe
-			fac := s.gamma * dot * inv4Pi / denom
-			vx += cx * fac
-			vy += cy * fac
-			vz += cz * fac
-		}
+		vx, vy, vz = evalVatistasSegmentsFast(px, py, pz, &f.segSoA)
 		for i := range f.trails {
 			tr := &f.trails[i]
 			rx, ry, rz := px-tr.origin.X, py-tr.origin.Y, pz-tr.origin.Z
@@ -305,7 +387,7 @@ func (f *VelocityField) InducedVelocityAt(p math3d.Vec3) math3d.Vec3 {
 			if denom < 1e-24 {
 				continue
 			}
-			fac := tr.gamma * (1.0 + (tr.dir.X*rx+tr.dir.Y*ry+tr.dir.Z*rz)/rLen) * inv4Pi / denom
+			fac := tr.g4pi * (1.0 + (tr.dir.X*rx+tr.dir.Y*ry+tr.dir.Z*rz)/rLen) / denom
 			vx += ux * fac
 			vy += uy * fac
 			vz += uz * fac

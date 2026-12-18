@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	radarbridge "github.com/NullPunktsystems/Aperture/pkg/radar/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 )
 
 func TestBackendAutoRoutingPolicy(t *testing.T) {

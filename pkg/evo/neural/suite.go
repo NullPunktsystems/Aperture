@@ -45,8 +45,8 @@ type StealthRCSInput struct {
 	SDuctOffset   float64 `json:"sduct_offset"`
 	WingAreaM2    float64 `json:"wing_area_m2"`
 	SpanM         float64 `json:"span_m"`
-	FreqBandIdx   float64 `json:"freq_band_idx"` // 0=VHF..5=X..7=Ka
-	RAMClassIdx   float64 `json:"ram_class_idx"` // 0=PEC, 1=ferrite, 2=broadband, 3=advanced
+	FreqBandIdx   float64 `json:"freq_band_idx"`  // 0=VHF..5=X..7=Ka
+	RAMClassIdx   float64 `json:"ram_class_idx"`  // 0=PEC, 1=ferrite, 2=broadband, 3=advanced
 	BayDoorState  float64 `json:"bay_door_state"` // 0=closed, 1=open
 	AspectRatio   float64 `json:"aspect_ratio"`
 }
@@ -73,16 +73,16 @@ type StealthRCSOutput struct {
 
 // PropulsionCycleInput holds the 10 Brayton cycle and flight features for PropulsionCycle-v1.
 type PropulsionCycleInput struct {
-	Mach       float64 `json:"mach"`
-	AltKm      float64 `json:"alt_km"`
-	OPR        float64 `json:"opr"`
-	BPR        float64 `json:"bpr"`
-	TITK       float64 `json:"tit_k"`
-	ABFAR      float64 `json:"ab_far"`
-	NozzleEff  float64 `json:"nozzle_eff"`
-	IntakeRec  float64 `json:"intake_rec"`
-	MassFlow   float64 `json:"mass_flow"`
-	Throttle   float64 `json:"throttle"`
+	Mach      float64 `json:"mach"`
+	AltKm     float64 `json:"alt_km"`
+	OPR       float64 `json:"opr"`
+	BPR       float64 `json:"bpr"`
+	TITK      float64 `json:"tit_k"`
+	ABFAR     float64 `json:"ab_far"`
+	NozzleEff float64 `json:"nozzle_eff"`
+	IntakeRec float64 `json:"intake_rec"`
+	MassFlow  float64 `json:"mass_flow"`
+	Throttle  float64 `json:"throttle"`
 }
 
 // Vector returns the canonical 10D feature vector.
@@ -107,20 +107,20 @@ type PropulsionCycleOutput struct {
 
 // FBWAutotunerInput holds the 14 flight-dynamics parameters for FBWAutotuner-v1.
 type FBWAutotunerInput struct {
-	MassKg      float64 `json:"mass_kg"`
-	SpanM       float64 `json:"span_m"`
-	MACM        float64 `json:"mac_m"`
-	SRefM2      float64 `json:"sref_m2"`
-	CGPctMAC    float64 `json:"cg_pct_mac"`
-	LESweepDeg  float64 `json:"le_sweep_deg"`
-	CLAlpha     float64 `json:"cl_alpha"`
-	CmAlpha     float64 `json:"cm_alpha"`
-	CnBeta      float64 `json:"cn_beta"`
-	VTailArmM   float64 `json:"vtail_arm_m"`
-	Ixx         float64 `json:"ixx"`
-	Iyy         float64 `json:"iyy"`
-	Izz         float64 `json:"izz"`
-	Mach        float64 `json:"mach"`
+	MassKg     float64 `json:"mass_kg"`
+	SpanM      float64 `json:"span_m"`
+	MACM       float64 `json:"mac_m"`
+	SRefM2     float64 `json:"sref_m2"`
+	CGPctMAC   float64 `json:"cg_pct_mac"`
+	LESweepDeg float64 `json:"le_sweep_deg"`
+	CLAlpha    float64 `json:"cl_alpha"`
+	CmAlpha    float64 `json:"cm_alpha"`
+	CnBeta     float64 `json:"cn_beta"`
+	VTailArmM  float64 `json:"vtail_arm_m"`
+	Ixx        float64 `json:"ixx"`
+	Iyy        float64 `json:"iyy"`
+	Izz        float64 `json:"izz"`
+	Mach       float64 `json:"mach"`
 }
 
 // Vector returns the canonical 14D feature vector.
@@ -186,14 +186,14 @@ type StructuresFlutterOutput struct {
 
 // InverseDesignerInput holds the 8 mission requirements for InverseDesigner-v1.
 type InverseDesignerInput struct {
-	CruiseMach             float64 `json:"cruise_mach"`
-	RangeKm                float64 `json:"range_km"`
-	TargetFrontalRCSDBSM   float64 `json:"target_frontal_rcs_dbsm"`
-	MaxG                   float64 `json:"max_g"`
-	PayloadKg              float64 `json:"payload_kg"`
-	RunwayM                float64 `json:"runway_m"`
-	ConfigTypeID           float64 `json:"config_type_id"` // 0=conventional, 1=stealth_vtail, 2=canard_delta, 3=forward_swept
-	ServiceCeilingKm       float64 `json:"service_ceiling_km"`
+	CruiseMach           float64 `json:"cruise_mach"`
+	RangeKm              float64 `json:"range_km"`
+	TargetFrontalRCSDBSM float64 `json:"target_frontal_rcs_dbsm"`
+	MaxG                 float64 `json:"max_g"`
+	PayloadKg            float64 `json:"payload_kg"`
+	RunwayM              float64 `json:"runway_m"`
+	ConfigTypeID         float64 `json:"config_type_id"` // 0=conventional, 1=stealth_vtail, 2=canard_delta, 3=forward_swept
+	ServiceCeilingKm     float64 `json:"service_ceiling_km"`
 }
 
 // Vector returns the canonical 8D feature vector.

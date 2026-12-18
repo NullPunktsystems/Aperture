@@ -105,6 +105,9 @@ func CheckMassCG(items []PointMass, totalMassKg, cgX, tol float64) ViolationCode
 		}
 		sumM += m
 		sumMX += m * x
+		if !isFinite(sumM) || !isFinite(sumMX) {
+			return ViolationNonFinite
+		}
 		if m > 0 {
 			if x < minX {
 				minX = x
@@ -128,6 +131,9 @@ func CheckMassCG(items []PointMass, totalMassKg, cgX, tol float64) ViolationCode
 			return ViolationCGOutsideHull
 		}
 		expectedCG := sumMX / sumM
+		if !isFinite(expectedCG) {
+			return ViolationNonFinite
+		}
 		if math.Abs(cgX-expectedCG) > posTol {
 			return ViolationCGOutsideHull
 		}
@@ -183,6 +189,9 @@ func CheckStaticStability(xNP, xCG, mac, clAlpha, cmAlpha, tol float64) Violatio
 	}
 	sm := (xNP - xCG) / mac
 	expectedCm := -clAlpha * sm
+	if !isFinite(sm) || !isFinite(expectedCm) {
+		return ViolationNonFinite
+	}
 	scale := math.Max(1.0, math.Abs(expectedCm))
 	if math.Abs(cmAlpha-expectedCm) > tol*scale {
 		return ViolationStaticStabilitySign

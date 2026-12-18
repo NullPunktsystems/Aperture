@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -129,6 +130,18 @@ type MAPElitesArchive struct {
 	SurrogateR2        float64              `json:"surrogate_r2"`
 }
 
+var (
+	localGPUProbeOnce sync.Once
+	localGPUProbeVal  compute.GPUProbe
+)
+
+func cachedLocalGPUProbe(ctx context.Context) compute.GPUProbe {
+	localGPUProbeOnce.Do(func() {
+		localGPUProbeVal = compute.ProbeLocalGPU(ctx)
+	})
+	return localGPUProbeVal
+}
+
 type ensembleSurrogate struct {
 	ens *neural.Ensemble
 }
@@ -202,7 +215,7 @@ func RunMAPElites(
 	}
 
 	nVars := len(prob.lo)
-	gpuProbe := compute.ProbeLocalGPU(ctx)
+	gpuProbe := cachedLocalGPUProbe(ctx)
 	axisXLabel, axisYLabel, bxMin, bxMax, byMin, byMax := behaviorAxesForPart(cfg.Part, meCfg.BehaviorAxes)
 
 	ens := neural.NewEnsemble(neural.Config{

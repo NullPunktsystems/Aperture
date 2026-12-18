@@ -427,13 +427,24 @@ func (e *Expr) Eval(env map[string]float64) (float64, error) {
 	return e.root.eval(env)
 }
 
+const (
+	// MaxExprBytes caps raw expression source length to bound lexer/AST allocations.
+	MaxExprBytes = 16384
+	// MaxExprDepth caps parser recursion depth to prevent stack-overflow DoS (CWE-674).
+	MaxExprDepth = 64
+)
+
 type parser struct {
-	toks []token
-	pos  int
+	toks  []token
+	pos   int
+	depth int
 }
 
 // ParseExpr lexes and parses a deterministic arithmetic expression AST.
 func ParseExpr(src string) (*Expr, error) {
+	if len(src) > MaxExprBytes {
+		return nil, fmt.Errorf("%w: expression exceeds %d byte limit", ErrInvalidExpression, MaxExprBytes)
+	}
 	toks, err := lexExpr(src)
 	if err != nil {
 		return nil, err
@@ -514,9 +525,25 @@ func (p *parser) parseMulDiv() (astNode, error) {
 	}
 }
 
+func (p *parser) enterDepth() error {
+	p.depth++
+	if p.depth > MaxExprDepth {
+		return fmt.Errorf("%w: expression nesting depth exceeds %d", ErrInvalidExpression, MaxExprDepth)
+	}
+	return nil
+}
+
+func (p *parser) leaveDepth() {
+	p.depth--
+}
+
 func (p *parser) parseUnary() (astNode, error) {
 	k := p.peek().kind
 	if k == tokPlus || k == tokMinus {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
 		op := p.next().kind
 		child, err := p.parseUnary()
 		if err != nil {
@@ -533,6 +560,10 @@ func (p *parser) parsePower() (astNode, error) {
 		return nil, err
 	}
 	if p.peek().kind == tokCaret {
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
 		p.next()
 		exp, err := p.parseUnary()
 		if err != nil {
@@ -550,6 +581,10 @@ func (p *parser) parsePrimary() (astNode, error) {
 		p.next()
 		return numNode{val: tok.num}, nil
 	case tokLParen:
+		if err := p.enterDepth(); err != nil {
+			return nil, err
+		}
+		defer p.leaveDepth()
 		p.next()
 		inner, err := p.parseAddSub()
 		if err != nil {
@@ -563,6 +598,10 @@ func (p *parser) parsePrimary() (astNode, error) {
 	case tokIdent:
 		p.next()
 		if p.peek().kind == tokLParen {
+			if err := p.enterDepth(); err != nil {
+				return nil, err
+			}
+			defer p.leaveDepth()
 			p.next()
 			var args []astNode
 			if p.peek().kind != tokRParen {
