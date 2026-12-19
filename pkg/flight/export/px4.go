@@ -234,6 +234,9 @@ func ExportPX4(in ExportInput) ([]byte, error) {
 }
 
 func clampNorm(v float64) float64 {
+	if math.IsNaN(v) {
+		return 0
+	}
 	if v < -1.0 {
 		return -1.0
 	}

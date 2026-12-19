@@ -189,6 +189,12 @@ func buildSlipstreamRotorsFromModel(m *model.AircraftModel) []slipstream.RotorSp
 
 func clampBridge(v, lo, hi float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
+		if lo > 0 {
+			return lo
+		}
+		if hi < 0 {
+			return hi
+		}
 		return 0
 	}
 	if v < lo {
