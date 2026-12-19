@@ -83,7 +83,7 @@ func (s *aeroDeckW7State) layoutRows(th *theme.Theme, ctrl *app.Controller) []la
 	trim := ctrl.LastCoupledTrimSnapshot()
 	trimBusy := ctrl.IsCoupledTrimRunning()
 	trimErr := ctrl.LastCoupledTrimError()
-	live := ctrl.LiveAero
+	live := ctrl.SnapshotLivePhysics().LiveAero
 
 	components.SetSliderNorm(&s.slAlphaMin, p.AlphaMinDeg, -16.0, 4.0)
 	components.SetSliderNorm(&s.slAlphaMax, p.AlphaMaxDeg, 4.0, 30.0)
