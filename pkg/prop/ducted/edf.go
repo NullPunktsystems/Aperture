@@ -385,8 +385,9 @@ func isFinite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
+//syubil:no_nan
 func clampScalar(v, lo, hi float64) float64 {
-	if !isFinite(v) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return lo
 	}
 	if v < lo {
