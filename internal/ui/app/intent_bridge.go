@@ -583,7 +583,11 @@ func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 
 		flutterMargin = ls.Flutter.MarginPct
 	}
 	st[intentStateFlutterMargin] = clampFinite(flutterMargin, 0.0, 100.0, 28.0)
-	st[intentStateCGOffsetM] = intentFiniteOr(la.XCG-m.Ref.MRCCAD.X, 0.0)
+	mrcX := 0.0
+	if m != nil {
+		mrcX = m.Ref.MRCCAD.X
+	}
+	st[intentStateCGOffsetM] = intentFiniteOr(la.XCG-mrcX, 0.0)
 	st[intentStateBayTempMarginC] = 22.0
 	return st
 }
