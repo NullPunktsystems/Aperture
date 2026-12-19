@@ -5,9 +5,9 @@ import (
 	"sync"
 	"time"
 
-	"gioui.org/io/key"
-	"gioui.org/layout"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 )

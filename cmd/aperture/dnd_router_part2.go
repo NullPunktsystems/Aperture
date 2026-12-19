@@ -13,8 +13,8 @@ import (
 	"os"
 	"path/filepath"
 
-	gioevent "gioui.org/io/event"
-	"gioui.org/layout"
+	gioevent "github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"

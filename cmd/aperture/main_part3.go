@@ -5,9 +5,9 @@ import (
 	"image"
 	"strings"
 
-	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"

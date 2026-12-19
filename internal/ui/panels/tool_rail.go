@@ -3,7 +3,7 @@ package panels
 import (
 	"strings"
 
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"

@@ -3,8 +3,8 @@ package main
 import (
 	"testing"
 
-	"gioui.org/io/input"
-	"gioui.org/io/key"
+	"github.com/NullPunktsystems/santokki/io/input"
+	"github.com/NullPunktsystems/santokki/io/key"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"

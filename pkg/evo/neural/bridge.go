@@ -29,15 +29,15 @@ func NewResNetEnsemble(cfg ResNetConfig) *ResNetEnsemble {
 }
 
 func LoadResNetCheckpoint(data []byte) (*ResNetEnsemble, error) {
-	return gjneural.LoadResNetCheckpoint(data)
+	return loadResNetCheckpointFast(data)
 }
 
 func LoadCheckpoint(data []byte) (*ResNetEnsemble, error) {
-	return gjneural.LoadCheckpoint(data)
+	return loadResNetCheckpointFast(data)
 }
 
 func LoadResNetCheckpointGZ(gzData []byte) (*ResNetEnsemble, error) {
-	return gjneural.LoadResNetCheckpointGZ(gzData)
+	return loadResNetCheckpointGZFast(gzData)
 }
 
 func NewEnsemble(cfg Config) *Ensemble {

@@ -6,9 +6,9 @@ import (
 	"math"
 	"strings"
 
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/l1"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/strip"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"

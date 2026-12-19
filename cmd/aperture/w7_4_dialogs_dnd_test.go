@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	gioapp "gioui.org/app"
-	"gioui.org/io/input"
-	"gioui.org/io/transfer"
-	"gioui.org/layout"
-	"gioui.org/op"
+	gioapp "github.com/NullPunktsystems/santokki/app"
+	"github.com/NullPunktsystems/santokki/io/input"
+	"github.com/NullPunktsystems/santokki/io/transfer"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
 )

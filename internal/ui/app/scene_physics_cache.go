@@ -244,9 +244,12 @@ func (c *Controller) tryFastSelectionSceneUpdate() bool {
 			}
 		}
 	}
+	c.mu.RUnlock()
+
 	var precomputedGizmoOrigin math3d.Vec3
 	hasPrecomputedGizmo := false
-	if workspaceForMode(mode) == WorkspaceModel && !c.IsSelectionLocked() {
+	unlockedModel := workspaceForMode(mode) == WorkspaceModel && !c.IsSelectionLocked()
+	if unlockedModel {
 		if len(selComps)+len(selHWIDs) > 1 {
 			if centroid, ok := computeSelectionCentroid(selComps, selHWIDs, cur, hwLayout, prev.Primary); ok {
 				precomputedGizmoOrigin = centroid
@@ -259,13 +262,12 @@ func (c *Controller) tryFastSelectionSceneUpdate() bool {
 			}
 		}
 	}
-	c.mu.RUnlock()
 
 	var gizmo *scene.GizmoState
 	var stationLoops [][]math3d.Vec3
 	var activeLoop []math3d.Vec3
 	var ctrlPts []math3d.Vec3
-	if workspaceForMode(mode) == WorkspaceModel && !c.IsSelectionLocked() {
+	if unlockedModel {
 		if hasPrecomputedGizmo {
 			gizmo = &scene.GizmoState{
 				Visible:    true,

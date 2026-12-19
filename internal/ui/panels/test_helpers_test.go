@@ -3,9 +3,9 @@ package panels_test
 import (
 	"image"
 
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/unit"
 )
 
 func makeTestContext(w, h int) layout.Context {

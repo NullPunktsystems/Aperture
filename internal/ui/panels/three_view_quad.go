@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 
-	"gioui.org/f32"
+	"github.com/NullPunktsystems/santokki/f32"
 )
 
 type threeViewQuadKey struct {

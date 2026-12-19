@@ -760,6 +760,17 @@ func (c *Controller) ProposeDiff(id, rationale, deltaNote string, cmd model.Comm
 	return prop, nil
 }
 
+// LiveHWMassCG returns LiveHWMass.TotalMassKg and LiveHWMass.CG under lock with zero allocations.
+func (c *Controller) LiveHWMassCG() (float64, math3d.Vec3) {
+	if c == nil {
+		return 0, math3d.Vec3{}
+	}
+	c.mu.RLock()
+	m, cg := c.LiveHWMass.TotalMassKg, c.LiveHWMass.CG
+	c.mu.RUnlock()
+	return m, cg
+}
+
 // ShadingState returns the current shading mode, RCS overlay flag, and colormap under lock.
 func (c *Controller) ShadingState() (mode swrast.ShadingMode, showRCS bool, colormap string) {
 	if c == nil {

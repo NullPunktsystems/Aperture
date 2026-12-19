@@ -1,7 +1,7 @@
 package panels
 
 import (
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	geomkin "github.com/NullPunktsystems/Aperture/pkg/geom/kinematics"

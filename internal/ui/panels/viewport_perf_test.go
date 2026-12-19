@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/io/input"
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/io/input"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"

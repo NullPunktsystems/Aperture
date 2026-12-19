@@ -2,15 +2,15 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/f32"
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -379,13 +379,13 @@ func (p *ViewportPanel) cachedHonestCGAndNP() HonestCGNPReadout {
 		return HonestCGNPReadout{}
 	}
 	aeroSt, massSt := p.ctrl.LiveAeroMassSnapshot()
-	physSnap := p.ctrl.SnapshotLivePhysics()
+	hwMassKg, hwCG := p.ctrl.LiveHWMassCG()
 	key := viewportCGNPCacheKey{
 		sceneVer:   p.ctrl.SceneVersion(),
 		massKg:     massSt.MassKg,
 		cg:         massSt.CGCAD,
-		hwMassKg:   physSnap.LiveHWMass.TotalMassKg,
-		hwCG:       physSnap.LiveHWMass.CG,
+		hwMassKg:   hwMassKg,
+		hwCG:       hwCG,
 		clAlpha:    aeroSt.CLAlpha,
 		cmAlpha:    aeroSt.CmAlpha,
 		mac:        aeroSt.MAC,

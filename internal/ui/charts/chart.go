@@ -3,7 +3,7 @@
 package charts
 
 import (
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	corecharts "github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts"

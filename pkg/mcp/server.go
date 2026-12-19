@@ -9,6 +9,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	cadbom "github.com/NullPunktsystems/Gongjang-core/pkg/cad/bom"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 	"math"
@@ -31,6 +32,11 @@ type ServerConfig struct {
 	AllowLocalCLIDispatch bool
 }
 
+type cachedToolsListEntry struct {
+	epoch  uint64
+	result map[string]any
+}
+
 // Server implements the MCP 2025-03-26 JSON-RPC 2.0 protocol engine backed by
 // Gongjang-core/pkg/mcpcore.Server.
 type Server struct {
@@ -43,9 +49,52 @@ type Server struct {
 	humanMode             bool
 	allowLocalCLIDispatch bool
 
-	mu         sync.RWMutex
-	runSeq     atomic.Uint64
-	vehicleSys *vehicleSystemsRuntime
+	mu              sync.RWMutex
+	runSeq          atomic.Uint64
+	vehicleSys      *vehicleSystemsRuntime
+	toolsListEpoch  atomic.Uint64
+	cachedToolsList atomic.Pointer[cachedToolsListEntry]
+}
+
+type compiledCatalogEntry struct {
+	desc ToolDescriptor
+	spec mcpcore.ToolSpec
+}
+
+var (
+	compiledCatalogOnce    sync.Once
+	compiledCatalogEntries []compiledCatalogEntry
+)
+
+func getCompiledCatalogEntries() []compiledCatalogEntry {
+	compiledCatalogOnce.Do(func() {
+		descs := ToolSchemaRegistry()
+		entries := make([]compiledCatalogEntry, len(descs))
+		for i, d := range descs {
+			schemaRaw, _ := fastjson.Marshal(d.InputSchema)
+			entries[i] = compiledCatalogEntry{
+				desc: d,
+				spec: mcpcore.ToolSpec{
+					Name:        d.Name,
+					Description: d.Description,
+					InputSchema: schemaRaw,
+					Annotations: map[string]any{
+						"readOnlyHint":    d.Annotations.ReadOnlyHint,
+						"destructiveHint": d.Annotations.DestructiveHint,
+						"idempotentHint":  d.Annotations.IdempotentHint,
+						"openWorldHint":   d.Annotations.OpenWorldHint,
+					},
+				},
+			}
+		}
+		compiledCatalogEntries = entries
+	})
+	return compiledCatalogEntries
+}
+
+func (s *Server) invalidateToolsListCache() {
+	s.toolsListEpoch.Add(1)
+	s.cachedToolsList.Store(nil)
 }
 
 // NewServer creates a fully registered Aperture MCP server with all domain tools,
@@ -109,28 +158,16 @@ func NewServer(cfg ServerConfig) *Server {
 }
 
 func (s *Server) registerCatalog() {
-	for _, desc := range ToolSchemaRegistry() {
-		d := desc
-		schemaRaw, _ := json.Marshal(d.InputSchema)
-		spec := mcpcore.ToolSpec{
-			Name:        d.Name,
-			Description: d.Description,
-			InputSchema: schemaRaw,
-			Annotations: map[string]any{
-				"readOnlyHint":    d.Annotations.ReadOnlyHint,
-				"destructiveHint": d.Annotations.DestructiveHint,
-				"idempotentHint":  d.Annotations.IdempotentHint,
-				"openWorldHint":   d.Annotations.OpenWorldHint,
-			},
-		}
+	for _, entry := range getCompiledCatalogEntries() {
+		d := entry.desc
 		var opts []mcpcore.ToolOption
 		if d.Risk == RiskCompute {
 			opts = append(opts, mcpcore.Async())
 		}
-		_ = s.core.RegisterTool(spec, func(ctx context.Context, rawArgs json.RawMessage) (any, error) {
+		_ = s.core.RegisterTool(entry.spec, func(ctx context.Context, rawArgs json.RawMessage) (any, error) {
 			var args map[string]any
 			if len(rawArgs) > 0 {
-				if err := json.Unmarshal(rawArgs, &args); err != nil {
+				if err := fastjson.Unmarshal(rawArgs, &args); err != nil {
 					return nil, &RPCError{Code: CodeInvalidParams, Message: "invalid tools/call arguments: " + err.Error()}
 				}
 			}
@@ -204,6 +241,23 @@ func (s *Server) HandleRaw(ctx context.Context, raw []byte) (*Response, error) {
 
 // HandleRequest dispatches a parsed JSON-RPC 2.0 request or notification.
 func (s *Server) HandleRequest(ctx context.Context, req *Request) *Response {
+	if req != nil && req.Method == "tools/list" && len(req.ID) > 0 {
+		ep := s.toolsListEpoch.Load()
+		if cached := s.cachedToolsList.Load(); cached != nil && cached.epoch == ep {
+			return &Response{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result:  cached.result,
+			}
+		}
+		resp := s.core.HandleRequest(ctx, req)
+		if resp != nil && resp.Error == nil {
+			if m, ok := resp.Result.(map[string]any); ok && s.toolsListEpoch.Load() == ep {
+				s.cachedToolsList.Store(&cachedToolsListEntry{epoch: ep, result: m})
+			}
+		}
+		return resp
+	}
 	return s.core.HandleRequest(ctx, req)
 }
 

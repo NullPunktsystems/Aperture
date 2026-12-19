@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	gioapp "gioui.org/app"
-	"gioui.org/unit"
+	gioapp "github.com/NullPunktsystems/santokki/app"
+	"github.com/NullPunktsystems/santokki/unit"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"

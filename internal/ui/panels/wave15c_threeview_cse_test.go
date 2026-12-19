@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"gioui.org/f32"
+	"github.com/NullPunktsystems/santokki/f32"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 )

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	corepalette "github.com/NullPunktsystems/Gongjang-core/pkg/ui/palette"

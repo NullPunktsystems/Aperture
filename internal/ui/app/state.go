@@ -139,53 +139,6 @@ type TelemetryFrame struct {
 	Flags    uint32
 }
 
-// TelemetryRing is a wait-free Single-Producer Single-Consumer circular buffer.
-type TelemetryRing struct {
-	buf   []TelemetryFrame
-	mask  uint64
-	_pad0 [56]byte
-	head  atomic.Uint64
-	_pad1 [56]byte
-	tail  atomic.Uint64
-}
-
-// NewTelemetryRing allocates a ring buffer with power-of-two capacity (default 4096).
-func NewTelemetryRing(pow2Cap int) *TelemetryRing {
-	capN := 4096
-	if pow2Cap >= 16 && (pow2Cap&(pow2Cap-1)) == 0 {
-		capN = pow2Cap
-	}
-	return &TelemetryRing{
-		buf:  make([]TelemetryFrame, capN),
-		mask: uint64(capN - 1),
-	}
-}
-
-// Push writes a frame from the 6-DOF producer goroutine without blocking.
-// Returns false if the ring is full (oldest unread frames preserved).
-func (r *TelemetryRing) Push(f TelemetryFrame) bool {
-	h := r.head.Load()
-	t := r.tail.Load()
-	if h-t > r.mask {
-		return false
-	}
-	r.buf[h&r.mask] = f
-	r.head.Store(h + 1)
-	return true
-}
-
-// Pop reads the next available frame from the UI consumer goroutine.
-func (r *TelemetryRing) Pop() (TelemetryFrame, bool) {
-	t := r.tail.Load()
-	h := r.head.Load()
-	if t == h {
-		return TelemetryFrame{}, false
-	}
-	f := r.buf[t&r.mask]
-	r.tail.Store(t + 1)
-	return f, true
-}
-
 // ProposalStatus tracks an AI/MCP proposed parameter diff.
 type ProposalStatus string
 

@@ -6,6 +6,7 @@ package mcp
 
 import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/mcpcore"
 )
 
@@ -71,9 +72,30 @@ func TextResult(payload any) (*CallToolResult, error) {
 	}, nil
 }
 
+type canonicalDomainError struct {
+	Code        string `json:"code"`
+	Message     string `json:"message"`
+	Remediation string `json:"remediation,omitempty"`
+}
+
+type canonicalErrorEnvelope struct {
+	Error canonicalDomainError `json:"error"`
+}
+
 // ErrorResult wraps a DomainError into an MCP CallToolResult with IsError=true.
 func ErrorResult(derr *DomainError) *CallToolResult {
-	raw, _ := model.CanonicalJSON(map[string]any{"error": derr})
+	var raw []byte
+	if derr != nil && len(derr.Details) == 0 {
+		raw, _ = fastjson.Marshal(canonicalErrorEnvelope{
+			Error: canonicalDomainError{
+				Code:        derr.Code,
+				Message:     derr.Message,
+				Remediation: derr.Remediation,
+			},
+		})
+	} else {
+		raw, _ = model.CanonicalJSON(map[string]any{"error": derr})
+	}
 	return &CallToolResult{
 		Content: []ContentBlock{{Type: "text", Text: string(raw)}},
 		IsError: true,

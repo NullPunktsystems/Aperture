@@ -2,9 +2,6 @@ package neural
 
 import (
 	"embed"
-	"errors"
-	"io/fs"
-	"path"
 
 	corefleet "github.com/NullPunktsystems/Gongjang-core/pkg/neural/fleet"
 )
@@ -33,12 +30,5 @@ func LoadPretrainedFighterWing() (*ResNetEnsemble, error) {
 }
 
 func loadPretrainedGZ(filename string) (*ResNetEnsemble, error) {
-	data, err := pretrainedFS.ReadFile(path.Join("weights", filename))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, ErrNotTrained
-		}
-		return nil, err
-	}
-	return LoadResNetCheckpointGZ(data)
+	return loadEmbeddedResNetGZ(filename)
 }

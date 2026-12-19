@@ -4,7 +4,7 @@ import (
 	"image"
 	"math"
 
-	"gioui.org/op/paint"
+	"github.com/NullPunktsystems/santokki/op/paint"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"

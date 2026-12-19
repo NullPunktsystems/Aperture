@@ -105,8 +105,8 @@ func TestArchitectureInvariants(t *testing.T) {
 			if isPkg && strings.HasPrefix(imp, modulePrefix+"internal/") {
 				t.Errorf("invariant violation: public package %q imports internal package %q", pkg, imp)
 			}
-			if !isUIAllowed && strings.HasPrefix(imp, "gioui.org/") {
-				t.Errorf("invariant violation: headless package %q imports Gio UI %q", pkg, imp)
+			if !isUIAllowed && (strings.HasPrefix(imp, "gioui.org/") || strings.HasPrefix(imp, "github.com/NullPunktsystems/santokki/")) {
+				t.Errorf("invariant violation: headless package %q imports Gio/Santokki UI %q", pkg, imp)
 			}
 			if (isPkg || isHeadlessCmd) && strings.HasPrefix(imp, modulePrefix+"internal/ui") {
 				t.Errorf("invariant violation: headless package %q imports internal/ui %q", pkg, imp)

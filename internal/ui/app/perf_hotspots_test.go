@@ -101,3 +101,51 @@ func TestStaticPhysicsCacheSliderDrag(t *testing.T) {
 			len(bp1.Sheets), len(bp2.Sheets), bp1.TDPSHA256, bp2.TDPSHA256)
 	}
 }
+
+func TestControllerCloseReleasesSceneAndStagingBuffers(t *testing.T) {
+	ctrl, err := app.NewController(nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	if ctrl.Scene() == nil {
+		t.Fatalf("expected non-nil initial scene")
+	}
+	ctrl.Close()
+	if ctrl.Scene() != nil {
+		t.Fatalf("expected Scene() to be nil after Close()")
+	}
+	if ctrl.CyclesPreview != nil {
+		t.Fatalf("expected CyclesPreview to be nil after Close()")
+	}
+	if len(ctrl.LiveBlueprint.Sheets) != 0 || len(ctrl.LiveBlueprint.TDPArchive) != 0 {
+		t.Fatalf("expected LiveBlueprint buffers cleared after Close()")
+	}
+	if ctrl.LiveStruct != nil {
+		t.Fatalf("expected LiveStruct to be nil after Close()")
+	}
+}
+
+func TestTelemetryRingLazyAllocation(t *testing.T) {
+	r := app.NewTelemetryRing(64)
+	if _, ok := r.Pop(); ok {
+		t.Fatalf("expected empty Pop on freshly created lazy ring")
+	}
+	for i := 0; i < 64; i++ {
+		if !r.Push(app.TelemetryFrame{TimeSec: float64(i)}) {
+			t.Fatalf("expected Push(%d) to succeed", i)
+		}
+	}
+	if r.Push(app.TelemetryFrame{TimeSec: 99}) {
+		t.Fatalf("expected Push on full ring to return false")
+	}
+	for i := 0; i < 64; i++ {
+		f, ok := r.Pop()
+		if !ok || f.TimeSec != float64(i) {
+			t.Fatalf("Pop(%d) got (%v, %v), want (%d, true)", i, f.TimeSec, ok, i)
+		}
+	}
+	r.Reset()
+	if _, ok := r.Pop(); ok {
+		t.Fatalf("expected empty Pop after Reset")
+	}
+}

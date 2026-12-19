@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"gioui.org/f32"
-	"gioui.org/io/key"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/io/key"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 )

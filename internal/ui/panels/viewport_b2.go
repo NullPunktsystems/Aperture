@@ -7,7 +7,7 @@ import (
 	"sync"
 	"weak"
 
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
