@@ -180,3 +180,44 @@ func TestImportReference_MalformedAndSecurityGuards(t *testing.T) {
 		t.Fatal("expected error on unsupported file extension")
 	}
 }
+
+func boxTrianglesM(minV, maxV math3d.Vec3) []Triangle {
+	const eps = 1e-4
+	if maxV.X-minV.X < eps {
+		maxV.X = minV.X + eps
+	}
+	if maxV.Y-minV.Y < eps {
+		maxV.Y = minV.Y + eps
+	}
+	if maxV.Z-minV.Z < eps {
+		maxV.Z = minV.Z + eps
+	}
+	c := [8]math3d.Vec3{
+		{X: minV.X, Y: minV.Y, Z: minV.Z},
+		{X: maxV.X, Y: minV.Y, Z: minV.Z},
+		{X: maxV.X, Y: maxV.Y, Z: minV.Z},
+		{X: minV.X, Y: maxV.Y, Z: minV.Z},
+		{X: minV.X, Y: minV.Y, Z: maxV.Z},
+		{X: maxV.X, Y: minV.Y, Z: maxV.Z},
+		{X: maxV.X, Y: maxV.Y, Z: maxV.Z},
+		{X: minV.X, Y: maxV.Y, Z: maxV.Z},
+	}
+	quads := [6][4]int{
+		{0, 3, 2, 1},
+		{4, 5, 6, 7},
+		{0, 1, 5, 4},
+		{2, 3, 7, 6},
+		{0, 4, 7, 3},
+		{1, 2, 6, 5},
+	}
+	tris := make([]Triangle, 0, 12)
+	for _, q := range quads {
+		a, b, d, e := c[q[0]], c[q[1]], c[q[2]], c[q[3]]
+		n := b.Sub(a).Cross(d.Sub(a)).Normalized()
+		tris = append(tris,
+			Triangle{A: a, B: b, C: d, Normal: n},
+			Triangle{A: a, B: d, C: e, Normal: n},
+		)
+	}
+	return tris
+}
