@@ -246,6 +246,15 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 }
 
 func clampRange(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		if lo > 0 {
+			return lo
+		}
+		if hi < 0 {
+			return hi
+		}
+		return 0
+	}
 	if v < lo {
 		return lo
 	}

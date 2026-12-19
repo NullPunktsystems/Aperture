@@ -234,47 +234,77 @@ func RollUpWake(mesh *aero.VLMMesh, gamma []float64, cfg RollUpConfig) (*WakeRol
 	nodeX := make([]float64, nSteps+1)
 	nodeY := make([][]float64, nSteps+1)
 	nodeZ := make([][]float64, nSteps+1)
+	nodeYSlab := make([]float64, (nSteps+1)*nVort)
+	nodeZSlab := make([]float64, (nSteps+1)*nVort)
 	nodeX[0] = maxTEX
-	nodeY[0] = append([]float64(nil), nodeY0...)
-	nodeZ[0] = append([]float64(nil), nodeZ0...)
+	nodeY[0] = nodeYSlab[:nVort:nVort]
+	nodeZ[0] = nodeZSlab[:nVort:nVort]
+	copy(nodeY[0], nodeY0)
+	copy(nodeZ[0], nodeZ0)
+
+	trailGInv2Pi := make([]float64, nVort)
+	for i := 0; i < nVort; i++ {
+		trailGInv2Pi[i] = trailG[i] * inv2Pi
+	}
 
 	// 2D crossflow Biot-Savart velocity (v_y, v_z) in the Trefftz YZ plane.
+	// Exploits pairwise antisymmetry (dy_ba = -dy_ab, dz_ba = -dz_ab, same denom)
+	// to halve math.Sqrt and division calls with identical physics.
+	isRankine := cfg.CoreModel == CoreRankine
 	evalCrossflow := func(y, z []float64, rc float64, vy, vz []float64) {
 		rc2 := rc * rc
+		rc4 := rc2 * rc2
 		for a := 0; a < nVort; a++ {
-			var uY, uZ float64
+			vy[a] = 0
+			vz[a] = tanAlpha
+		}
+		for a := 0; a < nVort; a++ {
 			ya, za := y[a], z[a]
-			for b := 0; b < nVort; b++ {
-				if a == b || trailG[b] == 0 {
+			ga := trailGInv2Pi[a]
+			var uY, uZ float64
+			for b := a + 1; b < nVort; b++ {
+				gb := trailGInv2Pi[b]
+				if ga == 0 && gb == 0 {
 					continue
 				}
 				dy := ya - y[b]
 				dz := za - z[b]
 				r2 := dy*dy + dz*dz
 				var denom float64
-				if cfg.CoreModel == CoreRankine {
-					denom = math.Max(r2, rc2)
+				if isRankine {
+					denom = r2
+					if rc2 > denom {
+						denom = rc2
+					}
 				} else {
-					denom = math.Sqrt(r2*r2 + rc2*rc2)
+					denom = math.Sqrt(r2*r2 + rc4)
 				}
 				if denom < 1e-20 {
 					continue
 				}
-				// Filament along +X (+1,0,0) x (0, dy, dz) = (0, -dz, +dy)
-				fac := trailG[b] * inv2Pi / denom
-				uY += -dz * fac
-				uZ += dy * fac
+				invDenom := 1.0 / denom
+				if gb != 0 {
+					facB := gb * invDenom
+					uY += -dz * facB
+					uZ += dy * facB
+				}
+				if ga != 0 {
+					facA := ga * invDenom
+					vy[b] += dz * facA
+					vz[b] += -dy * facA
+				}
 			}
-			vy[a] = uY
-			vz[a] = uZ + tanAlpha
+			vy[a] += uY
+			vz[a] += uZ
 		}
 	}
 
-	vy1, vz1 := make([]float64, nVort), make([]float64, nVort)
-	vy2, vz2 := make([]float64, nVort), make([]float64, nVort)
-	vy3, vz3 := make([]float64, nVort), make([]float64, nVort)
-	vy4, vz4 := make([]float64, nVort), make([]float64, nVort)
-	yTmp, zTmp := make([]float64, nVort), make([]float64, nVort)
+	scratch := make([]float64, 10*nVort)
+	vy1, vz1 := scratch[0*nVort:1*nVort], scratch[1*nVort:2*nVort]
+	vy2, vz2 := scratch[2*nVort:3*nVort], scratch[3*nVort:4*nVort]
+	vy3, vz3 := scratch[4*nVort:5*nVort], scratch[5*nVort:6*nVort]
+	vy4, vz4 := scratch[6*nVort:7*nVort], scratch[7*nVort:8*nVort]
+	yTmp, zTmp := scratch[8*nVort:9*nVort], scratch[9*nVort:10*nVort]
 
 	useRK4 := cfg.UseRK4 || (!cfg.UseRK4 && cfg.NumSteps == 0)
 	for step := 0; step < nSteps; step++ {
@@ -282,8 +312,9 @@ func RollUpWake(mesh *aero.VLMMesh, gamma []float64, cfg RollUpConfig) (*WakeRol
 		// Mild Squire turbulent core growth downstream: r_c(x) = sqrt(rc0^2 + 0.0008 * dx_tot * bRef)
 		rcNow := math.Sqrt(rc0*rc0 + 0.0008*float64(step)*dx*bRef)
 		yCur, zCur := nodeY[step], nodeZ[step]
-		yNext := make([]float64, nVort)
-		zNext := make([]float64, nVort)
+		off := (step + 1) * nVort
+		yNext := nodeYSlab[off : off+nVort : off+nVort]
+		zNext := nodeZSlab[off : off+nVort : off+nVort]
 
 		evalCrossflow(yCur, zCur, rcNow, vy1, vz1)
 		if useRK4 {

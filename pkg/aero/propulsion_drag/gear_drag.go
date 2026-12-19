@@ -48,7 +48,7 @@ func isFinite(v float64) bool {
 }
 
 func clamp(v, lo, hi float64) float64 {
-	if v < lo {
+	if math.IsNaN(v) || v < lo {
 		return lo
 	}
 	if v > hi {
