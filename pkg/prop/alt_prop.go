@@ -147,8 +147,13 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			}
 			fTip := tipCoef / sPhi
 			fHub := hubCoef / sPhi
-			F = invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
-				invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
+			F = 1.0
+			if fTip < 37.0 {
+				F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fTip)))
+			}
+			if fHub < 37.0 {
+				F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fHub)))
+			}
 			if F < 1e-4 {
 				F = 1e-4
 			}
@@ -183,7 +188,7 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 				}
 				if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
 					lo, rLo = prevPhi, prevR
-					hi = curPhi
+					hi, rHi = curPhi, curR
 					hasBracket = true
 					break
 				}
@@ -194,13 +199,40 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			}
 		}
 		if hasBracket {
+			lastSide := 0
 			for iter := 0; iter < 48; iter++ {
-				mid := 0.5 * (lo + hi)
+				if hi-lo <= 1e-11 {
+					break
+				}
+				var mid float64
+				useBisect := iter%6 == 5 || rHi == rLo
+				if !useBisect {
+					mid = lo - rLo*(hi-lo)/(rHi-rLo)
+					margin := 1e-3 * (hi - lo)
+					if !(mid > lo+margin && mid < hi-margin) {
+						useBisect = true
+					}
+				}
+				if useBisect {
+					mid = 0.5 * (lo + hi)
+				}
 				rMid, _, _, _, _, _ := resFn(mid)
+				if math.Abs(rMid) <= 1e-11 {
+					lo, hi = mid, mid
+					break
+				}
 				if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
 					lo, rLo = mid, rMid
+					if lastSide == -1 {
+						rHi *= 0.5
+					}
+					lastSide = -1
 				} else {
-					hi = mid
+					hi, rHi = mid, rMid
+					if lastSide == 1 {
+						rLo *= 0.5
+					}
+					lastSide = 1
 				}
 			}
 		}

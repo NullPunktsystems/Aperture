@@ -536,6 +536,42 @@ func evalClosedFuselageRingInto(originY, x, cz float64, sec model.FuselageSectio
 		return
 	}
 
+	// Quadrant symmetry fast path: when nCirc is a multiple of 4, mirror across
+	// Y/Z axes to cut expensive math.Pow calls by 4x (symmetric) or 2x (top/bot).
+	if nCirc >= 4 && nCirc%4 == 0 {
+		q := nCirc / 4
+		if !hasRot {
+			dst[0] = math3d.Vec3{X: x, Y: offY + a, Z: cz}
+			dst[q] = math3d.Vec3{X: x, Y: offY, Z: cz + b}
+			dst[2*q] = math3d.Vec3{X: x, Y: offY - a, Z: cz}
+			dst[3*q] = math3d.Vec3{X: x, Y: offY, Z: cz - b}
+			dst[nCirc] = dst[0]
+			if invTop == invBot {
+				for j := 1; j < q; j++ {
+					y := a * signPow(trig.cos[j], invTop)
+					z := b * signPow(trig.sin[j], invTop)
+					dst[j] = math3d.Vec3{X: x, Y: offY + y, Z: cz + z}
+					dst[2*q-j] = math3d.Vec3{X: x, Y: offY - y, Z: cz + z}
+					dst[2*q+j] = math3d.Vec3{X: x, Y: offY - y, Z: cz - z}
+					dst[nCirc-j] = math3d.Vec3{X: x, Y: offY + y, Z: cz - z}
+				}
+			} else {
+				for j := 1; j < q; j++ {
+					ct, st := trig.cos[j], trig.sin[j]
+					yT := a * signPow(ct, invTop)
+					zT := b * signPow(st, invTop)
+					dst[j] = math3d.Vec3{X: x, Y: offY + yT, Z: cz + zT}
+					dst[2*q-j] = math3d.Vec3{X: x, Y: offY - yT, Z: cz + zT}
+					yB := a * signPow(ct, invBot)
+					zB := b * signPow(st, invBot)
+					dst[2*q+j] = math3d.Vec3{X: x, Y: offY - yB, Z: cz - zB}
+					dst[nCirc-j] = math3d.Vec3{X: x, Y: offY + yB, Z: cz - zB}
+				}
+			}
+			return
+		}
+	}
+
 	for j := 0; j <= nCirc; j++ {
 		ct, st := trig.cos[j], trig.sin[j]
 		inv := invTop

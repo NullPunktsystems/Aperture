@@ -38,8 +38,13 @@ func bemtEvalResidual(
 	}
 	fTip := tipCoef / sPhi
 	fHub := hubCoef / sPhi
-	F = invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
-		invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
+	F = 1.0
+	if fTip < 37.0 {
+		F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fTip)))
+	}
+	if fHub < 37.0 {
+		F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fHub)))
+	}
 	if F < 1e-4 {
 		F = 1e-4
 	}
@@ -126,7 +131,7 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 					}
 					if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
 						lo, rLo = prevPhi, prevR
-						hi = curPhi
+						hi, rHi = curPhi, curR
 						hasBracket = true
 						break
 					}
@@ -137,13 +142,46 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 				}
 			}
 			if hasBracket {
+				// Safeguarded Illinois / secant-bisection hybrid: guaranteed bracketed
+				// convergence to 1e-11 rad in ~7-10 evaluations instead of 48 bisections.
+				if !isFinite(rHi) {
+					rHi, _, _, _, _, _ = bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+				}
+				// Re-verify rHi if bracket came from scanN loop.
+				lastSide := 0
 				for iter := 0; iter < 48; iter++ {
-					mid := 0.5 * (lo + hi)
+					if hi-lo <= 1e-11 {
+						break
+					}
+					var mid float64
+					useBisect := iter%6 == 5 || rHi == rLo
+					if !useBisect {
+						mid = lo - rLo*(hi-lo)/(rHi-rLo)
+						margin := 1e-3 * (hi - lo)
+						if !(mid > lo+margin && mid < hi-margin) {
+							useBisect = true
+						}
+					}
+					if useBisect {
+						mid = 0.5 * (lo + hi)
+					}
 					rMid, _, _, _, _, _ := bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+					if math.Abs(rMid) <= 1e-11 {
+						lo, hi = mid, mid
+						break
+					}
 					if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
 						lo, rLo = mid, rMid
+						if lastSide == -1 {
+							rHi *= 0.5
+						}
+						lastSide = -1
 					} else {
-						hi = mid
+						hi, rHi = mid, rMid
+						if lastSide == 1 {
+							rLo *= 0.5
+						}
+						lastSide = 1
 					}
 				}
 			}
