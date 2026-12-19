@@ -3,7 +3,7 @@ module github.com/NullPunktsystems/Aperture
 go 1.27.0
 
 require (
-	github.com/NullPunktsystems/Gongjang-core v1.34.2-0.20261219213502-304d1ef6cd41
+	github.com/NullPunktsystems/Gongjang-core v1.34.2-0.20261219224712-29052fa7e2a0
 	github.com/NullPunktsystems/santokki v0.0.0-20261219212651-9d69e5f1bfae
 	github.com/klauspost/compress v1.21.0
 )
