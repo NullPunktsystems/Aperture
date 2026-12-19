@@ -9,6 +9,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
@@ -822,4 +823,58 @@ func (c *Controller) ProposeDiff(id, rationale, deltaNote string, cmd model.Comm
 	c.RebuildScene()
 	c.MarkDirty(DirtyMCP)
 	return prop, nil
+}
+
+// ShadingState returns the current shading mode, RCS overlay flag, and colormap under lock.
+func (c *Controller) ShadingState() (mode swrast.ShadingMode, showRCS bool, colormap string) {
+	if c == nil {
+		return swrast.ShadingMatte, false, ""
+	}
+	c.mu.RLock()
+	mode, showRCS, colormap = c.Shading, c.ShowRCSOverlay, c.Colormap
+	c.mu.RUnlock()
+	return mode, showRCS, colormap
+}
+
+// SetShadingState updates Shading, ShowRCSOverlay, and optionally Colormap under lock.
+func (c *Controller) SetShadingState(mode swrast.ShadingMode, showRCS bool, colormap string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = showRCS
+	c.Shading = mode
+	if colormap != "" {
+		c.Colormap = colormap
+	}
+	c.mu.Unlock()
+}
+
+// SetViewportAndShadingState updates ViewportShading, Shading, and ShowRCSOverlay under lock.
+func (c *Controller) SetViewportAndShadingState(vp gpuvk.ViewportShadingMode, mode swrast.ShadingMode, showRCS bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = showRCS
+	c.ViewportShading = vp
+	c.Shading = mode
+	c.mu.Unlock()
+}
+
+// ToggleShadingMode toggles between target and ShadingMatte (clearing ShowRCSOverlay) under lock.
+func (c *Controller) ToggleShadingMode(target swrast.ShadingMode) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = false
+	if c.Shading == target {
+		c.Shading = swrast.ShadingMatte
+	} else {
+		c.Shading = target
+	}
+	active := c.Shading == target
+	c.mu.Unlock()
+	return active
 }

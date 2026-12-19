@@ -141,7 +141,8 @@ func (s *Server) executeHumanAction(
 	case "set_shading":
 		s.ipcMu.Lock()
 		applyShading(s.ctrl, act.Shading)
-		shadeName := shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
+		mode, showRCS, _ := s.ctrl.ShadingState()
+		shadeName := shadingName(mode, showRCS)
 		s.ipcMu.Unlock()
 		details["shading"] = shadeName
 
@@ -197,24 +198,14 @@ func (s *Server) executeHumanKey(rawKey string, details map[string]any) (bool, e
 		},
 		OnFitCamera: s.fitCameraLocked,
 		OnToggleXRay: func() bool {
-			s.ctrl.ShowRCSOverlay = false
-			if s.ctrl.Shading == swrast.ShadingXRay {
-				s.ctrl.Shading = swrast.ShadingMatte
-			} else {
-				s.ctrl.Shading = swrast.ShadingXRay
-			}
+			active := s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
 			s.ctrl.RebuildScene()
-			return s.ctrl.Shading == swrast.ShadingXRay
+			return active
 		},
 		OnToggleWireframe: func() bool {
-			s.ctrl.ShowRCSOverlay = false
-			if s.ctrl.Shading == swrast.ShadingWireframeHLR {
-				s.ctrl.Shading = swrast.ShadingMatte
-			} else {
-				s.ctrl.Shading = swrast.ShadingWireframeHLR
-			}
+			active := s.ctrl.ToggleShadingMode(swrast.ShadingWireframeHLR)
 			s.ctrl.RebuildScene()
-			return s.ctrl.Shading == swrast.ShadingWireframeHLR
+			return active
 		},
 	})
 	for k, v := range keyDetails {
@@ -236,13 +227,14 @@ func (s *Server) findPickablePixel(vp *panels.ViewportPanel, physW, physH int) (
 
 func (s *Server) renderViewportFrame(vp *panels.ViewportPanel, physW, physH int) (*image.RGBA, float64, string) {
 	s.ipcMu.Lock()
+	shadingMode, _, colormap := s.ctrl.ShadingState()
 	rp := panels.ViewportRenderParams{
 		Width:       physW,
 		Height:      physH,
 		DarkTheme:   true,
 		Camera:      s.ctrl.Camera,
-		Shading:     s.ctrl.Shading,
-		Colormap:    s.ctrl.Colormap,
+		Shading:     shadingMode,
+		Colormap:    colormap,
 		SliceActive: s.ctrl.SliceActive,
 		SliceX:      s.ctrl.SliceX,
 	}
@@ -266,8 +258,9 @@ func (s *Server) buildTelemetryReport(
 	s.ipcMu.Lock()
 	selComp, _ := s.ctrl.GetSelection()
 	activeTab := s.ctrl.Mode.Key()
-	shading := shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay)
-	xray := s.ctrl.Shading == swrast.ShadingXRay
+	shadingMode, showRCS, _ := s.ctrl.ShadingState()
+	shading := shadingName(shadingMode, showRCS)
+	xray := shadingMode == swrast.ShadingXRay
 	cam := s.ctrl.Camera
 	s.ipcMu.Unlock()
 	bboxes := vp.ProjectComponentScreenBBoxes(physW, physH, cam)
@@ -697,25 +690,17 @@ func applyDocTab(ctrl *app.Controller, raw string) {
 func applyShading(ctrl *app.Controller, raw string) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "wire", "hlr", "wireframe":
-		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingWireframeHLR
+		ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, "")
 	case "cp", "colormap":
-		ctrl.ShowRCSOverlay = false
-		ctrl.Colormap = "coolwarm"
-		ctrl.Shading = swrast.ShadingColormap
+		ctrl.SetShadingState(swrast.ShadingColormap, false, "coolwarm")
 	case "rcs":
-		ctrl.ShowRCSOverlay = true
-		ctrl.Colormap = "turbo"
-		ctrl.Shading = swrast.ShadingColormap
+		ctrl.SetShadingState(swrast.ShadingColormap, true, "turbo")
 	case "xray", "x-ray", "cutaway":
-		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingXRay
+		ctrl.SetShadingState(swrast.ShadingXRay, false, "")
 	case "pathtrace", "raytrace", "rt", "live_rt":
-		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingPathTrace
+		ctrl.SetShadingState(swrast.ShadingPathTrace, false, "")
 	default:
-		ctrl.ShowRCSOverlay = false
-		ctrl.Shading = swrast.ShadingMatte
+		ctrl.SetShadingState(swrast.ShadingMatte, false, "")
 	}
 	ctrl.RebuildScene()
 }

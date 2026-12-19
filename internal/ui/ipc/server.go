@@ -300,6 +300,7 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		for _, a := range actSnap[start:] {
 			recentAct = append(recentAct, fmt.Sprintf("%s [%s] %s", a.Time.Format("15:04:05"), a.Source, a.Message))
 		}
+		shadingMode, showRCS, colormap := s.ctrl.ShadingState()
 		resp.Result = map[string]any{
 			"status":             "ok",
 			"socket_path":        s.socketPath,
@@ -309,9 +310,9 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 			"aircraft_name":      cur.Meta.Name,
 			"revision_id":        cur.Revision,
 			"selected_component": s.ctrl.SelectedComp,
-			"shading":            s.ctrl.Shading,
-			"shading_name":       shadingName(s.ctrl.Shading, s.ctrl.ShowRCSOverlay),
-			"colormap":           s.ctrl.Colormap,
+			"shading":            shadingMode,
+			"shading_name":       shadingName(shadingMode, showRCS),
+			"colormap":           colormap,
 			"show_mach_cone":     s.ctrl.ShowMachCone,
 			"slice_active":       s.ctrl.SliceActive,
 			"camera": map[string]any{
@@ -394,30 +395,19 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		if p.Shading != "" {
 			switch strings.ToLower(p.Shading) {
 			case "wire", "hlr":
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.Shading = swrast.ShadingWireframeHLR
+				s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, "")
 			case "xray", "x-ray", "cutaway":
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.Shading = swrast.ShadingXRay
+				s.ctrl.SetShadingState(swrast.ShadingXRay, false, "")
 			case "cp":
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.Colormap = "coolwarm"
-				s.ctrl.Shading = swrast.ShadingColormap
+				s.ctrl.SetShadingState(swrast.ShadingColormap, false, "coolwarm")
 			case "rcs":
-				s.ctrl.ShowRCSOverlay = true
-				s.ctrl.Colormap = "turbo"
-				s.ctrl.Shading = swrast.ShadingColormap
+				s.ctrl.SetShadingState(swrast.ShadingColormap, true, "turbo")
 			case "edges", "shaded_edges", "shaded_with_edges":
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.ViewportShading = gpuvk.ShadingPBRWithEdges
-				s.ctrl.Shading = swrast.ShadingMatte
+				s.ctrl.SetViewportAndShadingState(gpuvk.ShadingPBRWithEdges, swrast.ShadingMatte, false)
 			case "pathtrace", "raytrace", "rt", "live_rt":
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.Shading = swrast.ShadingPathTrace
+				s.ctrl.SetShadingState(swrast.ShadingPathTrace, false, "")
 			default:
-				s.ctrl.ShowRCSOverlay = false
-				s.ctrl.ViewportShading = gpuvk.ShadingPBR
-				s.ctrl.Shading = swrast.ShadingMatte
+				s.ctrl.SetViewportAndShadingState(gpuvk.ShadingPBR, swrast.ShadingMatte, false)
 			}
 			s.ctrl.RebuildScene()
 			s.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyCamera | app.DirtyLayout)
@@ -554,15 +544,16 @@ func (s *Server) handle(req RPCRequest) RPCResponse {
 		if p.Height == 0 {
 			p.Height = 540
 		}
+		shadingMode, _, colormap := s.ctrl.ShadingState()
 		res, err := render.RenderViewport(s.ctx, render.RenderRequest{
 			Backend:      render.BackendSoftware,
 			Width:        p.Width,
 			Height:       p.Height,
 			Scene:        s.ctrl.Scene(),
 			Preset:       render.ViewPreset(p.Preset),
-			Shading:      s.ctrl.Shading,
-			Colormap:     s.ctrl.Colormap,
-			ShowColorbar: s.ctrl.Shading == swrast.ShadingColormap,
+			Shading:      shadingMode,
+			Colormap:     colormap,
+			ShowColorbar: shadingMode == swrast.ShadingColormap,
 			ShowMarkers:  true,
 			Theme:        "dark",
 		})
