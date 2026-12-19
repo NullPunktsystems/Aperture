@@ -579,7 +579,7 @@ func (p *AeroPolarPanel) layoutCmAlphaTab(gtx layout.Context, th *theme.Theme) l
 		p.w7.autoSweepSent = true
 		p.ctrl.StartAeroSweepAsync()
 	}
-	series, title := BuildCmAlphaSeries(p.ctrl.LiveAero, sweep)
+	series, title := BuildCmAlphaSeries(p.ctrl.SnapshotLivePhysics().LiveAero, sweep)
 	if len(series) == 0 {
 		return textLinesPanel(gtx, th, []string{"Computing Cm vs Alpha pitching moment polar..."})
 	}
@@ -599,7 +599,7 @@ func (p *AeroPolarPanel) layoutStallOnsetTab(gtx layout.Context, th *theme.Theme
 		p.w7.autoSweepSent = true
 		p.ctrl.StartAeroSweepAsync()
 	}
-	series, title := BuildStallOnsetSeries(p.ctrl.LiveAero, sweep)
+	series, title := BuildStallOnsetSeries(p.ctrl.SnapshotLivePhysics().LiveAero, sweep)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := "Refresh Sweep"

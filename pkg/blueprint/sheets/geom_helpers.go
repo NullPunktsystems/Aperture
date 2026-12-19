@@ -36,6 +36,9 @@ func finiteOr(v, fallback float64) float64 {
 }
 
 func clampFloat(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

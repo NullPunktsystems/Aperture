@@ -51,8 +51,7 @@ func (p *ViewportPanel) previewMultiGizmoMove(delta math3d.Vec3) {
 			}
 		}
 	}
-	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); len(p.gizmoOrigHWs) > 0 && hwClone != nil {
 		for id, orig := range p.gizmoOrigHWs {
 			if it := hwClone.Find(id); it != nil {
 				if next, ok := applyHardwareGizmoTranslateVec(orig, delta); ok {
@@ -118,8 +117,7 @@ func (p *ViewportPanel) previewMultiGizmoAxis(axis int, mode string, qVal float6
 			}
 		}
 	}
-	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); len(p.gizmoOrigHWs) > 0 && hwClone != nil {
 		for id, orig := range p.gizmoOrigHWs {
 			if it := hwClone.Find(id); it != nil {
 				var next hardware.HardwareItem
@@ -163,8 +161,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		if p.ctrl.TranslatePreviewComponentInPlace(p.gizmoComp, p.gizmoHWID, qVec) {
 			return
 		}
-		if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-			hwClone := p.ctrl.LiveHardware.Clone()
+		if hwClone := p.ctrl.CloneLiveHardware(); p.gizmoHasOrigHW && p.gizmoHWID != "" && hwClone != nil {
 			if it := hwClone.Find(p.gizmoHWID); it != nil {
 				if next, ok := applyHardwareGizmoTranslateVec(p.gizmoOrigHW, qVec); ok {
 					*it = next
@@ -239,8 +236,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 	}
 
 	axisDir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
-	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); p.gizmoHasOrigHW && p.gizmoHWID != "" && hwClone != nil {
 		if it := hwClone.Find(p.gizmoHWID); it != nil {
 			var next hardware.HardwareItem
 			var ok bool

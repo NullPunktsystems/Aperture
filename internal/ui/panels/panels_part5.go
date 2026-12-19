@@ -178,18 +178,22 @@ func (p *ViewportPanel) beginGizmoDragAt(axis int, pos f32.Point, physW, physH i
 				}
 			}
 		}
-		if len(multiHWs) > 0 && p.ctrl.LiveHardware != nil {
-			p.gizmoOrigHWs = make(map[string]hardware.HardwareItem, len(multiHWs))
-			for _, id := range multiHWs {
-				if it := p.ctrl.LiveHardware.Find(id); it != nil {
-					p.gizmoOrigHWs[id] = *it
+		if len(multiHWs) > 0 {
+			if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+				p.gizmoOrigHWs = make(map[string]hardware.HardwareItem, len(multiHWs))
+				for _, id := range multiHWs {
+					if it := hwClone.Find(id); it != nil {
+						p.gizmoOrigHWs[id] = *it
+					}
 				}
 			}
 		}
-	} else if p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		if it := p.ctrl.LiveHardware.Find(p.gizmoHWID); it != nil {
-			p.gizmoOrigHW = *it
-			p.gizmoHasOrigHW = true
+	} else if p.gizmoHWID != "" {
+		if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+			if it := hwClone.Find(p.gizmoHWID); it != nil {
+				p.gizmoOrigHW = *it
+				p.gizmoHasOrigHW = true
+			}
 		}
 	} else if cur := p.ctrl.Store.Snapshot(); cur != nil && p.gizmoComp > 0 {
 		sel := int(p.gizmoComp)

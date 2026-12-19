@@ -774,9 +774,11 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LiveProp = propRes
 	c.LiveStruct = structRep
 	c.LiveVn = vnRes
-	c.LiveFlight = flightRes
-	c.LatestTelem = initTelem
-	c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
+	if hitStatic == nil || c.LiveFlight.Coupled == nil {
+		c.LiveFlight = flightRes
+		c.LatestTelem = initTelem
+		c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
+	}
 	c.LiveBlueprint = bpRes
 	c.LiveBuildability = buildabilityRes
 	c.applyObservablesLocked(obsRes)
@@ -798,6 +800,7 @@ type LivePhysicsSnapshot struct {
 	LiveCGEnvelope mass.CGEnvelopeReport
 	LiveAero       LiveAeroState
 	LiveProp       LivePropState
+	LiveStruct     *structbridge.AircraftStructuresReport
 	LiveFlight     LiveFlightState
 	LatestTelem    TelemetryFrame
 	TelemHistory   []TelemetryFrame
@@ -822,6 +825,7 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 		LiveCGEnvelope: rollup.CGEnvelope,
 		LiveAero:       c.LiveAero,
 		LiveProp:       c.LiveProp,
+		LiveStruct:     c.LiveStruct,
 		LiveFlight:     c.LiveFlight,
 		LatestTelem:    c.LatestTelem,
 		PropAltM:       c.PropAltM,

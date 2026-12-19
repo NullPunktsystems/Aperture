@@ -20,6 +20,9 @@ func (lb *LiveBackend) handleAirframeCopilotAndBugs(
 
 	lb.mu.RLock()
 	hw := lb.activeHardware
+	if hw != nil {
+		hw = hw.Clone()
+	}
 	comments := lb.airframeComments
 	lb.mu.RUnlock()
 	if comments == nil {

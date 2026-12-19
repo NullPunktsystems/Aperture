@@ -318,7 +318,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	}
 	hwSnap := p.ctrl.ActiveHardwareSnapshot()
 	if hwSnap == nil {
-		hwSnap = p.ctrl.LiveHardware
+		hwSnap = p.ctrl.CloneLiveHardware()
 	}
 	kind, fIdx, wIdx := ResolveInspectorTarget(m, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, hwSnap)
 	if kind == "hardware" {

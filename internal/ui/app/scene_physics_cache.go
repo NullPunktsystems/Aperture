@@ -142,8 +142,16 @@ func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet, skipHW map[stri
 		h = sceneHashF64(h, it.LengthM)
 		h = sceneHashF64(h, it.WidthM)
 		h = sceneHashF64(h, it.HeightM)
+		h = sceneHashF64(h, it.DryMassKg)
 		h = sceneHashF64(h, it.FuelCapacityKg)
 		h = sceneHashF64(h, it.FuelFraction)
+		h = sceneHashF64(h, it.ThrustSLkN)
+		h = sceneHashF64(h, it.PowerGenKW)
+		h = sceneHashF64(h, it.PowerDrawKW)
+		h = sceneHashF64(h, it.HeatRejectKW)
+		h = sceneHashF64(h, it.CoolingCapKW)
+		h = sceneHashF64(h, it.DragAreaM2)
+		h = sceneHashF64(h, it.RCSBoostDBsm)
 		h = sceneHashF64(h, it.CaptureAreaM2)
 		h = sceneHashF64(h, it.DuctBendDeg)
 		h = sceneHashBool(h, clashSet != nil && clashSet[it.ID])
@@ -556,4 +564,17 @@ func (c *Controller) storeStaticPhysicsCacheLocked(
 		c.cachedStaticPhysKey = storeKey
 		c.cachedStaticPhysValid = true
 	}
+}
+
+// CloneLiveHardware returns a concurrency-safe deep clone of Controller.LiveHardware.
+func (c *Controller) CloneLiveHardware() *hardware.HardwareLayout {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.LiveHardware == nil {
+		return nil
+	}
+	return c.LiveHardware.Clone()
 }

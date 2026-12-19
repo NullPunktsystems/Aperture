@@ -379,12 +379,13 @@ func (p *ViewportPanel) cachedHonestCGAndNP() HonestCGNPReadout {
 		return HonestCGNPReadout{}
 	}
 	aeroSt, massSt := p.ctrl.LiveAeroMassSnapshot()
+	physSnap := p.ctrl.SnapshotLivePhysics()
 	key := viewportCGNPCacheKey{
 		sceneVer:   p.ctrl.SceneVersion(),
 		massKg:     massSt.MassKg,
 		cg:         massSt.CGCAD,
-		hwMassKg:   p.ctrl.LiveHWMass.TotalMassKg,
-		hwCG:       p.ctrl.LiveHWMass.CG,
+		hwMassKg:   physSnap.LiveHWMass.TotalMassKg,
+		hwCG:       physSnap.LiveHWMass.CG,
 		clAlpha:    aeroSt.CLAlpha,
 		cmAlpha:    aeroSt.CmAlpha,
 		mac:        aeroSt.MAC,
@@ -494,7 +495,7 @@ func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 	if aeroSt.LDMax > 0.1 {
 		dragKN = liftKN / aeroSt.LDMax
 	}
-	thrustKN := p.ctrl.LiveProp.NetThrustKN
+	thrustKN := p.ctrl.SnapshotLivePhysics().LiveProp.NetThrustKN
 	if p.ctrl.LiveFlyActive && p.ctrl.LiveFly.Telemetry.ThrustKN > 0 {
 		thrustKN = p.ctrl.LiveFly.Telemetry.ThrustKN
 	}

@@ -248,6 +248,7 @@ func rotateMeshRangeAbout(mb *MeshBuffer, startTri, endTri int, pivot, rotDeg ma
 	}
 	nVerts := len(mb.Positions) / 3
 	visited := make([]bool, nVerts)
+	normalsAliased := len(mb.Normals) > 0 && len(mb.SmoothNormals) > 0 && &mb.Normals[0] == &mb.SmoothNormals[0][0]
 	for t := startTri; t < endTri && t*3+2 < len(mb.Indices); t++ {
 		usePivot := pivot
 		useRot := rotDeg
@@ -290,7 +291,7 @@ func rotateMeshRangeAbout(mb *MeshBuffer, startTri, endTri int, pivot, rotDeg ma
 				}
 			}
 			snIdx := t*3 + k
-			if snIdx < len(mb.SmoothNormals) {
+			if snIdx < len(mb.SmoothNormals) && !(normalsAliased && vi == snIdx) {
 				sn := math3d.Vec3{
 					X: float64(mb.SmoothNormals[snIdx][0]),
 					Y: float64(mb.SmoothNormals[snIdx][1]),

@@ -494,11 +494,12 @@ func (p *ViewportPanel) previewUniformScaleDrag() {
 	p.gizmoHasLastQVal = true
 	p.gizmoLastQVal = factor
 
-	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
-		if it := hwClone.Find(p.gizmoHWID); it != nil {
-			*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
-			p.ctrl.SetPreviewHardware(hwClone)
+	if p.gizmoHasOrigHW && p.gizmoHWID != "" {
+		if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+			if it := hwClone.Find(p.gizmoHWID); it != nil {
+				*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+				p.ctrl.SetPreviewHardware(hwClone)
+			}
 		}
 		return
 	}
@@ -534,11 +535,12 @@ func (p *ViewportPanel) finishUniformScaleDrag(commit bool) {
 	p.ctrl.SetPreviewHardware(nil)
 	p.ctrl.SetActiveGizmoAxis(gizmoHitNone)
 	if commit && math.Abs(factor-1.0) > 1e-4 {
-		if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-			hwClone := p.ctrl.LiveHardware.Clone()
-			if it := hwClone.Find(p.gizmoHWID); it != nil {
-				*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
-				p.ctrl.SetHardwareLayout(hwClone)
+		if p.gizmoHasOrigHW && p.gizmoHWID != "" {
+			if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+				if it := hwClone.Find(p.gizmoHWID); it != nil {
+					*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+					p.ctrl.SetHardwareLayout(hwClone)
+				}
 			}
 		} else if cur := p.ctrl.Store.Snapshot(); cur != nil && p.gizmoComp > 0 {
 			sel := int(p.gizmoComp)
