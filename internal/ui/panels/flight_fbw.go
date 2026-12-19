@@ -31,7 +31,7 @@ func (p *FlightPFDPanel) ID() dock.PanelID { return "flight_pfd" }
 func (p *FlightPFDPanel) Title() string    { return "Engineering PFD / HUD" }
 
 func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	t := p.ctrl.LatestTelem
+	t := p.ctrl.SnapshotLivePhysics().LatestTelem
 	phi, theta, _ := quatToEuler(t.Quat)
 	thetaDeg := theta * 180.0 / math.Pi
 	alphaDeg := t.Alpha * 180.0 / math.Pi
@@ -388,14 +388,16 @@ func (p *TelemetryStripPanel) ID() dock.PanelID { return "flight_telemetry" }
 func (p *TelemetryStripPanel) Title() string    { return "6-DOF Flight Test & Telemetry Strip" }
 
 func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if p.ctrl.LiveFlight.SimRunning {
+	if p.ctrl.SnapshotLivePhysics().LiveFlight.SimRunning {
 		p.ctrl.StepFlightSim(0.04)
 		p.ctrl.MarkDirty(app.DirtyTelemetry | app.DirtyCharts)
 	}
 	p.ctrl.DrainTelemetry()
+	snap := p.ctrl.SnapshotLivePhysics()
+	lf := snap.LiveFlight
 
 	playLabel := "Play"
-	if p.ctrl.LiveFlight.SimRunning {
+	if lf.SimRunning {
 		playLabel = "Pause"
 	}
 
@@ -413,7 +415,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnPlay, playLabel, p.ctrl.LiveFlight.SimRunning, func() {
+				return components.ToolButton(gtx, th, &p.btnPlay, playLabel, lf.SimRunning, func() {
 					p.ctrl.ToggleFlightPlay()
 				})
 			})
@@ -427,20 +429,20 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnDoublet, doubletLbl, p.ctrl.LiveFlight.ActiveManeuver == "Pitch Doublet", func() {
+				return components.ToolButton(gtx, th, &p.btnDoublet, doubletLbl, lf.ActiveManeuver == "Pitch Doublet", func() {
 					p.ctrl.TriggerFlightManeuver("Pitch Doublet")
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.ToolButton(gtx, th, &p.btnPullUp, pullUpLbl, p.ctrl.LiveFlight.ActiveManeuver == "4g Pull-Up", func() {
+				return components.ToolButton(gtx, th, &p.btnPullUp, pullUpLbl, lf.ActiveManeuver == "4g Pull-Up", func() {
 					p.ctrl.TriggerFlightManeuver("4g Pull-Up")
 				})
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.ToolButton(gtx, th, &p.btnRoll, "Roll", p.ctrl.LiveFlight.ActiveManeuver == "Roll Input", func() {
+			return components.ToolButton(gtx, th, &p.btnRoll, "Roll", lf.ActiveManeuver == "Roll Input", func() {
 				p.ctrl.TriggerFlightManeuver("Roll Input")
 			})
 		}),
@@ -512,7 +514,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			if p.w8.viewMode == 1 {
 				return p.layoutW8TrimAndResponse(gtx, th)
 			}
-			hist := p.ctrl.TelemHistory
+			hist := snap.TelemHistory
 			xs := make([]float64, 0, len(hist))
 			ys := make([]float64, 0, len(hist))
 			for _, f := range hist {
@@ -547,7 +549,7 @@ func (p *TelemetryStripPanel) Layout(gtx layout.Context, th *theme.Theme) layout
 			}
 			return charts.LayoutInteractive(gtx, th, &p.chartStates[chIdx], plot.PlotSpec{
 				Kind:   plot.KindLine,
-				Title:  fmt.Sprintf("Live 6-DOF RK4 %s (%s, %d %s)", sName, p.ctrl.LiveFlight.ActiveManeuver, len(hist), sampleWord),
+				Title:  fmt.Sprintf("Live 6-DOF RK4 %s (%s, %d %s)", sName, lf.ActiveManeuver, len(hist), sampleWord),
 				XAxis:  plot.AxisSpec{Label: "Time", Unit: "s"},
 				YAxis:  plot.AxisSpec{Label: yLabel, Unit: yUnit},
 				Series: []plot.SeriesData{{Name: sName, X: xs, Y: ys}},
@@ -568,11 +570,12 @@ func (p *SPlanePanel) ID() dock.PanelID { return "flight_splane" }
 func (p *SPlanePanel) Title() string    { return "s-Plane Eigenmodes (Live)" }
 
 func (p *SPlanePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	hq := p.ctrl.LiveFlight.HQ
+	lf := p.ctrl.SnapshotLivePhysics().LiveFlight
+	hq := lf.HQ
 	if hq == nil || len(hq.Modes) == 0 {
 		msg := "Computing 12-state linearized eigenmodes..."
-		if p.ctrl.LiveFlight.TrimError != "" {
-			msg = "Trim/Eigenmode error: " + p.ctrl.LiveFlight.TrimError
+		if lf.TrimError != "" {
+			msg = "Trim/Eigenmode error: " + lf.TrimError
 		}
 		return textLinesPanel(gtx, th, []string{msg})
 	}

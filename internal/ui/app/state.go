@@ -404,11 +404,13 @@ type Controller struct {
 	cachedHWKey   uint64
 	cachedHWValid bool
 
-	// Cached primary airframe OML mesh keyed by content-addressed Revision + deflections + hidden mask,
-	// avoiding 15-22ms full OML re-lofting on selection, gizmo mode, or overlay toggles.
+	// Cached primary airframe OML mesh + moving parts keyed by content-addressed Revision + deflections + hidden mask,
+	// avoiding 15-22ms full OML re-lofting on selection, gizmo mode, overlay toggles, and Undo/Redo scrubbing.
 	cachedPrimaryMesh  *scene.MeshBuffer
 	cachedPrimaryKey   uint64
 	cachedPrimaryValid bool
+	primaryMeshLRU     map[uint64]primarySceneCacheEntry
+	primaryMeshOrder   []uint64
 
 	// Non-blocking debounced background physics solver state (async.go)
 	runnerOnce  sync.Once

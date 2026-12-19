@@ -114,12 +114,14 @@ func (p *TelemetryStripPanel) initW8Defaults() {
 	p.w8.bankDeg = 30.0
 	p.w8.crosswindMS = 8.0
 	p.w8.drydenSevIdx = 1 // Moderate
-	if p.ctrl != nil && p.ctrl.LiveFlight.TrimRes != nil {
-		if tas := p.ctrl.LiveFlight.TrimRes.State.VelBody.Norm(); !math.IsNaN(tas) && !math.IsInf(tas, 0) && tas >= 15.0 {
-			p.w8.tasMS = tas
-		}
-		if alt := p.ctrl.LiveFlight.TrimRes.State.AltM; !math.IsNaN(alt) && !math.IsInf(alt, 0) && alt >= 0 {
-			p.w8.altM = alt
+	if p.ctrl != nil {
+		if trimRes := p.ctrl.SnapshotLivePhysics().LiveFlight.TrimRes; trimRes != nil {
+			if tas := trimRes.State.VelBody.Norm(); !math.IsNaN(tas) && !math.IsInf(tas, 0) && tas >= 15.0 {
+				p.w8.tasMS = tas
+			}
+			if alt := trimRes.State.AltM; !math.IsNaN(alt) && !math.IsInf(alt, 0) && alt >= 0 {
+				p.w8.altM = alt
+			}
 		}
 	}
 }
@@ -130,7 +132,7 @@ func (p *TelemetryStripPanel) RunMultiModeTrimAsync(mode flight.TrimMode, tas, a
 	if p == nil || p.ctrl == nil {
 		return
 	}
-	coupled := p.ctrl.LiveFlight.Coupled
+	coupled := p.ctrl.SnapshotLivePhysics().LiveFlight.Coupled
 	if coupled == nil || coupled.Sim == nil {
 		p.w8.mu.Lock()
 		p.w8.trimErr = "flight model unavailable (solve trim first)"
@@ -201,7 +203,8 @@ func (p *TelemetryStripPanel) RunResponseSimAsync(excite flight.ExcitationKind, 
 	if p == nil || p.ctrl == nil {
 		return
 	}
-	coupled := p.ctrl.LiveFlight.Coupled
+	lf := p.ctrl.SnapshotLivePhysics().LiveFlight
+	coupled := lf.Coupled
 	if coupled == nil || coupled.Sim == nil {
 		p.w8.mu.Lock()
 		p.w8.respErr = "flight model unavailable"
@@ -215,8 +218,8 @@ func (p *TelemetryStripPanel) RunResponseSimAsync(excite flight.ExcitationKind, 
 	if p.w8.trimResult != nil && p.w8.trimResult.Trim != nil {
 		cp := *p.w8.trimResult.Trim
 		baseTrim = &cp
-	} else if p.ctrl.LiveFlight.TrimRes != nil {
-		cp := *p.ctrl.LiveFlight.TrimRes
+	} else if lf.TrimRes != nil {
+		cp := *lf.TrimRes
 		baseTrim = &cp
 	}
 	if baseTrim == nil {
@@ -627,9 +630,10 @@ func (p *SPlanePanel) InitDynamicModeAnimatorAsync() {
 		return
 	}
 	p.initW8Defaults()
-	coupled := p.ctrl.LiveFlight.Coupled
-	trim := p.ctrl.LiveFlight.TrimRes
-	hq := p.ctrl.LiveFlight.HQ
+	lf := p.ctrl.SnapshotLivePhysics().LiveFlight
+	coupled := lf.Coupled
+	trim := lf.TrimRes
+	hq := lf.HQ
 	if coupled == nil || coupled.Sim == nil || trim == nil || hq == nil || len(hq.Modes) == 0 {
 		p.w8.mu.Lock()
 		p.w8.animErr = "trim/eigenmodes not ready"

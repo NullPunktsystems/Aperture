@@ -422,7 +422,7 @@ func (p *FeatureTreePanel) layoutFeatureContextMenu(gtx layout.Context, th *them
 			p.ctrl.DuplicateSelectedComponent()
 		}},
 		{label: hideLabel, onClick: func() {
-			p.ctrl.ToggleFeatureHidden(row.key, row.label)
+			p.ctrl.ToggleFeatureHiddenWithUndo(row.key, row.label)
 		}},
 		{label: lockLabel, onClick: func() {
 			p.ctrl.ToggleFeatureLocked(row.key, row.label)

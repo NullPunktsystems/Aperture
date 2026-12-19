@@ -47,7 +47,10 @@ func BuildWatertightAssemblyPanelMesh(m *model.AircraftModel) *mesh.PanelMesh {
 	if m == nil {
 		return out
 	}
-	appendMesh := func(src *mesh.PanelMesh) {
+	parts := make([]*mesh.PanelMesh, 0, len(m.Geometry.Fuselages)*2+len(m.Geometry.Wings)*2+len(m.Geometry.Nacelles)*2+len(m.Geometry.Stores)*2)
+	totalVerts := 0
+	totalFaces := 0
+	collectMesh := func(src *mesh.PanelMesh) {
 		if src == nil || len(src.Vertices) == 0 || len(src.Faces) == 0 {
 			return
 		}
@@ -56,16 +59,9 @@ func BuildWatertightAssemblyPanelMesh(m *model.AircraftModel) *mesh.PanelMesh {
 				return
 			}
 		}
-		base := uint32(len(out.Vertices))
-		out.Vertices = append(out.Vertices, src.Vertices...)
-		for _, f := range src.Faces {
-			out.Faces = append(out.Faces, [4]uint32{f[0] + base, f[1] + base, f[2] + base, f[3] + base})
-		}
-		out.FaceIsTri = append(out.FaceIsTri, src.FaceIsTri...)
-		out.Normals = append(out.Normals, src.Normals...)
-		out.Areas = append(out.Areas, src.Areas...)
-		out.ComponentID = append(out.ComponentID, src.ComponentID...)
-		out.SurfaceID = append(out.SurfaceID, src.SurfaceID...)
+		parts = append(parts, src)
+		totalVerts += len(src.Vertices)
+		totalFaces += len(src.Faces)
 	}
 
 	// 1. All fuselages + mirrored twin booms.
@@ -74,9 +70,9 @@ func BuildWatertightAssemblyPanelMesh(m *model.AircraftModel) *mesh.PanelMesh {
 		if err != nil || ef == nil {
 			continue
 		}
-		appendMesh(mesh.BuildFuselageMesh(ef, uint32(100+i+1), uint32(100+i+1)))
+		collectMesh(mesh.BuildFuselageMesh(ef, uint32(100+i+1), uint32(100+i+1)))
 		if ef.Mirror != nil {
-			appendMesh(mesh.BuildFuselageMesh(ef.Mirror, uint32(150+i+1), uint32(150+i+1)))
+			collectMesh(mesh.BuildFuselageMesh(ef.Mirror, uint32(150+i+1), uint32(150+i+1)))
 		}
 	}
 
@@ -90,28 +86,50 @@ func BuildWatertightAssemblyPanelMesh(m *model.AircraftModel) *mesh.PanelMesh {
 			continue
 		}
 		for _, wm := range mesh.BuildFullWingMeshes(ew, uint32(i+1), uint32(i+1)) {
-			appendMesh(wm)
+			collectMesh(wm)
 		}
 	}
 
 	// 3. Watertight nacelles (+ mirrored port nacelles).
 	for i, n := range m.Geometry.Nacelles {
-		appendMesh(buildBodyOfRevolutionMesh(n.OriginCAD, n.Length, n.MaxDia, uint32(200+i+1), uint32(200+i+1)))
+		collectMesh(buildBodyOfRevolutionMesh(n.OriginCAD, n.Length, n.MaxDia, uint32(200+i+1), uint32(200+i+1)))
 		if n.Symmetric && math.Abs(n.OriginCAD.Y) > 0.05 {
 			mir := math3d.Vec3{X: n.OriginCAD.X, Y: -n.OriginCAD.Y, Z: n.OriginCAD.Z}
-			appendMesh(buildBodyOfRevolutionMesh(mir, n.Length, n.MaxDia, uint32(250+i+1), uint32(250+i+1)))
+			collectMesh(buildBodyOfRevolutionMesh(mir, n.Length, n.MaxDia, uint32(250+i+1), uint32(250+i+1)))
 		}
 	}
 
 	// 4. Watertight external stores (+ mirrored port stores).
 	for i, st := range m.Geometry.Stores {
-		appendMesh(buildBodyOfRevolutionMesh(st.MountCAD, st.Length, st.Diameter, uint32(300+i+1), uint32(300+i+1)))
+		collectMesh(buildBodyOfRevolutionMesh(st.MountCAD, st.Length, st.Diameter, uint32(300+i+1), uint32(300+i+1)))
 		if st.Symmetric && math.Abs(st.MountCAD.Y) > 0.05 {
 			mir := math3d.Vec3{X: st.MountCAD.X, Y: -st.MountCAD.Y, Z: st.MountCAD.Z}
-			appendMesh(buildBodyOfRevolutionMesh(mir, st.Length, st.Diameter, uint32(350+i+1), uint32(350+i+1)))
+			collectMesh(buildBodyOfRevolutionMesh(mir, st.Length, st.Diameter, uint32(350+i+1), uint32(350+i+1)))
 		}
 	}
 
+	if totalVerts == 0 || totalFaces == 0 {
+		return out
+	}
+	out.Vertices = make([]math3d.Vec3, 0, totalVerts)
+	out.Faces = make([][4]uint32, 0, totalFaces)
+	out.FaceIsTri = make([]bool, 0, totalFaces)
+	out.Normals = make([]math3d.Vec3, 0, totalFaces)
+	out.Areas = make([]float64, 0, totalFaces)
+	out.ComponentID = make([]uint32, 0, totalFaces)
+	out.SurfaceID = make([]uint32, 0, totalFaces)
+	for _, src := range parts {
+		base := uint32(len(out.Vertices))
+		out.Vertices = append(out.Vertices, src.Vertices...)
+		for _, f := range src.Faces {
+			out.Faces = append(out.Faces, [4]uint32{f[0] + base, f[1] + base, f[2] + base, f[3] + base})
+		}
+		out.FaceIsTri = append(out.FaceIsTri, src.FaceIsTri...)
+		out.Normals = append(out.Normals, src.Normals...)
+		out.Areas = append(out.Areas, src.Areas...)
+		out.ComponentID = append(out.ComponentID, src.ComponentID...)
+		out.SurfaceID = append(out.SurfaceID, src.SurfaceID...)
+	}
 	return out
 }
 

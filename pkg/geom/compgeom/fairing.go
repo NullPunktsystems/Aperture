@@ -140,12 +140,18 @@ func BuildKarmanFairingDirect(wing model.WingSpec, fuse model.FuselageSpec, spec
 		return nil, fmt.Errorf("compgeom: fairing fuselage eval: %w", err)
 	}
 
+	const (
+		maxFairingAxialStations = 256
+		maxFairingProfilePoints = 128
+	)
 	nAxial := spec.AxialStations
 	if nAxial <= 0 {
 		nAxial = 24
 	}
 	if nAxial < 8 {
 		nAxial = 8
+	} else if nAxial > maxFairingAxialStations {
+		nAxial = maxFairingAxialStations
 	}
 	nProf := spec.ProfilePoints
 	if nProf <= 0 {
@@ -153,9 +159,11 @@ func BuildKarmanFairingDirect(wing model.WingSpec, fuse model.FuselageSpec, spec
 	}
 	if nProf < 8 {
 		nProf = 8
+	} else if nProf > maxFairingProfilePoints {
+		nProf = maxFairingProfilePoints
 	}
 	power := spec.BlendPower
-	if power <= 0 {
+	if math.IsNaN(power) || math.IsInf(power, 0) || power <= 0 {
 		power = 2.0
 	}
 
@@ -215,8 +223,20 @@ func BuildKarmanFairingDirect(wing model.WingSpec, fuse model.FuselageSpec, spec
 		}
 	}
 
+	// Precompute unit superellipse profile once for all axial stations & both sides.
+	pExp := 2.0 / power
+	unitOut := make([]float64, nProf)
+	unitVert := make([]float64, nProf)
+	for j := 0; j < nProf; j++ {
+		theta := 2.0 * math.Pi * float64(j) / float64(nProf)
+		st, ct := math.Sincos(theta)
+		unitOut[j] = 0.5 * (1.0 + signedPow(ct, pExp))
+		unitVert[j] = signedPow(st, pExp)
+	}
+
 	buildSide := func(signY float64) ([][]math3d.Vec3, float64, float64, float64) {
 		rings := make([][]math3d.Vec3, nAxial)
+		ringSlab := make([]math3d.Vec3, nAxial*nProf)
 		var maxR float64
 		for i, x := range xs {
 			env := envs[i]
@@ -247,20 +267,13 @@ func BuildKarmanFairingDirect(wing model.WingSpec, fuse model.FuselageSpec, spec
 				zBase = 0.7*zRoot + 0.3*zWall
 			}
 
-			ring := make([]math3d.Vec3, nProf)
+			ring := ringSlab[i*nProf : (i+1)*nProf]
+			scaleOut := rx + inwardEmbed
 			for j := 0; j < nProf; j++ {
-				theta := 2.0 * math.Pi * float64(j) / float64(nProf)
-				// Superellipse cross-section for smooth tangential blend into fuselage & wing.
-				ct := math.Cos(theta)
-				st := math.Sin(theta)
-				pExp := 2.0 / power
-				// Map ct in [-1, 1] -> outboard reach in [0, rx] with rounded fuselage-side cap.
-				outboard := 0.5 * (1.0 + signedPow(ct, pExp)) * (rx + inwardEmbed)
-				vertical := signedPow(st, pExp) * rz
 				ring[j] = math3d.Vec3{
 					X: x,
-					Y: yBase + signY*outboard,
-					Z: zBase + vertical,
+					Y: yBase + signY*unitOut[j]*scaleOut,
+					Z: zBase + unitVert[j]*rz,
 				}
 			}
 			if signY < 0 {
