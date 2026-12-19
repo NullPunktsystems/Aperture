@@ -11,6 +11,8 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/radar/rcs"
 )
 
+const hasResearchObservables = true
+
 func evalFrontalSectorDBSM(pm *mesh.PanelMesh, highFidelity bool) float64 {
 	if pm == nil || len(pm.Faces) == 0 {
 		return 0

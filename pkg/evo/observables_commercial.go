@@ -7,6 +7,8 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 )
 
+const hasResearchObservables = false
+
 func evalFrontalSectorDBSM(_ *mesh.PanelMesh, _ bool) float64 {
 	return 0
 }

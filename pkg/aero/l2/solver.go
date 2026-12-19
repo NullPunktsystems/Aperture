@@ -280,6 +280,59 @@ func detectYSymmetry(mesh *aero.VLMMesh) *symPlan {
 		return nil
 	}
 
+	panelsMirrorMatch := func(pL, pR *aero.VLMPanel) bool {
+		return pL.SurfaceID == pR.SurfaceID &&
+			math.Abs(pL.Collocation.X-pR.Collocation.X) <= tol &&
+			math.Abs(pL.Collocation.Y+pR.Collocation.Y) <= tol &&
+			math.Abs(pL.Collocation.Z-pR.Collocation.Z) <= tol &&
+			math.Abs(pL.BoundA.X-pR.BoundB.X) <= tol &&
+			math.Abs(pL.BoundA.Y+pR.BoundB.Y) <= tol &&
+			math.Abs(pL.BoundA.Z-pR.BoundB.Z) <= tol &&
+			math.Abs(pL.BoundB.X-pR.BoundA.X) <= tol &&
+			math.Abs(pL.BoundB.Y+pR.BoundA.Y) <= tol &&
+			math.Abs(pL.BoundB.Z-pR.BoundA.Z) <= tol &&
+			math.Abs(pL.Normal.X-pR.Normal.X) <= 1e-6 &&
+			math.Abs(pL.Normal.Y+pR.Normal.Y) <= 1e-6 &&
+			math.Abs(pL.Normal.Z-pR.Normal.Z) <= 1e-6 &&
+			math.Abs(pL.Span-pR.Span) <= tol
+	}
+
+	// Fast O(M) zero-map path: standard VLM mesh builders emit mirrored left/right
+	// panels in either direct (idx -> idx) or reversed (idx -> m-1-idx) order.
+	directOK := true
+	for idx := 0; idx < m; idx++ {
+		if !panelsMirrorMatch(&mesh.Panels[leftCand[idx]], &mesh.Panels[rightCand[idx]]) {
+			directOK = false
+			break
+		}
+	}
+	if directOK {
+		return &symPlan{
+			leftIdx:   leftCand,
+			rightIdx:  rightCand,
+			centerIdx: center,
+		}
+	}
+
+	revOK := true
+	for idx := 0; idx < m; idx++ {
+		if !panelsMirrorMatch(&mesh.Panels[leftCand[idx]], &mesh.Panels[rightCand[m-1-idx]]) {
+			revOK = false
+			break
+		}
+	}
+	if revOK {
+		rightMatched := make([]int, m)
+		for idx := 0; idx < m; idx++ {
+			rightMatched[idx] = rightCand[m-1-idx]
+		}
+		return &symPlan{
+			leftIdx:   leftCand,
+			rightIdx:  rightMatched,
+			centerIdx: center,
+		}
+	}
+
 	type bucketKey struct {
 		surf       int
 		qx, qy, qz int64
@@ -306,7 +359,7 @@ func detectYSymmetry(mesh *aero.VLMMesh) *symPlan {
 	used := make([]bool, m)
 	rightMatched := make([]int, m)
 	for idx, li := range leftCand {
-		pL := mesh.Panels[li]
+		pL := &mesh.Panels[li]
 		k := bucketKey{
 			surf: pL.SurfaceID,
 			qx:   int64(math.Round(pL.Collocation.X * invQ)),
@@ -320,20 +373,7 @@ func detectYSymmetry(mesh *aero.VLMMesh) *symPlan {
 					continue
 				}
 				ri := rightCand[rPos]
-				pR := mesh.Panels[ri]
-				if math.Abs(pL.Collocation.X-pR.Collocation.X) <= tol &&
-					math.Abs(pL.Collocation.Y+pR.Collocation.Y) <= tol &&
-					math.Abs(pL.Collocation.Z-pR.Collocation.Z) <= tol &&
-					math.Abs(pL.BoundA.X-pR.BoundB.X) <= tol &&
-					math.Abs(pL.BoundA.Y+pR.BoundB.Y) <= tol &&
-					math.Abs(pL.BoundA.Z-pR.BoundB.Z) <= tol &&
-					math.Abs(pL.BoundB.X-pR.BoundA.X) <= tol &&
-					math.Abs(pL.BoundB.Y+pR.BoundA.Y) <= tol &&
-					math.Abs(pL.BoundB.Z-pR.BoundA.Z) <= tol &&
-					math.Abs(pL.Normal.X-pR.Normal.X) <= 1e-6 &&
-					math.Abs(pL.Normal.Y+pR.Normal.Y) <= 1e-6 &&
-					math.Abs(pL.Normal.Z-pR.Normal.Z) <= 1e-6 &&
-					math.Abs(pL.Span-pR.Span) <= tol {
+				if panelsMirrorMatch(pL, &mesh.Panels[ri]) {
 					found = rPos
 					break
 				}

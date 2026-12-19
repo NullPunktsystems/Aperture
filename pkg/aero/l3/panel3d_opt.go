@@ -41,7 +41,64 @@ type csrAdjacency struct {
 	data []int
 }
 
-func buildPanelSoA(pm *mesh.PanelMesh, vInf math3d.Vec3) (panelSoA, []float64) {
+type l3WorkBuf struct {
+	soaSlab      []float64
+	soaQCount    []uint8
+	cSym         []float64
+	rhsSym       []float64
+	muSym        []float64
+	cAnti        []float64
+	rhsAnti      []float64
+	muAnti       []float64
+	localIdx     []int
+	isRight      []bool
+	leftCand     []int
+	rightCand    []int
+	next         []int
+	used         []bool
+	rightMatched []int
+	mirrorOf     []int
+	vDeg         []int
+	vFaces       []int
+	vCursor      []int
+	adjOff       []int
+	adjData      []int
+	seen         []int
+}
+
+var l3BufPool = sync.Pool{
+	New: func() any { return &l3WorkBuf{} },
+}
+
+func growFloat64(b []float64, n int) []float64 {
+	if cap(b) < n {
+		return make([]float64, n)
+	}
+	return b[:n]
+}
+
+func growInt(b []int, n int) []int {
+	if cap(b) < n {
+		return make([]int, n)
+	}
+	return b[:n]
+}
+
+func growBool(b []bool, n int) []bool {
+	if cap(b) < n {
+		return make([]bool, n)
+	}
+	return b[:n]
+}
+
+func growUint8(b []uint8, n int) []uint8 {
+	if cap(b) < n {
+		return make([]uint8, n)
+	}
+	return b[:n]
+}
+
+func buildPanelSoA(pm *mesh.PanelMesh, vInf math3d.Vec3, wb *l3WorkBuf) (panelSoA, []float64) {
 	const (
 		inv4Pi = 1.0 / (4.0 * math.Pi)
 		g      = 0.5773502691896257
@@ -51,7 +108,17 @@ func buildPanelSoA(pm *mesh.PanelMesh, vInf math3d.Vec3) (panelSoA, []float64) {
 		wQuad3 = 0.25 * (1.0 - g) * (1.0 + g)
 	)
 	n := len(pm.Faces)
-	slab := make([]float64, 23*n)
+	var slab []float64
+	var qCount []uint8
+	if wb != nil {
+		wb.soaSlab = growFloat64(wb.soaSlab, 23*n)
+		wb.soaQCount = growUint8(wb.soaQCount, n)
+		slab = wb.soaSlab
+		qCount = wb.soaQCount
+	} else {
+		slab = make([]float64, 23*n)
+		qCount = make([]uint8, n)
+	}
 	s := panelSoA{
 		n:          n,
 		cx:         slab[0*n : 1*n],
@@ -68,7 +135,7 @@ func buildPanelSoA(pm *mesh.PanelMesh, vInf math3d.Vec3) (panelSoA, []float64) {
 		qx:         slab[11*n : 15*n],
 		qy:         slab[15*n : 19*n],
 		qz:         slab[19*n : 23*n],
-		qCount:     make([]uint8, n),
+		qCount:     qCount,
 	}
 	sigma := make([]float64, n)
 	verts := pm.Vertices
@@ -194,9 +261,10 @@ func panelPairInfluence(px, py, pz float64, soa *panelSoA, i, j int) (cij, bij f
 	}
 	if r2 > soa.nearR2[j] {
 		invR := 1.0 / math.Sqrt(r2)
+		invR3 := invR * invR * invR
 		a4p := soa.areaInv4Pi[j]
 		rdotn := rx*soa.nx[j] + ry*soa.ny[j] + rz*soa.nz[j]
-		return a4p * rdotn * invR / r2, -a4p * invR
+		return a4p * rdotn * invR3, -a4p * invR
 	}
 	// Near-field precomputed 3-point (tri) or 4-point (quad) Gauss quadrature.
 	njx, njy, njz := soa.nx[j], soa.ny[j], soa.nz[j]
@@ -209,7 +277,7 @@ func panelPairInfluence(px, py, pz float64, soa *panelSoA, i, j int) (cij, bij f
 		dz := pz - soa.qz[base+q]
 		d2 := dx*dx + dy*dy + dz*dz + 1e-10
 		invR := 1.0 / math.Sqrt(d2)
-		cij += w * (dx*njx + dy*njy + dz*njz) * invR / d2
+		cij += w * (dx*njx + dy*njy + dz*njz) * (invR * invR * invR)
 		bij -= w * invR
 	}
 	return cij, bij
@@ -223,7 +291,7 @@ func wakeEdgeInfluence(pi math3d.Vec3, we *wakeEdgePrecomp) float64 {
 
 // detectL3YSymmetry checks if pm has exact Y-mirror symmetry with zero centerline
 // faces and Y-symmetric TE wake edges (when beta == 0).
-func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecomp) *l3SymPlan {
+func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecomp, wb *l3WorkBuf) *l3SymPlan {
 	n := soa.n
 	if n < 16 || n%2 != 0 {
 		return nil
@@ -238,8 +306,16 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 	tol := 1e-5 * scale
 	invQ := 1.0 / (1e-3 * scale)
 
-	leftCand := make([]int, 0, n/2)
-	rightCand := make([]int, 0, n/2)
+	var leftCand, rightCand []int
+	if wb != nil {
+		wb.leftCand = growInt(wb.leftCand, n/2)[:0]
+		wb.rightCand = growInt(wb.rightCand, n/2)[:0]
+		leftCand = wb.leftCand
+		rightCand = wb.rightCand
+	} else {
+		leftCand = make([]int, 0, n/2)
+		rightCand = make([]int, 0, n/2)
+	}
 	for i := 0; i < n; i++ {
 		y := soa.cy[i]
 		if math.Abs(y) <= tol {
@@ -251,6 +327,10 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 			rightCand = append(rightCand, i)
 		}
 	}
+	if wb != nil {
+		wb.leftCand = leftCand
+		wb.rightCand = rightCand
+	}
 	m := len(leftCand)
 	if m != len(rightCand) {
 		return nil
@@ -261,7 +341,25 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 		qx, qy, qz int64
 	}
 	head := make(map[bKey]int, m)
-	next := make([]int, m)
+	var next []int
+	var used []bool
+	var rightMatched, mirrorOf []int
+	if wb != nil {
+		wb.next = growInt(wb.next, m)
+		wb.used = growBool(wb.used, m)
+		clear(wb.used)
+		wb.rightMatched = growInt(wb.rightMatched, m)
+		wb.mirrorOf = growInt(wb.mirrorOf, n)
+		next = wb.next
+		used = wb.used
+		rightMatched = wb.rightMatched
+		mirrorOf = wb.mirrorOf
+	} else {
+		next = make([]int, m)
+		used = make([]bool, m)
+		rightMatched = make([]int, m)
+		mirrorOf = make([]int, n)
+	}
 	for pos, ri := range rightCand {
 		k := bKey{
 			isTri: soa.qCount[ri],
@@ -276,10 +374,6 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 		}
 		head[k] = pos
 	}
-
-	used := make([]bool, m)
-	rightMatched := make([]int, m)
-	mirrorOf := make([]int, n)
 	for idx, li := range leftCand {
 		k := bKey{
 			isTri: soa.qCount[li],
@@ -337,27 +431,46 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 	return &l3SymPlan{leftIdx: leftCand, rightIdx: rightMatched}
 }
 
-func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wakeEdgePrecomp, sym *l3SymPlan, isPureSym bool, maxWorkers int) (mu []float64, condEst float64, err error) {
+func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wakeEdgePrecomp, sym *l3SymPlan, isPureSym bool, maxWorkers int, wb *l3WorkBuf) (mu []float64, condEst float64, err error) {
 	m := len(sym.leftIdx)
 	n := soa.n
 	leftIdx := sym.leftIdx
 	rightIdx := sym.rightIdx
 
 	// Map original face index -> (side: 0=left, 1=right; local index in [0, m)).
-	localIdx := make([]int, n)
-	isRight := make([]bool, n)
+	var localIdx []int
+	var isRight []bool
+	var cSym, rhsSym, cAnti, rhsAnti []float64
+	if wb != nil {
+		wb.localIdx = growInt(wb.localIdx, n)
+		wb.isRight = growBool(wb.isRight, n)
+		clear(wb.isRight)
+		wb.cSym = growFloat64(wb.cSym, m*m)
+		wb.rhsSym = growFloat64(wb.rhsSym, m)
+		localIdx = wb.localIdx
+		isRight = wb.isRight
+		cSym = wb.cSym
+		rhsSym = wb.rhsSym
+		if !isPureSym {
+			wb.cAnti = growFloat64(wb.cAnti, m*m)
+			wb.rhsAnti = growFloat64(wb.rhsAnti, m)
+			cAnti = wb.cAnti
+			rhsAnti = wb.rhsAnti
+		}
+	} else {
+		localIdx = make([]int, n)
+		isRight = make([]bool, n)
+		cSym = make([]float64, m*m)
+		rhsSym = make([]float64, m)
+		if !isPureSym {
+			cAnti = make([]float64, m*m)
+			rhsAnti = make([]float64, m)
+		}
+	}
 	for ii := 0; ii < m; ii++ {
 		localIdx[leftIdx[ii]] = ii
 		localIdx[rightIdx[ii]] = ii
 		isRight[rightIdx[ii]] = true
-	}
-
-	cSym := make([]float64, m*m)
-	rhsSym := make([]float64, m)
-	var cAnti, rhsAnti []float64
-	if !isPureSym {
-		cAnti = make([]float64, m*m)
-		rhsAnti = make([]float64, m)
 	}
 
 	linalg.ParallelFor(ctx, 0, m, maxWorkers, func(iStart, iEnd int) {
@@ -423,7 +536,13 @@ func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wak
 		if ferr != nil {
 			return nil, 0, ferr
 		}
-		muSym := make([]float64, m)
+		var muSym []float64
+		if wb != nil {
+			wb.muSym = growFloat64(wb.muSym, m)
+			muSym = wb.muSym
+		} else {
+			muSym = make([]float64, m)
+		}
 		luS.SolveInto(rhsSym, muSym)
 		for ii := 0; ii < m; ii++ {
 			v := muSym[ii]
@@ -449,8 +568,16 @@ func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wak
 	if errA != nil {
 		return nil, 0, errA
 	}
-	muSym := make([]float64, m)
-	muAnti := make([]float64, m)
+	var muSym, muAnti []float64
+	if wb != nil {
+		wb.muSym = growFloat64(wb.muSym, m)
+		wb.muAnti = growFloat64(wb.muAnti, m)
+		muSym = wb.muSym
+		muAnti = wb.muAnti
+	} else {
+		muSym = make([]float64, m)
+		muAnti = make([]float64, m)
+	}
 	luS.SolveInto(rhsSym, muSym)
 	luA.SolveInto(rhsAnti, muAnti)
 	for ii := 0; ii < m; ii++ {
@@ -462,10 +589,17 @@ func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wak
 
 // buildFaceAdjacencyCSR builds 1-ring face adjacency in 4 flat slices (CSR)
 // instead of O(N + V) per-face heap slices.
-func buildFaceAdjacencyCSR(pm *mesh.PanelMesh) csrAdjacency {
+func buildFaceAdjacencyCSR(pm *mesh.PanelMesh, wb *l3WorkBuf) csrAdjacency {
 	n := len(pm.Faces)
 	nv := len(pm.Vertices)
-	vDeg := make([]int, nv+1)
+	var vDeg, vFaces, vCursor, adjOff, adjData, seen []int
+	if wb != nil {
+		wb.vDeg = growInt(wb.vDeg, nv+1)
+		clear(wb.vDeg)
+		vDeg = wb.vDeg
+	} else {
+		vDeg = make([]int, nv+1)
+	}
 	for i, f := range pm.Faces {
 		lim := 4
 		if pm.FaceIsTri[i] {
@@ -478,8 +612,28 @@ func buildFaceAdjacencyCSR(pm *mesh.PanelMesh) csrAdjacency {
 	for v := 1; v <= nv; v++ {
 		vDeg[v] += vDeg[v-1]
 	}
-	vFaces := make([]int, vDeg[nv])
-	vCursor := make([]int, nv)
+	if wb != nil {
+		wb.vFaces = growInt(wb.vFaces, vDeg[nv])
+		wb.vCursor = growInt(wb.vCursor, nv)
+		wb.adjOff = growInt(wb.adjOff, n+1)
+		if cap(wb.adjData) < n*8 {
+			wb.adjData = make([]int, 0, n*8)
+		} else {
+			wb.adjData = wb.adjData[:0]
+		}
+		wb.seen = growInt(wb.seen, n)
+		vFaces = wb.vFaces
+		vCursor = wb.vCursor
+		adjOff = wb.adjOff
+		adjData = wb.adjData
+		seen = wb.seen
+	} else {
+		vFaces = make([]int, vDeg[nv])
+		vCursor = make([]int, nv)
+		adjOff = make([]int, n+1)
+		adjData = make([]int, 0, n*8)
+		seen = make([]int, n)
+	}
 	copy(vCursor, vDeg[:nv])
 	for i, f := range pm.Faces {
 		lim := 4
@@ -493,9 +647,6 @@ func buildFaceAdjacencyCSR(pm *mesh.PanelMesh) csrAdjacency {
 		}
 	}
 
-	adjOff := make([]int, n+1)
-	adjData := make([]int, 0, n*8)
-	seen := make([]int, n)
 	for i := range seen {
 		seen[i] = -1
 	}
@@ -518,5 +669,8 @@ func buildFaceAdjacencyCSR(pm *mesh.PanelMesh) csrAdjacency {
 		}
 	}
 	adjOff[n] = len(adjData)
+	if wb != nil {
+		wb.adjData = adjData
+	}
 	return csrAdjacency{off: adjOff, data: adjData}
 }

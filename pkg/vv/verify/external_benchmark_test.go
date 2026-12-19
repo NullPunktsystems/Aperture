@@ -208,12 +208,12 @@ func TestVV_ONERAM6_AGARD_AR138Parity(t *testing.T) {
 
 var benchTDPSink *bridge.ModelTDPResult
 
-// BenchmarkTDPExportArrowX1 measures end-to-end MIL-DTL-31000B TDP ZIP export
-// latency and allocations on the Arrow-X1 supersonic reference aircraft.
-func BenchmarkTDPExportArrowX1(b *testing.B) {
-	m, err := refdata.ArrowX1()
+// BenchmarkTDPExportCivilian measures end-to-end ASME Y14.5 / ISO 128 TDP ZIP
+// export latency and allocations on the civilian Ref2-B747 reference aircraft.
+func BenchmarkTDPExportCivilian(b *testing.B) {
+	m, err := refdata.Ref2B747()
 	if err != nil {
-		b.Fatalf("refdata.ArrowX1: %v", err)
+		b.Fatalf("refdata.Ref2B747: %v", err)
 	}
 	ctx := context.Background()
 	opts := bridge.ExportOptions{

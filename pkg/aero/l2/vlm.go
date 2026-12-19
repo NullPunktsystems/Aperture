@@ -372,12 +372,94 @@ type trefftzPlan struct {
 }
 
 func buildTrefftzPlan(mesh *aero.VLMMesh) trefftzPlan {
-	type stripKey struct{ surf, span int }
 	n := len(mesh.Panels)
-	stripIdx := make(map[stripKey]int, n)
-	strips := make([]trefftzStrip, 0, n)
 	panelStripIdx := make([]int, n)
-	for i, p := range mesh.Panels {
+	if n == 0 {
+		return trefftzPlan{panelStripIdx: panelStripIdx}
+	}
+
+	// Fast dense flat-table path for small non-negative (SurfaceID, SpanIdx) keys
+	// (avoids allocating and hashing a large Go map on every VLM solve).
+	minSurf, maxSurf := mesh.Panels[0].SurfaceID, mesh.Panels[0].SurfaceID
+	minSpan, maxSpan := mesh.Panels[0].SpanIdx, mesh.Panels[0].SpanIdx
+	for i := 1; i < n; i++ {
+		p := &mesh.Panels[i]
+		if p.SurfaceID < minSurf {
+			minSurf = p.SurfaceID
+		} else if p.SurfaceID > maxSurf {
+			maxSurf = p.SurfaceID
+		}
+		if p.SpanIdx < minSpan {
+			minSpan = p.SpanIdx
+		} else if p.SpanIdx > maxSpan {
+			maxSpan = p.SpanIdx
+		}
+	}
+
+	surfSpan := maxSurf - minSurf + 1
+	spanSpan := maxSpan - minSpan + 1
+	initCap := n / 4
+	if initCap < 16 {
+		initCap = 16
+	}
+	if initCap > n {
+		initCap = n
+	}
+
+	if surfSpan > 0 && spanSpan > 0 && surfSpan <= 64 && spanSpan <= 512 && surfSpan*spanSpan <= 4096 {
+		tableSize := surfSpan * spanSpan
+		var stackTable [256]int
+		var table []int
+		if tableSize <= len(stackTable) {
+			table = stackTable[:tableSize]
+		} else {
+			table = make([]int, tableSize)
+		}
+		for i := range table {
+			table[i] = -1
+		}
+		strips := make([]trefftzStrip, 0, initCap)
+		for i := range mesh.Panels {
+			p := &mesh.Panels[i]
+			slot := (p.SurfaceID-minSurf)*spanSpan + (p.SpanIdx - minSpan)
+			idx := table[slot]
+			if idx < 0 {
+				ay, az := p.BoundA.Y, p.BoundA.Z
+				by, bz := p.BoundB.Y, p.BoundB.Z
+				dy, dz := by-ay, bz-az
+				ds := math.Hypot(dy, dz)
+				var ny, nz float64
+				if ds >= 1e-12 {
+					invDS := 1.0 / ds
+					ny = -dz * invDS
+					nz = dy * invDS
+				}
+				idx = len(strips)
+				table[slot] = idx
+				strips = append(strips, trefftzStrip{
+					surf: p.SurfaceID,
+					ay:   ay, az: az,
+					by: by, bz: bz,
+					my: 0.5 * (ay + by),
+					mz: 0.5 * (az + bz),
+					ny: ny, nz: nz,
+					ds: ds,
+				})
+			}
+			strips[idx].chord += p.Chord
+			panelStripIdx[i] = idx
+		}
+		return trefftzPlan{
+			strips:        strips,
+			panelStripIdx: panelStripIdx,
+		}
+	}
+
+	type stripKey struct{ surf, span int }
+	stripIdx := make(map[stripKey]int, initCap)
+	strips := make([]trefftzStrip, 0, initCap)
+	for i := range mesh.Panels {
+		p := &mesh.Panels[i]
 		k := stripKey{p.SurfaceID, p.SpanIdx}
 		idx, ok := stripIdx[k]
 		if !ok {

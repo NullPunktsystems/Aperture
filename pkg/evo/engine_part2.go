@@ -103,8 +103,11 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			ld := l2Sol.CL / cdTot
 
 			// Mirrored full-wing multi-angle frontal sector RCS {-30, -15, 0, +15, +30} deg
-			pm := mergeEvoPanelMeshes(mesh.BuildFullWingMeshes(ew, 1, 1))
-			frontalDBSM := evalFrontalSectorDBSM(pm, false)
+			var frontalDBSM float64
+			if hasResearchObservables {
+				pm := mergeEvoPanelMeshes(mesh.BuildFullWingMeshes(ew, 1, 1))
+				frontalDBSM = evalFrontalSectorDBSM(pm, false)
+			}
 
 			// Minimum wing-area / stall-speed / volume constraints
 			viol := 0.0
@@ -199,22 +202,25 @@ func buildStealthTailProblem(baseModel *model.AircraftModel, cfg EvolutionConfig
 			if err := mutateModelForCandidate(cp, Candidate{ID: id, Part: PartStealthChineTail, Genome: g}); err != nil {
 				return invalidCandidate(id, PartStealthChineTail, gen, g, 2)
 			}
-			tIdx := findWingByRoles(cp, "vtail", "vstab")
-			var parts []*mesh.PanelMesh
-			if baseFusePM != nil && len(baseFusePM.Faces) > 0 {
-				parts = append(parts, baseFusePM)
-			}
-			if tIdx >= 0 {
-				if ew, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 13); err == nil {
-					parts = append(parts, mesh.BuildFullWingMeshes(ew, 2, 2)...)
+			var frontalDBSM float64
+			alignScore, cornerPen := 100.0, 0.0
+			if hasResearchObservables {
+				tIdx := findWingByRoles(cp, "vtail", "vstab")
+				var parts []*mesh.PanelMesh
+				if baseFusePM != nil && len(baseFusePM.Faces) > 0 {
+					parts = append(parts, baseFusePM)
 				}
+				if tIdx >= 0 {
+					if ew, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 13); err == nil {
+						parts = append(parts, mesh.BuildFullWingMeshes(ew, 2, 2)...)
+					}
+				}
+				pm := mergeEvoPanelMeshes(parts)
+				if pm != nil && len(pm.Faces) > 0 {
+					frontalDBSM = evalFrontalSectorDBSM(pm, false)
+				}
+				alignScore, cornerPen = evalPlanformAudit(cp, pm, frontalDBSM)
 			}
-			pm := mergeEvoPanelMeshes(parts)
-			frontalDBSM := 0.0
-			if pm != nil && len(pm.Faces) > 0 {
-				frontalDBSM = evalFrontalSectorDBSM(pm, false)
-			}
-			alignScore, cornerPen := evalPlanformAudit(cp, pm, frontalDBSM)
 			// Penalize cant angles < 20 deg
 			if g[0] < 20.0 {
 				cornerPen += (20.0 - g[0]) * 2.0
@@ -398,15 +404,18 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			ld := l2Sol.CL / cdTot
 
 			// Frontal sector RCS across wing + canted V-tail
-			var rcsParts []*mesh.PanelMesh
-			rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(ew, 1, 1)...)
-			if tIdx := findWingByRoles(cp, "vtail", "vstab"); tIdx >= 0 {
-				if tw, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 9); err == nil {
-					rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(tw, 2, 2)...)
+			var frontalDBSM float64
+			if hasResearchObservables {
+				var rcsParts []*mesh.PanelMesh
+				rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(ew, 1, 1)...)
+				if tIdx := findWingByRoles(cp, "vtail", "vstab"); tIdx >= 0 {
+					if tw, err := component.EvaluateWing(cp.Geometry.Wings[tIdx], 9); err == nil {
+						rcsParts = append(rcsParts, mesh.BuildFullWingMeshes(tw, 2, 2)...)
+					}
 				}
+				pm := mergeEvoPanelMeshes(rcsParts)
+				frontalDBSM = evalFrontalSectorDBSM(pm, false)
 			}
-			pm := mergeEvoPanelMeshes(rcsParts)
-			frontalDBSM := evalFrontalSectorDBSM(pm, false)
 			// Cant angle corner-reflector penalty
 			if g[6] < 20.0 {
 				frontalDBSM += (20.0 - g[6]) * 0.8

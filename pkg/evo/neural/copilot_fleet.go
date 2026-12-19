@@ -303,6 +303,12 @@ func EvaluateAirframeCopilot(in AirframeCopilotInput) AirframeCopilotReport {
 	return DefaultCopilotFleet().Evaluate(in)
 }
 
+var copilotPredPool = sync.Pool{
+	New: func() any {
+		return &ResNetPrediction{}
+	},
+}
+
 // Evaluate runs all 5 Always-On Airframe Neural Copilots on this CopilotFleet.
 func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	start := time.Now()
@@ -312,10 +318,20 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 		LicenseLocked: !evalgate.Allows(license.FeatureNeural),
 	}
 
-	var pred ResNetPrediction
+	pred := copilotPredPool.Get().(*ResNetPrediction)
+	defer copilotPredPool.Put(pred)
+	var vecBuf [12]float64
+
 	if ens, err := f.Model(CopilotBugDoctor); err == nil {
-		ens.PredictInto(in.BugDoctor.Vector(), &pred)
-		rep.BugDoctor = decodeBugDoctor(pred)
+		b := in.BugDoctor
+		vecBuf = [12]float64{
+			b.StaticMarginPct, b.IntakeWingClearanceM, b.CGEnvelopeErrPct,
+			b.WingRootLoadFactor, b.RCSFrontalDBSM, b.BayThermalMarginKW,
+			b.BayClashCount, b.FuelFraction, b.ThrustToWeight,
+			b.WingLoadingKgM2, b.AspectRatio, b.OpenBlockerCount,
+		}
+		ens.PredictInto(vecBuf[:12], pred)
+		rep.BugDoctor = decodeBugDoctor(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BugDoctor = fallbackBugDoctor(in.BugDoctor)
@@ -323,8 +339,11 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotStabilityAdvisor); err == nil {
-		ens.PredictInto(in.StabilityTrim.Vector(), &pred)
-		rep.StabilityTrim = decodeStabilityTrim(pred)
+		s := in.StabilityTrim
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = s.CGXMACFrac, s.NPXMACFrac, s.TailVolumeVh, s.WingAR, s.LESweepDeg
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = s.Mach, s.CLCruise, s.Cm0, s.MassKg, s.MACM
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.StabilityTrim = decodeStabilityTrim(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StabilityTrim = fallbackStabilityTrim(in.StabilityTrim)
@@ -332,8 +351,11 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotStealthAdvisor); err == nil {
-		ens.PredictInto(in.StealthAdvisor.Vector(), &pred)
-		rep.StealthAdvisor = decodeStealthAdvisor(pred)
+		s := in.StealthAdvisor
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = s.LESweepDeg, s.TESweepDeg, s.ChineAngleDeg, s.VTailCantDeg, s.SDuctOffsetRatio
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = s.RAMAttenuationDB, s.WingAreaM2, s.FinenessRatio, s.BayDoorSerration, s.ExternalStoreCount
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.StealthAdvisor = decodeStealthAdvisor(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StealthAdvisor = fallbackStealthAdvisor(in.StealthAdvisor)
@@ -341,8 +363,11 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotFlutterOracle); err == nil {
-		ens.PredictInto(in.FlutterOracle.Vector(), &pred)
-		rep.FlutterOracle = decodeFlutterOracle(pred)
+		fl := in.FlutterOracle
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = fl.SpanM, fl.RootChordM, fl.TaperRatio, fl.LESweepDeg, fl.TCRoot
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = fl.SparCapThickMM, fl.NLimitG, fl.MTOWKg, fl.MaxMach, fl.MaterialModulusGPa
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.FlutterOracle = decodeFlutterOracle(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.FlutterOracle = fallbackFlutterOracle(in.FlutterOracle)
@@ -350,8 +375,11 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	}
 
 	if ens, err := f.Model(CopilotBayCritic); err == nil {
-		ens.PredictInto(in.BayCritic.Vector(), &pred)
-		rep.BayCritic = decodeBayCritic(pred)
+		bc := in.BayCritic
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = bc.UsedBayVolumeFrac, bc.OverlapVolumeFrac, bc.ProtrusionCount, bc.HeatRejectKW, bc.CoolingCapKW
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = bc.PowerDrawKW, bc.PowerGenKW, bc.BayCGXErrM, bc.BayCGZErrM, bc.InternalItemCount
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.BayCritic = decodeBayCritic(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BayCritic = fallbackBayCritic(in.BayCritic)
