@@ -50,46 +50,29 @@ type ideShell struct {
 	appIconOp   paint.ImageOp
 	appIconSize image.Point
 
-	wb                     *workbench.Shell
-	leftDockMode           string
-	explorerWidthDp        int
-	loopWidthDp            int
-	aircraftPickerOpen     bool
-	aircraftPickerBackdrop widget.Clickable
-	cmdClicks              map[string]*widget.Clickable
-	subTabClicks           []widget.Clickable
-	activeSubTab           map[string]string
+	wbShell            *workbench.WorkbenchShell
+	wb                 *workbench.Shell
+	explorerWidthDp    int
+	loopWidthDp        int
+	aircraftPickerOpen bool
+	aircraftPicker     workbench.HeaderPickerPopover
+	cmdClicks          map[string]*widget.Clickable
+	activeSubTab       map[string]string
 
-	pluginsModalOpen   bool
-	pluginsBackdropClk widget.Clickable
-	pluginsCloseClk    widget.Clickable
-	shortcutsModal     components.ShortcutsModal
-	licenseModal       *panels.LicenseModal
-	confirmModal       components.ConfirmModal
-	pendingConfirm     *pendingConfirmAction
-	forceClosing       bool
-	onWindowClose      func()
+	pluginsModalOpen bool
+	pluginsModal     workbench.GlassModal
+	shortcutsModal   components.ShortcutsModal
+	licenseModal     *panels.LicenseModal
+	confirmModal     components.ConfirmModal
+	pendingConfirm   *pendingConfirmAction
+	forceClosing     bool
+	onWindowClose    func()
 
-	pendingMu        sync.Mutex
-	pendingBoardPath string
-	pendingBPPath    string
-	pendingUnlock    *uiapp.LocalProjectEntry
+	pendingMu     sync.Mutex
+	pendingUnlock *uiapp.LocalProjectEntry
 
-	boardImportOpen        bool
-	boardImportPathEd      widget.Editor
-	boardImportErr         string
-	boardImportBrowseClk   widget.Clickable
-	boardImportApplyClk    widget.Clickable
-	boardImportCancelClk   widget.Clickable
-	boardImportBackdropClk widget.Clickable
-
-	bpModalOpen   bool
-	bpPathEd      widget.Editor
-	bpModalErr    string
-	bpBrowseClk   widget.Clickable
-	bpApplyClk    widget.Clickable
-	bpCancelClk   widget.Clickable
-	bpBackdropClk widget.Clickable
+	boardImportModal workbench.FilePathModal
+	bpModal          workbench.FilePathModal
 
 	toastCloseClks map[uint64]*widget.Clickable
 
@@ -103,11 +86,11 @@ type ideShell struct {
 	fps         fpsTracker
 }
 
-func (s *ideShell) ensureWorkbench() *workbench.Shell {
-	if s.wb != nil {
-		return s.wb
+func (s *ideShell) ensureWorkbenchShell() *workbench.WorkbenchShell {
+	if s.wbShell != nil {
+		return s.wbShell
 	}
-	s.wb = workbench.New(workbench.ShellConfig{
+	s.wbShell = workbench.NewWorkbenchShell(workbench.ShellConfig{
 		Left:              workbench.DockSpec{DefaultDp: 240, MinDp: 160, MaxDp: 520, Open: false},
 		Right:             workbench.DockSpec{DefaultDp: 300, MinDp: 280, MaxDp: 520, Open: true},
 		Bottom:            workbench.DockSpec{DefaultDp: 190, MinDp: 120, MaxDp: 460, Open: false},
@@ -116,10 +99,20 @@ func (s *ideShell) ensureWorkbench() *workbench.Shell {
 		OnMenuStateChange: func(openIdx int) {
 			if openIdx >= 0 {
 				s.aircraftPickerOpen = false
+				s.aircraftPicker.Close()
 			}
 		},
 	})
-	return s.wb
+	s.wbShell.SetLeftDockModeDefaults(map[string]workbench.LeftDockModeSpec{
+		"explorer": {DefaultDp: 240, NarrowDefaultDp: 210, NarrowBreakpointDp: 1080},
+		"loop":     {DefaultDp: 310, NarrowDefaultDp: 280, NarrowBreakpointDp: 1280},
+	})
+	s.wb = s.wbShell.Shell()
+	return s.wbShell
+}
+
+func (s *ideShell) ensureWorkbench() *workbench.Shell {
+	return s.ensureWorkbenchShell().Shell()
 }
 
 const fpsIdleTimeout = 500 * time.Millisecond
@@ -494,10 +487,6 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		licenseModal:      panels.NewLicenseModal(),
 	}
 	s.ensureWorkbench()
-	s.boardImportPathEd.SingleLine = true
-	s.boardImportPathEd.Submit = true
-	s.bpPathEd.SingleLine = true
-	s.bpPathEd.Submit = true
 	if img := assets.AppIconImage(); img != nil {
 		s.appIconOp = paint.NewImageOp(img)
 		s.appIconSize = img.Bounds().Size()

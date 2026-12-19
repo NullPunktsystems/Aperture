@@ -4,6 +4,7 @@ package panels
 
 import (
 	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/gpu"
 	"github.com/NullPunktsystems/santokki/io/event"
 	"github.com/NullPunktsystems/santokki/io/pointer"
 	"github.com/NullPunktsystems/santokki/layout"
@@ -22,6 +23,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/schema"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"image"
 	"math"
 	"sync"
@@ -133,6 +135,7 @@ type ViewportPanel struct {
 	cacheValid     bool
 	cacheKey       viewportCacheKey
 	cachedOp       paint.ImageOp
+	zeroCopy       *viewport.ZeroCopyBridge
 	blurCache        swrast.BackdropBlurCache
 	blurSeq          uint64
 	cachedBlurImgSeq uint64
@@ -730,4 +733,23 @@ func (p *ViewportPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	bodyClip.Pop()
 	bodyOff.Pop()
 	return layout.Dimensions{Size: image.Pt(physW, physH)}
+}
+
+// SetExternalTextureRegistry attaches a santokki GPU ExternalTextureRegistry to
+// the viewport's zero-copy presentation bridge.
+func (p *ViewportPanel) SetExternalTextureRegistry(reg *gpu.ExternalTextureRegistry, texID gpu.ExternalTextureID) {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	if p.zeroCopy != nil {
+		p.zeroCopy.Close()
+	}
+	p.zeroCopy = viewport.NewZeroCopyBridge(reg, texID, nil)
+	p.cacheValid = false
+}
+
+// ZeroCopyBridge returns the viewport's active zero-copy presentation bridge.
+func (p *ViewportPanel) ZeroCopyBridge() *viewport.ZeroCopyBridge {
+	p.renderMu.Lock()
+	defer p.renderMu.Unlock()
+	return p.zeroCopy
 }
