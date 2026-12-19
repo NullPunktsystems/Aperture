@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -600,13 +600,6 @@ func cloneFuselageSection(s model.FuselageSection) model.FuselageSection {
 		cp.VertexMeta = append([]model.ContourVertexMeta(nil), s.VertexMeta...)
 	}
 	return cp
-}
-
-func insertFuselageStationAtBayMidpoint(ctrl *app.Controller, fIdx, bayIdx int) {
-	if ctrl == nil {
-		return
-	}
-	ctrl.InsertFuselageStationAtBayMidpoint(fIdx, bayIdx)
 }
 
 func splitFuselageAtStation(ctrl *app.Controller, fIdx, sIdx int) {

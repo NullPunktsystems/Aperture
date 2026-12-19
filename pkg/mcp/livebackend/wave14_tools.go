@@ -283,6 +283,9 @@ func (lb *LiveBackend) handleMonteCarloRun(ctx context.Context, m *model.Aircraf
 
 	lb.mu.RLock()
 	activeHW := lb.activeHardware
+	if activeHW != nil {
+		activeHW = activeHW.Clone()
+	}
 	lb.mu.RUnlock()
 
 	evalFn, err := montecarlo.NewAircraftDispersionEvaluator(ctx, m, montecarlo.AircraftEvalConfig{

@@ -76,12 +76,15 @@ func (s *ideShell) CopySelectedToClipboard() bool {
 
 	if m != nil {
 		nFus := len(m.Geometry.Fuselages)
+		nWings := len(m.Geometry.Wings)
 		for _, cid := range comps {
 			idx := int(cid)
 			if idx >= 1 && idx <= nFus {
 				fCopied = append(fCopied, cloneFuselageDeep(m.Geometry.Fuselages[idx-1]))
-			} else if wIdx := idx - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+			} else if wIdx := idx - nFus - 1; wIdx >= 0 && wIdx < nWings {
 				wCopied = append(wCopied, cloneWingDeep(m.Geometry.Wings[wIdx]))
+			} else if nIdx := idx - nFus - nWings - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+				nCopied = append(nCopied, m.Geometry.Nacelles[nIdx])
 			}
 		}
 	}
@@ -266,6 +269,10 @@ func (s *ideShell) PasteFromClipboard() bool {
 		nFusAfter := len(after.Geometry.Fuselages)
 		for i := prevWingLen; i < len(after.Geometry.Wings); i++ {
 			newCompIDs = append(newCompIDs, uint32(nFusAfter+i+1))
+		}
+		nWingsAfter := len(after.Geometry.Wings)
+		for i := prevNacLen; i < len(after.Geometry.Nacelles); i++ {
+			newCompIDs = append(newCompIDs, uint32(nFusAfter+nWingsAfter+i+1))
 		}
 	}
 	if len(newCompIDs)+len(newHWIDs) > 1 {

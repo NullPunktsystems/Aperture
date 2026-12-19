@@ -231,7 +231,7 @@ func (f *CopilotFleet) ensureFleet() *corefleet.Fleet {
 	}
 	f.mu.Lock()
 	if f.fleet == nil {
-		f.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...)
+		f.fleet = corefleet.New(nil, canonicalCopilotSpecs...)
 	}
 	fl := f.fleet
 	f.mu.Unlock()
@@ -254,8 +254,18 @@ func DefaultCopilotFleet() *CopilotFleet {
 // NewCopilotFleet creates a new CopilotFleet wired to embedded weights/*.json.gz.
 func NewCopilotFleet() *CopilotFleet {
 	return &CopilotFleet{
-		fleet: corefleet.NewFromFS(pretrainedFS, "weights", canonicalCopilotSpecs...),
+		fleet: corefleet.New(nil, canonicalCopilotSpecs...),
 	}
+}
+
+func copilotSpecFilename(id CopilotModelID) string {
+	mid := corefleet.ModelID(id)
+	for _, sp := range canonicalCopilotSpecs {
+		if sp.ID == mid {
+			return sp.Filename
+		}
+	}
+	return ""
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a copilot model ID.
@@ -267,28 +277,61 @@ func (f *CopilotFleet) Register(id CopilotModelID, ens *ResNetEnsemble) error {
 	return fl.Register(corefleet.ModelID(id), ens)
 }
 
+func (f *CopilotFleet) modelUnchecked(id CopilotModelID) (*ResNetEnsemble, error) {
+	fl := f.getFleet()
+	if fl == nil {
+		return nil, ErrNotTrained
+	}
+	mid := corefleet.ModelID(id)
+	if ens, err := fl.Model(mid); err == nil {
+		return ens, nil
+	}
+	fname := copilotSpecFilename(id)
+	if fname == "" {
+		return nil, ErrNotTrained
+	}
+	ens, err := loadEmbeddedResNetGZ(fname)
+	if err != nil {
+		return nil, err
+	}
+	_ = fl.Register(mid, ens)
+	return ens, nil
+}
+
 // Model returns the loaded ResNetEnsemble for id or ErrNotTrained if absent.
 // Returns evalgate.ErrLicenseRequired when FeatureNeural is locked.
 func (f *CopilotFleet) Model(id CopilotModelID) (*ResNetEnsemble, error) {
 	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
 		return nil, err
 	}
-	fl := f.getFleet()
-	if fl == nil {
-		return nil, ErrNotTrained
-	}
-	return fl.Model(corefleet.ModelID(id))
+	return f.modelUnchecked(id)
 }
 
 // Warm loads all 5 embedded copilot checkpoints concurrently.
 func (f *CopilotFleet) Warm() {
-	if fl := f.getFleet(); fl != nil {
-		fl.Warm()
+	fl := f.getFleet()
+	if fl == nil {
+		return
 	}
+	var wg sync.WaitGroup
+	for _, sp := range canonicalCopilotSpecs {
+		if _, err := fl.Model(sp.ID); err == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(spec corefleet.ModelSpec) {
+			defer wg.Done()
+			if ens, err := loadEmbeddedResNetGZ(spec.Filename); err == nil {
+				_ = fl.Register(spec.ID, ens)
+			}
+		}(sp)
+	}
+	wg.Wait()
 }
 
 // Status returns load state and validation metrics for all 5 copilot models.
 func (f *CopilotFleet) Status() []ModelStatus {
+	f.Warm()
 	fl := f.getFleet()
 	if fl == nil {
 		return nil
@@ -303,6 +346,12 @@ func EvaluateAirframeCopilot(in AirframeCopilotInput) AirframeCopilotReport {
 	return DefaultCopilotFleet().Evaluate(in)
 }
 
+var copilotPredPool = sync.Pool{
+	New: func() any {
+		return &ResNetPrediction{}
+	},
+}
+
 // Evaluate runs all 5 Always-On Airframe Neural Copilots on this CopilotFleet.
 func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 	start := time.Now()
@@ -312,46 +361,80 @@ func (f *CopilotFleet) Evaluate(in AirframeCopilotInput) AirframeCopilotReport {
 		LicenseLocked: !evalgate.Allows(license.FeatureNeural),
 	}
 
-	var pred ResNetPrediction
-	if ens, err := f.Model(CopilotBugDoctor); err == nil {
-		ens.PredictInto(in.BugDoctor.Vector(), &pred)
-		rep.BugDoctor = decodeBugDoctor(pred)
+	// License gate is checked once above; if locked, fall back cleanly for all 5 copilots.
+	if rep.LicenseLocked {
+		rep.BugDoctor = fallbackBugDoctor(in.BugDoctor)
+		rep.StabilityTrim = fallbackStabilityTrim(in.StabilityTrim)
+		rep.StealthAdvisor = fallbackStealthAdvisor(in.StealthAdvisor)
+		rep.FlutterOracle = fallbackFlutterOracle(in.FlutterOracle)
+		rep.BayCritic = fallbackBayCritic(in.BayCritic)
+		rep.UsingFallback = true
+		rep.LatencyMicros = float64(time.Since(start).Nanoseconds()) / 1000.0
+		return rep
+	}
+
+	pred := copilotPredPool.Get().(*ResNetPrediction)
+	defer copilotPredPool.Put(pred)
+	var vecBuf [12]float64
+
+	if ens, err := f.modelUnchecked(CopilotBugDoctor); err == nil {
+		b := in.BugDoctor
+		vecBuf = [12]float64{
+			b.StaticMarginPct, b.IntakeWingClearanceM, b.CGEnvelopeErrPct,
+			b.WingRootLoadFactor, b.RCSFrontalDBSM, b.BayThermalMarginKW,
+			b.BayClashCount, b.FuelFraction, b.ThrustToWeight,
+			b.WingLoadingKgM2, b.AspectRatio, b.OpenBlockerCount,
+		}
+		ens.PredictInto(vecBuf[:12], pred)
+		rep.BugDoctor = decodeBugDoctor(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BugDoctor = fallbackBugDoctor(in.BugDoctor)
 		rep.UsingFallback = true
 	}
 
-	if ens, err := f.Model(CopilotStabilityAdvisor); err == nil {
-		ens.PredictInto(in.StabilityTrim.Vector(), &pred)
-		rep.StabilityTrim = decodeStabilityTrim(pred)
+	if ens, err := f.modelUnchecked(CopilotStabilityAdvisor); err == nil {
+		s := in.StabilityTrim
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = s.CGXMACFrac, s.NPXMACFrac, s.TailVolumeVh, s.WingAR, s.LESweepDeg
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = s.Mach, s.CLCruise, s.Cm0, s.MassKg, s.MACM
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.StabilityTrim = decodeStabilityTrim(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StabilityTrim = fallbackStabilityTrim(in.StabilityTrim)
 		rep.UsingFallback = true
 	}
 
-	if ens, err := f.Model(CopilotStealthAdvisor); err == nil {
-		ens.PredictInto(in.StealthAdvisor.Vector(), &pred)
-		rep.StealthAdvisor = decodeStealthAdvisor(pred)
+	if ens, err := f.modelUnchecked(CopilotStealthAdvisor); err == nil {
+		s := in.StealthAdvisor
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = s.LESweepDeg, s.TESweepDeg, s.ChineAngleDeg, s.VTailCantDeg, s.SDuctOffsetRatio
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = s.RAMAttenuationDB, s.WingAreaM2, s.FinenessRatio, s.BayDoorSerration, s.ExternalStoreCount
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.StealthAdvisor = decodeStealthAdvisor(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.StealthAdvisor = fallbackStealthAdvisor(in.StealthAdvisor)
 		rep.UsingFallback = true
 	}
 
-	if ens, err := f.Model(CopilotFlutterOracle); err == nil {
-		ens.PredictInto(in.FlutterOracle.Vector(), &pred)
-		rep.FlutterOracle = decodeFlutterOracle(pred)
+	if ens, err := f.modelUnchecked(CopilotFlutterOracle); err == nil {
+		fl := in.FlutterOracle
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = fl.SpanM, fl.RootChordM, fl.TaperRatio, fl.LESweepDeg, fl.TCRoot
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = fl.SparCapThickMM, fl.NLimitG, fl.MTOWKg, fl.MaxMach, fl.MaterialModulusGPa
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.FlutterOracle = decodeFlutterOracle(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.FlutterOracle = fallbackFlutterOracle(in.FlutterOracle)
 		rep.UsingFallback = true
 	}
 
-	if ens, err := f.Model(CopilotBayCritic); err == nil {
-		ens.PredictInto(in.BayCritic.Vector(), &pred)
-		rep.BayCritic = decodeBayCritic(pred)
+	if ens, err := f.modelUnchecked(CopilotBayCritic); err == nil {
+		bc := in.BayCritic
+		vecBuf[0], vecBuf[1], vecBuf[2], vecBuf[3], vecBuf[4] = bc.UsedBayVolumeFrac, bc.OverlapVolumeFrac, bc.ProtrusionCount, bc.HeatRejectKW, bc.CoolingCapKW
+		vecBuf[5], vecBuf[6], vecBuf[7], vecBuf[8], vecBuf[9] = bc.PowerDrawKW, bc.PowerGenKW, bc.BayCGXErrM, bc.BayCGZErrM, bc.InternalItemCount
+		ens.PredictInto(vecBuf[:10], pred)
+		rep.BayCritic = decodeBayCritic(*pred)
 		rep.TrainedModelsLoaded++
 	} else {
 		rep.BayCritic = fallbackBayCritic(in.BayCritic)

@@ -5,14 +5,14 @@ import (
 	"image/color"
 	"math"
 
-	"gioui.org/f32"
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -416,21 +416,6 @@ func pointToSegDist2D(px, py, ax, ay, bx, by float64) float64 {
 	return math.Hypot(px-(ax+t*vx), py-(ay+t*vy))
 }
 
-func pointInConvexQuad2D(p f32.Point, q [4]f32.Point) bool {
-	var pos, neg int
-	for i := 0; i < 4; i++ {
-		a := q[i]
-		b := q[(i+1)%4]
-		cross := (b.X-a.X)*(p.Y-a.Y) - (b.Y-a.Y)*(p.X-a.X)
-		if cross > 1e-3 {
-			pos++
-		} else if cross < -1e-3 {
-			neg++
-		}
-	}
-	return (pos == 4 || neg == 4) || (pos > 0 && neg == 0) || (neg > 0 && pos == 0)
-}
-
 // hitTestActiveGizmo delegates screen-space gizmo hit-testing to Gongjang-core
 // viewport.HitTestGizmo (supporting GizmoHitScaleUniform, edge-on shaft culling
 // |dot| > 0.94, depth-sorted planar squares, and 3D rotation rings).
@@ -509,11 +494,12 @@ func (p *ViewportPanel) previewUniformScaleDrag() {
 	p.gizmoHasLastQVal = true
 	p.gizmoLastQVal = factor
 
-	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
-		if it := hwClone.Find(p.gizmoHWID); it != nil {
-			*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
-			p.ctrl.SetPreviewHardware(hwClone)
+	if p.gizmoHasOrigHW && p.gizmoHWID != "" {
+		if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+			if it := hwClone.Find(p.gizmoHWID); it != nil {
+				*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+				p.ctrl.SetPreviewHardware(hwClone)
+			}
 		}
 		return
 	}
@@ -549,11 +535,12 @@ func (p *ViewportPanel) finishUniformScaleDrag(commit bool) {
 	p.ctrl.SetPreviewHardware(nil)
 	p.ctrl.SetActiveGizmoAxis(gizmoHitNone)
 	if commit && math.Abs(factor-1.0) > 1e-4 {
-		if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-			hwClone := p.ctrl.LiveHardware.Clone()
-			if it := hwClone.Find(p.gizmoHWID); it != nil {
-				*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
-				p.ctrl.SetHardwareLayout(hwClone)
+		if p.gizmoHasOrigHW && p.gizmoHWID != "" {
+			if hwClone := p.ctrl.CloneLiveHardware(); hwClone != nil {
+				if it := hwClone.Find(p.gizmoHWID); it != nil {
+					*it = applyUniformScaleHardware(p.gizmoOrigHW, factor)
+					p.ctrl.SetHardwareLayout(hwClone)
+				}
 			}
 		} else if cur := p.ctrl.Store.Snapshot(); cur != nil && p.gizmoComp > 0 {
 			sel := int(p.gizmoComp)

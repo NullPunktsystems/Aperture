@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
@@ -83,7 +83,7 @@ func (s *aeroDeckW7State) layoutRows(th *theme.Theme, ctrl *app.Controller) []la
 	trim := ctrl.LastCoupledTrimSnapshot()
 	trimBusy := ctrl.IsCoupledTrimRunning()
 	trimErr := ctrl.LastCoupledTrimError()
-	live := ctrl.LiveAero
+	live := ctrl.SnapshotLivePhysics().LiveAero
 
 	components.SetSliderNorm(&s.slAlphaMin, p.AlphaMinDeg, -16.0, 4.0)
 	components.SetSliderNorm(&s.slAlphaMax, p.AlphaMaxDeg, 4.0, 30.0)
@@ -579,7 +579,7 @@ func (p *AeroPolarPanel) layoutCmAlphaTab(gtx layout.Context, th *theme.Theme) l
 		p.w7.autoSweepSent = true
 		p.ctrl.StartAeroSweepAsync()
 	}
-	series, title := BuildCmAlphaSeries(p.ctrl.LiveAero, sweep)
+	series, title := BuildCmAlphaSeries(p.ctrl.SnapshotLivePhysics().LiveAero, sweep)
 	if len(series) == 0 {
 		return textLinesPanel(gtx, th, []string{"Computing Cm vs Alpha pitching moment polar..."})
 	}
@@ -599,7 +599,7 @@ func (p *AeroPolarPanel) layoutStallOnsetTab(gtx layout.Context, th *theme.Theme
 		p.w7.autoSweepSent = true
 		p.ctrl.StartAeroSweepAsync()
 	}
-	series, title := BuildStallOnsetSeries(p.ctrl.LiveAero, sweep)
+	series, title := BuildStallOnsetSeries(p.ctrl.SnapshotLivePhysics().LiveAero, sweep)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			lbl := "Refresh Sweep"

@@ -68,10 +68,20 @@ type IntentBridge struct {
 	// workerMu serializes off-UI-thread intent runs so the compiled codemode
 	// Registry and reusable aero.IntentRunner are built once per AeroModel
 	// instead of reflecting/allocating schemas on every prompt submit.
-	workerMu      sync.Mutex
-	cachedModel   *gjneural.AeroModel
-	cachedSandbox *intentSandbox
-	cachedRunner  *aero.IntentRunner
+	workerMu          sync.Mutex
+	cachedModel       *gjneural.AeroModel
+	cachedSandbox     *intentSandbox
+	cachedRunner      *aero.IntentRunner
+	cachedBaseKey     intentBaseStateKey
+	cachedBaseState   [intentStateDim]float64
+	cachedBaseValid   bool
+}
+
+type intentBaseStateKey struct {
+	rev  model.RevisionID
+	ptr  *model.AircraftModel
+	mach float64
+	altM float64
 }
 
 var intentBridges sync.Map // map[*Controller]*IntentBridge
@@ -230,10 +240,9 @@ func (b *IntentBridge) SubmitIntent(prompt string) error {
 	if orig == nil {
 		return errors.New("intent bridge: no active aircraft model")
 	}
-	beforeClone, err := orig.Clone()
-	if err != nil {
-		return fmt.Errorf("intent bridge: clone model: %w", err)
-	}
+	// Store.Snapshot returns an immutable snapshot; no eager deep clone needed here.
+	// Mutations in the sandbox lazily copy-on-write beforeModel on first write tool call.
+	beforeClone := orig
 	baseState := b.ctrl.observeIntentStateVector(beforeClone)
 
 	b.mu.Lock()
@@ -473,11 +482,6 @@ func (b *IntentBridge) runIntentWorker(
 		}, nil, err
 	}
 
-	workModel, err := beforeModel.Clone()
-	if err != nil {
-		return nil, nil, fmt.Errorf("clone sandbox model: %w", err)
-	}
-
 	b.workerMu.Lock()
 	defer b.workerMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -528,10 +532,24 @@ func (b *IntentBridge) runIntentWorker(
 		b.ctrl.mu.RUnlock()
 	}
 	if beforeModel != nil && (len(beforeModel.Geometry.Wings) > 0 || len(beforeModel.MassItems) > 0 || len(beforeModel.Propulsion) > 0) {
-		realBase := evaluateIntentModelState(ctx, beforeModel, aeroMach, aeroAltM, 2.0, false)
+		baseKey := intentBaseStateKey{
+			rev:  beforeModel.Revision,
+			ptr:  beforeModel,
+			mach: aeroMach,
+			altM: aeroAltM,
+		}
+		var realBase [intentStateDim]float64
+		if b.cachedBaseValid && b.cachedBaseKey == baseKey {
+			realBase = b.cachedBaseState
+		} else {
+			realBase = evaluateIntentModelState(ctx, beforeModel, aeroMach, aeroAltM, 2.0, false)
+			b.cachedBaseKey = baseKey
+			b.cachedBaseState = realBase
+			b.cachedBaseValid = true
+		}
 		baseState = realBase[:]
 	}
-	b.cachedSandbox.reset(workModel, beforeModel, baseState, aeroMach, aeroAltM)
+	b.cachedSandbox.reset(nil, beforeModel, baseState, aeroMach, aeroAltM)
 
 	opts := codemode.CallOptions{
 		GateChecker: func(_ context.Context, _ string) error {
@@ -546,6 +564,9 @@ func (b *IntentBridge) runIntentWorker(
 	}
 	if card == nil || card.Abstained {
 		return card, nil, nil
+	}
+	if afterModel == nil {
+		afterModel = beforeModel
 	}
 	return card, afterModel, nil
 }

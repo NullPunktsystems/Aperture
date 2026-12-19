@@ -14,9 +14,9 @@ const (
 	fnvOffset64B uint64 = 0x9e3779b97f4a7c15
 	fnvPrime64B  uint64 = 0xbf58476d1ce4e5b9
 
-	previewCompCacheCap      = 256
-	previewCompCacheMaxBytes = 48 << 20
-	previewCompMaxEntryBytes = 24 << 20
+	previewCompCacheCap      = 512
+	previewCompCacheMaxBytes = 160 << 20
+	previewCompMaxEntryBytes = 48 << 20
 )
 
 type compHash128 [2]uint64

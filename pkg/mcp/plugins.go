@@ -97,6 +97,7 @@ func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 		return fmt.Errorf("mcp: register plugin tools: %w", err)
 	}
 
+	s.invalidateToolsListCache()
 	for _, sp := range bridge.Specs() {
 		name := sp.Name
 		if err := s.core.RegisterTool(sp, func(ctx context.Context, rawArgs json.RawMessage) (any, error) {
@@ -106,8 +107,10 @@ func (s *Server) RegisterPluginTools(mgr *userplugin.Manager) error {
 			}
 			return TextResult(res)
 		}); err != nil {
+			s.invalidateToolsListCache()
 			return fmt.Errorf("mcp: register plugin tool %q: %w", name, err)
 		}
 	}
+	s.invalidateToolsListCache()
 	return nil
 }

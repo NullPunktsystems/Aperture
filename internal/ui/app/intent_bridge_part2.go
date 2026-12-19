@@ -153,11 +153,34 @@ func (s *intentSandbox) detachModel() *model.AircraftModel {
 	return m
 }
 
+func (s *intentSandbox) activeModelLocked() *model.AircraftModel {
+	if s.model != nil {
+		return s.model
+	}
+	return s.beforeModel
+}
+
+func (s *intentSandbox) ensureWorkModelLocked() (*model.AircraftModel, error) {
+	if s.model != nil {
+		return s.model, nil
+	}
+	if s.beforeModel == nil {
+		return nil, nil
+	}
+	cp, err := s.beforeModel.Clone()
+	if err != nil {
+		return nil, err
+	}
+	s.model = cp
+	return cp, nil
+}
+
 func (s *intentSandbox) recomputeStateLocked(ctx context.Context, evalStructures bool) {
+	active := s.activeModelLocked()
 	if s.model != nil {
 		_ = s.model.Finalize()
 	}
-	st := evaluateIntentModelState(ctx, s.model, s.mach, s.altM, s.alphaDeg, evalStructures)
+	st := evaluateIntentModelState(ctx, active, s.mach, s.altM, s.alphaDeg, evalStructures)
 	if len(s.state) != intentStateDim {
 		s.state = make([]float64, intentStateDim)
 	}
@@ -283,7 +306,11 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	}, func(ctx context.Context, in wingPlanformIn) (okOut, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.model == nil {
+		m, err := s.ensureWorkModelLocked()
+		if err != nil {
+			return okOut{OK: false}, err
+		}
+		if m == nil {
 			return okOut{OK: false}, nil
 		}
 		arDelta := clampFinite(in.AspectRatioDelta, -2.5, 2.5, 0)
@@ -321,7 +348,11 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	}, func(ctx context.Context, in tailStabIn) (okOut, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.model == nil {
+		m, err := s.ensureWorkModelLocked()
+		if err != nil {
+			return okOut{OK: false}, err
+		}
+		if m == nil {
 			return okOut{OK: false}, nil
 		}
 		cgShift := clampFinite(in.CGShiftM, -0.6, 0.6, 0)
@@ -346,7 +377,11 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	}, func(ctx context.Context, in propSizeIn) (okOut, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.model == nil {
+		m, err := s.ensureWorkModelLocked()
+		if err != nil {
+			return okOut{OK: false}, err
+		}
+		if m == nil {
 			return okOut{OK: false}, nil
 		}
 		bprDelta := clampFinite(in.BypassRatioDelta, -1.5, 2.0, 0)
@@ -371,7 +406,11 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	}, func(ctx context.Context, in sparResizeIn) (okOut, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.model == nil {
+		m, err := s.ensureWorkModelLocked()
+		if err != nil {
+			return okOut{OK: false}, err
+		}
+		if m == nil {
 			return okOut{OK: false}, nil
 		}
 		capDelta := clampFinite(in.SparCapDeltaMM, -2.0, 4.0, 0)
@@ -401,7 +440,11 @@ func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
 	}, func(ctx context.Context, in bayRepackIn) (okOut, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.model == nil {
+		m, err := s.ensureWorkModelLocked()
+		if err != nil {
+			return okOut{OK: false}, err
+		}
+		if m == nil {
 			return okOut{OK: false}, nil
 		}
 		shift := clampFinite(in.AvionicsShiftM, -0.5, 0.5, 0)

@@ -7,8 +7,11 @@ package l1
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero"
@@ -80,12 +83,54 @@ type precomputedPanel struct {
 	cond     float64
 }
 
+type panelCacheEntry struct {
+	key   [32]byte
+	panel *precomputedPanel
+}
+
+var (
+	inviscidPanelCacheMu sync.RWMutex
+	inviscidPanelCache   = make(map[[32]byte]*precomputedPanel, 16)
+	inviscidPanelOrder   [][32]byte
+)
+
+const maxInviscidPanelCache = 64
+
+func airfoilSectionHash(pts []math3d.Vec2) [32]byte {
+	h := sha256.New()
+	var buf [16]byte
+	binary.LittleEndian.PutUint64(buf[0:8], uint64(len(pts)))
+	h.Write(buf[0:8])
+	for _, p := range pts {
+		binary.LittleEndian.PutUint64(buf[0:8], math.Float64bits(p.X))
+		binary.LittleEndian.PutUint64(buf[8:16], math.Float64bits(p.Y))
+		h.Write(buf[:])
+	}
+	var sum [32]byte
+	h.Sum(sum[:0])
+	return sum
+}
+
+var l1WorkPool = sync.Pool{
+	New: func() any {
+		return &[]float64{}
+	},
+}
+
 func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 	if sec == nil || len(sec.Points) < 12 {
 		return nil, errors.New("l1: airfoil section requires at least 12 points")
 	}
 	pts := sec.Points
 	n := len(pts)
+
+	cacheKey := airfoilSectionHash(pts)
+	inviscidPanelCacheMu.RLock()
+	if cached, ok := inviscidPanelCache[cacheKey]; ok {
+		inviscidPanelCacheMu.RUnlock()
+		return cached, nil
+	}
+	inviscidPanelCacheMu.RUnlock()
 	// Ensure we don't duplicate the exact TE point twice with zero-length panel
 	if n > 2 && pts[0].Dist(pts[n-1]) < 1e-12 {
 		// Standard closed TE has pts[0] == pts[n-1]; keep both nodes (n-1 panels),
@@ -240,7 +285,7 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 
 	closedTE := math.Hypot(x[0]-x[n-1], y[0]-y[n-1]) < 1e-10
 	srcVn, srcUt := buildSourceInfluenceMatrices(x, y)
-	return &precomputedPanel{
+	panel := &precomputedPanel{
 		n:        n,
 		x:        x,
 		y:        y,
@@ -254,7 +299,21 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 		gam0:     sol0[:n],
 		gam90:    sol90[:n],
 		cond:     lu.CondEst,
-	}, nil
+	}
+	inviscidPanelCacheMu.Lock()
+	if existing, ok := inviscidPanelCache[cacheKey]; ok {
+		inviscidPanelCacheMu.Unlock()
+		return existing, nil
+	}
+	if len(inviscidPanelOrder) >= maxInviscidPanelCache {
+		evict := inviscidPanelOrder[0]
+		inviscidPanelOrder = inviscidPanelOrder[1:]
+		delete(inviscidPanelCache, evict)
+	}
+	inviscidPanelCache[cacheKey] = panel
+	inviscidPanelOrder = append(inviscidPanelOrder, cacheKey)
+	inviscidPanelCacheMu.Unlock()
+	return panel, nil
 }
 
 // SolvePolar computes a 2D viscous or inviscid airfoil polar over the given alphas [rad].
@@ -289,22 +348,38 @@ func SolvePolar(ctx context.Context, sec *aero.AirfoilSection, mach, re float64,
 	}
 
 	pts := make([]AirfoilPointResult, len(alphas))
-	for idx, alpha := range alphas {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	for _, alpha := range alphas {
 		if math.IsNaN(alpha) || math.IsInf(alpha, 0) {
 			return nil, errors.New("l1: non-finite angle of attack")
 		}
-		pts[idx] = solveSingleAlpha(panel, alpha, mach, re, cfg)
-		if o.Progress != nil {
-			o.Progress(model.ProgressEvent{
-				RunID:     o.RunID,
-				SolverID:  "aero.l1.xfoil",
-				Stage:     "polar",
-				Completed: idx + 1,
-				Total:     len(alphas),
-			})
+	}
+	if o.Progress == nil && len(alphas) >= 4 {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		linalg.ParallelFor(ctx, 0, len(alphas), o.MaxWorkers, func(iStart, iEnd int) {
+			for idx := iStart; idx < iEnd; idx++ {
+				pts[idx] = solveSingleAlpha(panel, alphas[idx], mach, re, cfg)
+			}
+		})
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	} else {
+		for idx, alpha := range alphas {
+			if ctx != nil && ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			pts[idx] = solveSingleAlpha(panel, alpha, mach, re, cfg)
+			if o.Progress != nil {
+				o.Progress(model.ProgressEvent{
+					RunID:     o.RunID,
+					SolverID:  "aero.l1.xfoil",
+					Stage:     "polar",
+					Completed: idx + 1,
+					Total:     len(alphas),
+				})
+			}
 		}
 	}
 
@@ -422,19 +497,38 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 			convTol      = 1.5e-4
 		)
 		m := n + 1
-		rhs := make([]float64, m)
-		sigma := make([]float64, n-1)
-		sigmaNew := make([]float64, n-1)
-		mNode := make([]float64, n)
-		mSmooth := make([]float64, n)
-		vnNeed := make([]float64, n)
-		psiVisc := make([]float64, n)
-		psiPrev := make([]float64, n)
-		vnPV := make([]float64, n)
-		utPV := make([]float64, n)
-		sBuf := make([]float64, n)
-		xBuf := make([]float64, n)
-		uBuf := make([]float64, n)
+		need := m + 2*(n-1) + 10*n
+		bufPtr := l1WorkPool.Get().(*[]float64)
+		slab := *bufPtr
+		if cap(slab) < need {
+			slab = make([]float64, need)
+		} else {
+			slab = slab[:need]
+			clear(slab)
+		}
+		defer func() {
+			*bufPtr = slab
+			l1WorkPool.Put(bufPtr)
+		}()
+		off := 0
+		nextSlice := func(sz int) []float64 {
+			s := slab[off : off+sz]
+			off += sz
+			return s
+		}
+		rhs := nextSlice(m)
+		sigma := nextSlice(n - 1)
+		sigmaNew := nextSlice(n - 1)
+		mNode := nextSlice(n)
+		mSmooth := nextSlice(n)
+		vnNeed := nextSlice(n)
+		psiVisc := nextSlice(n)
+		psiPrev := nextSlice(n)
+		vnPV := nextSlice(n)
+		utPV := nextSlice(n)
+		sBuf := nextSlice(n)
+		xBuf := nextSlice(n)
+		uBuf := nextSlice(n)
 
 		var blUp, blLow surfaceBLResult
 
@@ -684,14 +778,18 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 func buildSourceInfluenceMatrices(x, y []float64) (srcVn, srcUt []float64) {
 	n := len(x)
 	m := n - 1
-	srcVn = make([]float64, n*m)
-	srcUt = make([]float64, n*m)
+	slab := make([]float64, 2*n*m)
+	srcVn = slab[:n*m]
+	srcUt = slab[n*m:]
 	const inv2Pi = 1.0 / (2.0 * math.Pi)
 	const inv4Pi = 1.0 / (4.0 * math.Pi)
 
-	sx := make([]float64, m)
-	sy := make([]float64, m)
-	ds := make([]float64, m)
+	aux := make([]float64, 3*m+2*n)
+	sx := aux[0:m]
+	sy := aux[m : 2*m]
+	ds := aux[2*m : 3*m]
+	tx := aux[3*m : 3*m+n]
+	ty := aux[3*m+n : 3*m+2*n]
 	for j := 0; j < m; j++ {
 		dx := x[j+1] - x[j]
 		dy := y[j+1] - y[j]
@@ -703,8 +801,6 @@ func buildSourceInfluenceMatrices(x, y []float64) (srcVn, srcUt []float64) {
 		}
 	}
 
-	tx := make([]float64, n)
-	ty := make([]float64, n)
 	for i := 0; i < n; i++ {
 		switch i {
 		case 0:
@@ -728,18 +824,21 @@ func buildSourceInfluenceMatrices(x, y []float64) (srcVn, srcUt []float64) {
 		txi, tyi := tx[i], ty[i]
 		rowOff := i * m
 		for j := 0; j < m; j++ {
-			if j == i || j+1 == i || ds[j] < 1e-14 {
+			dsj := ds[j]
+			if j == i || j+1 == i || dsj < 1e-14 {
 				continue
 			}
+			sxj, syj := sx[j], sy[j]
 			rx := xi - x[j]
 			ry := yi - y[j]
-			xp := rx*sx[j] + ry*sy[j]
-			yp := -rx*sy[j] + ry*sx[j]
+			xp := rx*sxj + ry*syj
+			yp := -rx*syj + ry*sxj
 
 			x1 := xp
-			x2 := xp - ds[j]
-			r1sq := x1*x1 + yp*yp
-			r2sq := x2*x2 + yp*yp
+			x2 := xp - dsj
+			yp2 := yp * yp
+			r1sq := x1*x1 + yp2
+			r2sq := x2*x2 + yp2
 			if r1sq < 1e-22 || r2sq < 1e-22 {
 				continue
 			}
@@ -747,10 +846,12 @@ func buildSourceInfluenceMatrices(x, y []float64) (srcVn, srcUt []float64) {
 			uLoc := inv4Pi * math.Log(r1sq/r2sq)
 			var vLoc float64
 			if math.Abs(yp) > 1e-14 {
-				vLoc = inv2Pi * (math.Atan2(x1, yp) - math.Atan2(x2, yp))
+				// Exact identity: atan2(x1, yp) - atan2(x2, yp) == atan2((x1-x2)*yp, x1*x2 + yp^2)
+				// since both angles lie in the same half-plane of yp, halving Atan2 calls.
+				vLoc = inv2Pi * math.Atan2(dsj*yp, x1*x2+yp2)
 			}
-			vx := uLoc*sx[j] - vLoc*sy[j]
-			vy := uLoc*sy[j] + vLoc*sx[j]
+			vx := uLoc*sxj - vLoc*syj
+			vy := uLoc*syj + vLoc*sxj
 			srcVn[rowOff+j] = vx*tyi - vy*txi
 			srcUt[rowOff+j] = vx*txi + vy*tyi
 		}

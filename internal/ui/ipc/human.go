@@ -320,8 +320,7 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	s.ipcMu.Lock()
 	s.ctrl.SetWorkspace(app.WorkspaceModel)
 	s.ctrl.SetActiveDocTab(0)
-	s.ctrl.ShowRCSOverlay = false
-	s.ctrl.Shading = swrast.ShadingMatte
+	s.ctrl.SetShadingState(swrast.ShadingMatte, false, "")
 	s.ctrl.SetActiveGizmoAxis(-1)
 	s.ctrl.SetSelection(0, "", true)
 	s.fitCameraLocked()
@@ -532,18 +531,20 @@ func (s *Server) handleHumanUsabilityAudit(req RPCRequest) RPCResponse {
 	// 6. Shortcuts & X-Ray check (X -> X-Ray, F -> Fit, Esc -> ClearSelection).
 	s.ipcMu.Lock()
 	s.ctrl.SetSelection(1, "", false)
-	s.ctrl.Shading = swrast.ShadingMatte
+	s.ctrl.SetShadingState(swrast.ShadingMatte, false, "")
 	s.ipcMu.Unlock()
 
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
 	s.ipcMu.Lock()
-	xrayEnabled := s.ctrl.Shading == swrast.ShadingXRay
+	modeAfterX, _, _ := s.ctrl.ShadingState()
+	xrayEnabled := modeAfterX == swrast.ShadingXRay
 	s.ipcMu.Unlock()
 	imgXRay, _, _ := s.renderViewportFrame(vp, physW, physH)
 	recordScreenshot(imgXRay, filepath.Join(outDir, "03_xray.png"), "xray")
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "X"}, physW, physH)
 	s.ipcMu.Lock()
-	xrayRestored := s.ctrl.Shading == swrast.ShadingMatte
+	modeRestored, _, _ := s.ctrl.ShadingState()
+	xrayRestored := modeRestored == swrast.ShadingMatte
 	s.ipcMu.Unlock()
 	_, _, _, _ = s.executeHumanAction(vp, humanActionSpec{Action: "key", Key: "F"}, physW, physH)
 	camFit := s.snapshotCamera()

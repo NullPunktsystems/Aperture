@@ -316,8 +316,8 @@ func SupercriticalSC2(code string, nPerSide int) (*Section, error) {
 
 // Biconvex generates a sharp-LE, sharp-TE supersonic circular-arc/parabolic biconvex airfoil.
 func Biconvex(t, camber float64, nPerSide int) (*Section, error) {
-	if t <= 0 || t >= 0.5 {
-		return nil, fmt.Errorf("airfoil: invalid biconvex thickness %g", t)
+	if math.IsNaN(t) || math.IsInf(t, 0) || t <= 0 || t >= 0.5 || math.IsNaN(camber) || math.IsInf(camber, 0) {
+		return nil, fmt.Errorf("airfoil: invalid biconvex thickness %g camber %g", t, camber)
 	}
 	xs := CosineSpacing(nPerSide)
 	upper := make([]math3d.Vec2, len(xs))
@@ -335,7 +335,7 @@ func Biconvex(t, camber float64, nPerSide int) (*Section, error) {
 
 // Diamond generates a supersonic double-wedge (diamond) airfoil with max thickness at xMax.
 func Diamond(t, xMax float64, nPerSide int) (*Section, error) {
-	if t <= 0 || t >= 0.5 || xMax <= 0.05 || xMax >= 0.95 {
+	if math.IsNaN(t) || math.IsInf(t, 0) || t <= 0 || t >= 0.5 || math.IsNaN(xMax) || math.IsInf(xMax, 0) || xMax <= 0.05 || xMax >= 0.95 {
 		return nil, fmt.Errorf("airfoil: invalid diamond params t=%g xMax=%g", t, xMax)
 	}
 	if nPerSide < 5 {

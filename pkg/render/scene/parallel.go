@@ -54,7 +54,7 @@ type compBuildScratch struct {
 	compID  []uint32
 }
 
-const compBuildScratchMaxTris = 128 << 10
+const compBuildScratchMaxTris = 256 << 10
 
 var compBuildScratchPool = sync.Pool{
 	New: func() any {
@@ -242,11 +242,11 @@ func buildPreviewComponentJob(
 	// vertices by (ComponentID, quantized XYZ), so per-component smooth normals
 	// and pole overrides are bit-for-bit identical to running them post-merge.
 	nCorners := mb.TriangleCount() * 3
-	isIdentityNoPole := len(poleRecs) == 0 && len(mb.Indices) == nCorners && len(mb.Positions) == nCorners*3
-	if isIdentityNoPole {
+	isIdentity := len(mb.Indices) == nCorners && len(mb.Positions) == nCorners*3
+	if isIdentity {
 		for j := 0; j < nCorners; j++ {
 			if mb.Indices[j] != uint32(j) {
-				isIdentityNoPole = false
+				isIdentity = false
 				break
 			}
 		}
@@ -254,7 +254,7 @@ func buildPreviewComponentJob(
 
 	var savedNormals []float32
 	var savedIndices []uint32
-	if isIdentityNoPole {
+	if isIdentity && len(poleRecs) == 0 {
 		recalcSmoothNormalsFastSerialNoFlatWithBBox(mb, 0)
 		sc.normals = mb.Normals
 		sc.indices = mb.Indices
@@ -268,8 +268,10 @@ func buildPreviewComponentJob(
 		}
 		savedNormals = make([]float32, len(mb.Normals))
 		copy(savedNormals, mb.Normals)
-		savedIndices = make([]uint32, len(mb.Indices))
-		copy(savedIndices, mb.Indices)
+		if !isIdentity {
+			savedIndices = make([]uint32, len(mb.Indices))
+			copy(savedIndices, mb.Indices)
+		}
 		sc.normals = mb.Normals
 		sc.indices = mb.Indices
 		sc.compID = mb.ComponentID
@@ -382,6 +384,7 @@ func BuildAircraftPreviewMeshWithWorkers(
 	var totalPos, totalIdx, totalTri, totalSmooth int
 	basePanelID := uint32(1)
 	vertOffset := uint32(0)
+	allNormalsFromSmooth := true
 	for i, res := range results {
 		offsets[i] = mergeOffset{
 			posOff:      totalPos,
@@ -392,6 +395,9 @@ func BuildAircraftPreviewMeshWithWorkers(
 			basePanelID: basePanelID,
 		}
 		if nTri := len(res.panelID); nTri > 0 {
+			if res.normals != nil || len(res.positions) != len(res.smoothNormals)*3 {
+				allNormalsFromSmooth = false
+			}
 			totalPos += len(res.positions)
 			totalIdx += nTri * 3
 			totalTri += nTri
@@ -401,11 +407,19 @@ func BuildAircraftPreviewMeshWithWorkers(
 		basePanelID += res.panelCount
 	}
 
+	smoothOut := make([][3]float32, totalSmooth)
+	var normalsOut []float32
+	if allNormalsFromSmooth && totalPos == totalSmooth*3 {
+		normalsOut = smoothNormalsAsFloat32(smoothOut)
+	} else {
+		normalsOut = make([]float32, totalPos)
+	}
+
 	out := &MeshBuffer{
 		RevisionID:    string(m.Revision),
 		Positions:     make([]float32, totalPos),
-		Normals:       make([]float32, totalPos),
-		SmoothNormals: make([][3]float32, totalSmooth),
+		Normals:       normalsOut,
+		SmoothNormals: smoothOut,
 		Indices:       make([]uint32, totalIdx),
 		ComponentID:   make([]uint32, totalTri),
 		PanelID:       make([]uint32, totalTri),
@@ -421,16 +435,25 @@ func BuildAircraftPreviewMeshWithWorkers(
 		off := offsets[i]
 		copy(out.Positions[off.posOff:], res.positions)
 		copy(out.SmoothNormals[off.smOff:], res.smoothNormals)
-		dstNorm := out.Normals[off.posOff : off.posOff+len(res.positions)]
-		if res.normals != nil {
-			copy(dstNorm, res.normals)
-		} else {
-			copy(dstNorm, smoothNormalsAsFloat32(res.smoothNormals))
+		if !allNormalsFromSmooth {
+			dstNorm := out.Normals[off.posOff : off.posOff+len(res.positions)]
+			if res.normals != nil {
+				copy(dstNorm, res.normals)
+			} else {
+				copy(dstNorm, smoothNormalsAsFloat32(res.smoothNormals))
+			}
 		}
 
 		dstComp := out.ComponentID[off.triOff : off.triOff+nTri]
 		cid := res.compID
-		for j := range dstComp {
+		j := 0
+		for ; j+3 < nTri; j += 4 {
+			dstComp[j] = cid
+			dstComp[j+1] = cid
+			dstComp[j+2] = cid
+			dstComp[j+3] = cid
+		}
+		for ; j < nTri; j++ {
 			dstComp[j] = cid
 		}
 
@@ -441,13 +464,21 @@ func BuildAircraftPreviewMeshWithWorkers(
 			if vo == 0 {
 				copy(dstIdx, res.indices)
 			} else {
-				for j, idx := range res.indices {
-					dstIdx[j] = idx + vo
+				for k, idx := range res.indices {
+					dstIdx[k] = idx + vo
 				}
 			}
 		} else {
-			for j := 0; j < nIdx; j++ {
-				dstIdx[j] = vo + uint32(j)
+			k := 0
+			for ; k+3 < nIdx; k += 4 {
+				base := vo + uint32(k)
+				dstIdx[k] = base
+				dstIdx[k+1] = base + 1
+				dstIdx[k+2] = base + 2
+				dstIdx[k+3] = base + 3
+			}
+			for ; k < nIdx; k++ {
+				dstIdx[k] = vo + uint32(k)
 			}
 		}
 

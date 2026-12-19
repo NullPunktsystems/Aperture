@@ -2,21 +2,21 @@ package app
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
+	"math"
+	"sync"
+	"time"
+
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
-	"hash/fnv"
-	"math"
-	"sync"
-	"time"
 )
 
 // Dirty reports whether the active project has unsaved edits relative to the last save or load.
@@ -92,148 +92,6 @@ func (c *Controller) CommitEdit(cmd model.Command) error {
 	c.RefreshLivePhysics(context.Background())
 	_, _ = c.DispatchPluginHook(context.Background(), userplugin.EventOnSolve, nil)
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtySceneAero | DirtyCharts)
-	return nil
-}
-
-// Undo reverts the last committed model or hardware mutation and refreshes live physics.
-func (c *Controller) Undo() error {
-	c.mu.Lock()
-	if n := len(c.undoStack); n > 0 && c.undoStack[n-1].kind == editKindHardware {
-		rec := c.undoStack[n-1]
-		c.undoStack = c.undoStack[:n-1]
-		c.redoStack = append(c.redoStack, rec)
-		c.currentRev = rec.beforeRev
-		c.LiveHardware = rec.hwBefore.Clone()
-		c.setSingleSelectionLocked(0, rec.selBefore)
-		c.mu.Unlock()
-		c.refreshHardwareCoupling(c.Store.Snapshot())
-		return nil
-	}
-	isCombined := len(c.undoStack) > 0 && c.undoStack[len(c.undoStack)-1].kind == editKindCombined
-	hasModelRec := len(c.undoStack) > 0 && (c.undoStack[len(c.undoStack)-1].kind == editKindModel || isCombined)
-	var popped editRecord
-	if hasModelRec {
-		popped = c.undoStack[len(c.undoStack)-1]
-		c.undoStack = c.undoStack[:len(c.undoStack)-1]
-	}
-	c.mu.Unlock()
-
-	cur, err := c.Store.Undo()
-	if err != nil {
-		if hasModelRec {
-			c.mu.Lock()
-			c.undoStack = append(c.undoStack, popped)
-			c.mu.Unlock()
-		}
-		return err
-	}
-	c.mu.Lock()
-	c.previewModel = nil
-	c.previewHardware = nil
-	c.previewBaseScene = nil
-	if hasModelRec {
-		c.redoStack = append(c.redoStack, popped)
-		c.currentRev = popped.beforeRev
-	} else {
-		c.advanceRevLocked()
-	}
-	if isCombined && popped.hwBefore != nil {
-		c.LiveHardware = popped.hwBefore.Clone()
-	}
-	if cur != nil && len(cur.Geometry.Fuselages) > 0 {
-		fIdx := 0
-		if sel := int(c.SelectedComp); sel >= 1 && sel <= len(cur.Geometry.Fuselages) {
-			fIdx = sel - 1
-		}
-		nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
-		if nSta == 0 {
-			c.ActiveStation = 0
-		} else if c.ActiveStation >= nSta {
-			c.ActiveStation = nSta - 1
-		} else if c.ActiveStation < 0 {
-			c.ActiveStation = 0
-		}
-	}
-	c.LiveRig = kinematics.DefaultRigForModel(cur)
-	c.physicsGen.Add(1)
-	c.mu.Unlock()
-	if isCombined {
-		c.updateFastHardwareCoupling(cur)
-	}
-	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
-	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
-	return nil
-}
-
-// Redo reapplies the last undone model or hardware mutation and schedules background physics refresh.
-func (c *Controller) Redo() error {
-	c.mu.Lock()
-	if n := len(c.redoStack); n > 0 && c.redoStack[n-1].kind == editKindHardware {
-		rec := c.redoStack[n-1]
-		c.redoStack = c.redoStack[:n-1]
-		c.undoStack = append(c.undoStack, rec)
-		c.currentRev = rec.afterRev
-		c.LiveHardware = rec.hwAfter.Clone()
-		c.setSingleSelectionLocked(0, rec.selAfter)
-		c.mu.Unlock()
-		c.refreshHardwareCoupling(c.Store.Snapshot())
-		return nil
-	}
-	isCombined := len(c.redoStack) > 0 && c.redoStack[len(c.redoStack)-1].kind == editKindCombined
-	hasModelRec := len(c.redoStack) > 0 && (c.redoStack[len(c.redoStack)-1].kind == editKindModel || isCombined)
-	var popped editRecord
-	if hasModelRec {
-		popped = c.redoStack[len(c.redoStack)-1]
-		c.redoStack = c.redoStack[:len(c.redoStack)-1]
-	}
-	c.mu.Unlock()
-
-	cur, err := c.Store.Redo()
-	if err != nil {
-		if hasModelRec {
-			c.mu.Lock()
-			c.redoStack = append(c.redoStack, popped)
-			c.mu.Unlock()
-		}
-		return err
-	}
-	c.mu.Lock()
-	c.previewModel = nil
-	c.previewHardware = nil
-	c.previewBaseScene = nil
-	if hasModelRec {
-		c.undoStack = append(c.undoStack, popped)
-		c.currentRev = popped.afterRev
-	} else {
-		c.advanceRevLocked()
-	}
-	if isCombined && popped.hwAfter != nil {
-		c.LiveHardware = popped.hwAfter.Clone()
-	}
-	if cur != nil && len(cur.Geometry.Fuselages) > 0 {
-		fIdx := 0
-		if sel := int(c.SelectedComp); sel >= 1 && sel <= len(cur.Geometry.Fuselages) {
-			fIdx = sel - 1
-		}
-		nSta := len(cur.Geometry.Fuselages[fIdx].Sections)
-		if nSta == 0 {
-			c.ActiveStation = 0
-		} else if c.ActiveStation >= nSta {
-			c.ActiveStation = nSta - 1
-		} else if c.ActiveStation < 0 {
-			c.ActiveStation = 0
-		}
-	}
-	c.LiveRig = kinematics.DefaultRigForModel(cur)
-	c.physicsGen.Add(1)
-	c.mu.Unlock()
-	if isCombined {
-		c.updateFastHardwareCoupling(cur)
-	}
-	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
-	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 	return nil
 }
 
@@ -333,43 +191,6 @@ func (c *Controller) InvalidateHardwareCache() {
 	c.mu.Unlock()
 }
 
-func primaryMeshCacheKey(m *model.AircraftModel, defl scene.ControlDeflections, skipComps map[uint32]bool, isPreview bool) (uint64, bool) {
-	if isPreview || m == nil || m.Revision == "" {
-		return 0, false
-	}
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(m.Revision))
-	var fbuf [8]byte
-	writeF64 := func(v float64) {
-		binary.LittleEndian.PutUint64(fbuf[:], math.Float64bits(v))
-		_, _ = h.Write(fbuf[:])
-	}
-	writeF64(defl.FlapDeg)
-	writeF64(defl.SlatDeg)
-	writeF64(defl.AileronDeg)
-	writeF64(defl.ElevatorDeg)
-	writeF64(defl.RudderDeg)
-	writeF64(defl.SpeedbrakeDeg)
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(defl.SelectedControlID))
-	if len(skipComps) > 0 {
-		// Accumulate hidden component IDs order-independently via XOR + sum.
-		var xorAcc, sumAcc uint64
-		for cid, skip := range skipComps {
-			if skip {
-				v := uint64(cid) + 1
-				xorAcc ^= v * 0x9e3779b97f4a7c15
-				sumAcc += v
-			}
-		}
-		binary.LittleEndian.PutUint64(fbuf[:], xorAcc)
-		_, _ = h.Write(fbuf[:])
-		binary.LittleEndian.PutUint64(fbuf[:], sumAcc)
-		_, _ = h.Write(fbuf[:])
-	}
-	return h.Sum64(), true
-}
-
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
@@ -380,6 +201,9 @@ func (c *Controller) RebuildScene() {
 // geomVersion stable when primary/hardware geometry is unchanged so gpuvk can
 // reuse extracted CAD hard edges across pure selection clicks.
 func (c *Controller) rebuildSceneSelectionOnly() {
+	if c.tryFastSelectionSceneUpdate() {
+		return
+	}
 	c.rebuildSceneWithWorkers(0, true)
 }
 
@@ -404,6 +228,10 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 	cachedPrimaryMesh := c.cachedPrimaryMesh
 	cachedPrimaryKey := c.cachedPrimaryKey
 	cachedPrimaryValid := c.cachedPrimaryValid
+	cachedAeroOverlay := c.cachedAeroOverlay
+	cachedAeroMesh := c.cachedAeroMesh
+	cachedAeroKey := c.cachedAeroKey
+	cachedAeroValid := c.cachedAeroValid
 	var ghostCandidate *model.AircraftModel
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -486,9 +314,24 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 	hwKey := hardwareCacheKey(hwLayout, clashSet, skipHW)
 	needHWBuild := !(cachedHWValid && hwKey == cachedHWKey)
 
-	// Reuse cached primary airframe OML mesh when Revision, control deflections, and hidden components are unchanged.
+	// Reuse cached primary airframe OML mesh + moving parts when Revision, control deflections, and hidden components match.
 	primaryKey, canCachePrimary := primaryMeshCacheKey(cur, defl, skipComps, isPreview)
-	needPrimaryBuild := !(canCachePrimary && cachedPrimaryValid && primaryKey == cachedPrimaryKey && cachedPrimaryMesh != nil)
+	var cachedEntry primarySceneCacheEntry
+	var haveCachedEntry bool
+	if canCachePrimary {
+		if cachedPrimaryValid && primaryKey == cachedPrimaryKey && cachedPrimaryMesh != nil {
+			cachedEntry.mesh = cachedPrimaryMesh
+			haveCachedEntry = true
+		}
+		c.mu.RLock()
+		if e, ok := c.lookupPrimarySceneCacheLocked(primaryKey); ok {
+			cachedEntry = e
+			haveCachedEntry = true
+		}
+		c.mu.RUnlock()
+	}
+	needPrimaryBuild := !(canCachePrimary && haveCachedEntry && cachedEntry.mesh != nil)
+	needMovingBuild := !(canCachePrimary && haveCachedEntry && cachedEntry.moving != nil)
 
 	var (
 		meshBuf      *scene.MeshBuffer
@@ -503,14 +346,27 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 		if needPrimaryBuild {
 			meshBuf = scene.BuildAircraftPreviewMeshWithWorkers(cur, defl, skipComps, workers)
 		} else {
-			meshBuf = cachedPrimaryMesh
+			meshBuf = cachedEntry.mesh
 		}
 		if !(isPreview && (shading == swrast.ShadingMatte || shading == swrast.ShadingPathTrace)) {
 			if showRCS {
 				overlay = c.buildSceneRCSOverlay(meshBuf)
 			}
 			if overlay == nil {
-				overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+				aeroKey := aeroOverlayCacheKey(cur, aeroSt)
+				if !isPreview && cachedAeroValid && cachedAeroMesh == meshBuf && cachedAeroKey == aeroKey && cachedAeroOverlay != nil {
+					overlay = cachedAeroOverlay
+				} else {
+					overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+					if !isPreview && meshBuf != nil {
+						c.mu.Lock()
+						c.cachedAeroOverlay = overlay
+						c.cachedAeroMesh = meshBuf
+						c.cachedAeroKey = aeroKey
+						c.cachedAeroValid = true
+						c.mu.Unlock()
+					}
+				}
 			}
 		}
 	}
@@ -520,7 +376,11 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 		if ghostCandidate != nil {
 			ghost = scene.BuildAircraftPreviewMeshWithWorkers(ghostCandidate, scene.ControlDeflections{}, nil, 1)
 		}
-		movingMeshes = c.buildMovingPartSceneMeshes(cur)
+		if needMovingBuild {
+			movingMeshes = c.buildMovingPartSceneMeshes(cur)
+		} else {
+			movingMeshes = cachedEntry.moving
+		}
 		if needHWBuild {
 			hwMeshes = buildHardwareSceneMeshesWithSkipWorkers(hwLayout, clashSet, skipHW, 1)
 		} else {
@@ -531,11 +391,15 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 		}
 	} else {
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			movingMeshes = c.buildMovingPartSceneMeshes(cur)
-		}()
+		if needMovingBuild {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				movingMeshes = c.buildMovingPartSceneMeshes(cur)
+			}()
+		} else {
+			movingMeshes = cachedEntry.moving
+		}
 		if needHWBuild {
 			wg.Add(1)
 			go func() {
@@ -563,17 +427,27 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 		wg.Wait()
 	}
 
-	if needHWBuild || (canCachePrimary && needPrimaryBuild && meshBuf != nil) {
+	if needHWBuild || (canCachePrimary && (needPrimaryBuild || needMovingBuild) && meshBuf != nil) {
 		c.mu.Lock()
 		if needHWBuild {
 			c.cachedHWParts = hwMeshes
 			c.cachedHWKey = hwKey
 			c.cachedHWValid = true
 		}
-		if canCachePrimary && needPrimaryBuild && meshBuf != nil {
-			c.cachedPrimaryMesh = meshBuf
-			c.cachedPrimaryKey = primaryKey
-			c.cachedPrimaryValid = true
+		if canCachePrimary && (needPrimaryBuild || needMovingBuild) && meshBuf != nil {
+			mv := movingMeshes
+			if mv == nil {
+				mv = []scene.MovingPartMesh{}
+			}
+			c.storePrimarySceneCacheLocked(primaryKey, primarySceneCacheEntry{
+				mesh:   meshBuf,
+				moving: mv,
+			})
+			if needPrimaryBuild {
+				c.cachedPrimaryRev = cur.Revision
+				c.cachedSelectedControlID = selectedControlID
+				c.cachedCompCenters = nil
+			}
 		}
 		c.mu.Unlock()
 	}
@@ -848,58 +722,6 @@ func (c *Controller) ResolveCompIDByHardwareID(hwID string) uint32 {
 	return cid
 }
 
-func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool) uint64 {
-	h := fnv.New64a()
-	var buf [8]byte
-	writeU64 := func(v uint64) {
-		binary.LittleEndian.PutUint64(buf[:], v)
-		_, _ = h.Write(buf[:])
-	}
-	writeStr := func(s string) {
-		writeU64(uint64(len(s)))
-		_, _ = h.Write([]byte(s))
-	}
-	writeBool := func(b bool) {
-		if b {
-			_, _ = h.Write([]byte{1})
-			return
-		}
-		_, _ = h.Write([]byte{0})
-	}
-
-	if layout == nil {
-		writeBool(false)
-		return h.Sum64()
-	}
-	writeBool(true)
-	writeU64(math.Float64bits(layout.FuelFraction))
-	writeU64(uint64(len(layout.Items)))
-	for _, it := range layout.Items {
-		writeStr(it.ID)
-		writeStr(it.CatalogID)
-		writeStr(string(it.Category))
-		writeStr(string(it.Mount))
-		writeBool(it.Symmetric)
-		writeU64(math.Float64bits(it.PositionCAD.X))
-		writeU64(math.Float64bits(it.PositionCAD.Y))
-		writeU64(math.Float64bits(it.PositionCAD.Z))
-		writeU64(math.Float64bits(it.RotationDeg.X))
-		writeU64(math.Float64bits(it.RotationDeg.Y))
-		writeU64(math.Float64bits(it.RotationDeg.Z))
-		writeU64(math.Float64bits(it.LengthM))
-		writeU64(math.Float64bits(it.WidthM))
-		writeU64(math.Float64bits(it.HeightM))
-		writeU64(math.Float64bits(it.FuelCapacityKg))
-		writeU64(math.Float64bits(it.FuelFraction))
-		writeU64(math.Float64bits(it.CaptureAreaM2))
-		writeU64(math.Float64bits(it.DuctBendDeg))
-		writeBool(clashSet != nil && clashSet[it.ID])
-		writeBool(skipHW != nil && skipHW[it.ID])
-		writeStr(scene.GetCustomHardwareMeshOverride(it.ID))
-	}
-	return h.Sum64()
-}
-
 // ProposeDiff queues an AI/MCP diff for ghost-preview approval (or commits if AutoApproveMCP).
 func (c *Controller) ProposeDiff(id, rationale, deltaNote string, cmd model.Command) (*Proposal, error) {
 	cur := c.Store.Snapshot()
@@ -936,4 +758,69 @@ func (c *Controller) ProposeDiff(id, rationale, deltaNote string, cmd model.Comm
 	c.RebuildScene()
 	c.MarkDirty(DirtyMCP)
 	return prop, nil
+}
+
+// LiveHWMassCG returns LiveHWMass.TotalMassKg and LiveHWMass.CG under lock with zero allocations.
+func (c *Controller) LiveHWMassCG() (float64, math3d.Vec3) {
+	if c == nil {
+		return 0, math3d.Vec3{}
+	}
+	c.mu.RLock()
+	m, cg := c.LiveHWMass.TotalMassKg, c.LiveHWMass.CG
+	c.mu.RUnlock()
+	return m, cg
+}
+
+// ShadingState returns the current shading mode, RCS overlay flag, and colormap under lock.
+func (c *Controller) ShadingState() (mode swrast.ShadingMode, showRCS bool, colormap string) {
+	if c == nil {
+		return swrast.ShadingMatte, false, ""
+	}
+	c.mu.RLock()
+	mode, showRCS, colormap = c.Shading, c.ShowRCSOverlay, c.Colormap
+	c.mu.RUnlock()
+	return mode, showRCS, colormap
+}
+
+// SetShadingState updates Shading, ShowRCSOverlay, and optionally Colormap under lock.
+func (c *Controller) SetShadingState(mode swrast.ShadingMode, showRCS bool, colormap string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = showRCS
+	c.Shading = mode
+	if colormap != "" {
+		c.Colormap = colormap
+	}
+	c.mu.Unlock()
+}
+
+// SetViewportAndShadingState updates ViewportShading, Shading, and ShowRCSOverlay under lock.
+func (c *Controller) SetViewportAndShadingState(vp gpuvk.ViewportShadingMode, mode swrast.ShadingMode, showRCS bool) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = showRCS
+	c.ViewportShading = vp
+	c.Shading = mode
+	c.mu.Unlock()
+}
+
+// ToggleShadingMode toggles between target and ShadingMatte (clearing ShowRCSOverlay) under lock.
+func (c *Controller) ToggleShadingMode(target swrast.ShadingMode) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	c.ShowRCSOverlay = false
+	if c.Shading == target {
+		c.Shading = swrast.ShadingMatte
+	} else {
+		c.Shading = target
+	}
+	active := c.Shading == target
+	c.mu.Unlock()
+	return active
 }

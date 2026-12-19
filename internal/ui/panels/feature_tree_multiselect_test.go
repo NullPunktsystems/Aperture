@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/io/key"
+	"github.com/NullPunktsystems/santokki/io/key"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"

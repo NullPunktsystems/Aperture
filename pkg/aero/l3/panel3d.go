@@ -51,7 +51,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	if pm == nil || len(pm.Faces) == 0 {
 		return nil, errors.New("l3: empty PanelMesh")
 	}
-	for _, v := range []float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.Re, cfg.GMRESTol} {
+	for _, v := range [5]float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.Re, cfg.GMRESTol} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, errors.New("l3: non-finite aerodynamic input parameter")
 		}
@@ -81,8 +81,11 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		Z: math.Sin(cfg.Alpha) * math.Cos(cfg.Beta),
 	}
 
+	wb := l3BufPool.Get().(*l3WorkBuf)
+	defer l3BufPool.Put(wb)
+
 	// Precompute panel SoA (centroids, normals, Gauss quadrature points) and known sources sigma_j = -V_inf . n_j.
-	soa, sigma := buildPanelSoA(pm, vInf)
+	soa, sigma := buildPanelSoA(pm, vInf, wb)
 	wakes := precomputeWakeEdges(pm, vInf)
 
 	// Solve C * mu = rhs:
@@ -95,13 +98,13 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 
 	var symPlan *l3SymPlan
 	if !cfg.UseGMRES && n <= 1200 && (math.Abs(cfg.Beta) < 1e-12 || len(wakes) == 0) {
-		symPlan = detectL3YSymmetry(pm, &soa, wakes)
+		symPlan = detectL3YSymmetry(pm, &soa, wakes, wb)
 	}
 
 	if symPlan != nil {
 		isPureSym := math.Abs(cfg.Beta) < 1e-12
 		var serr error
-		mu, condEst, serr = solveL3Sym(ctx, &soa, sigma, wakes, symPlan, isPureSym, o.MaxWorkers)
+		mu, condEst, serr = solveL3Sym(ctx, &soa, sigma, wakes, symPlan, isPureSym, o.MaxWorkers, wb)
 		if serr != nil {
 			return nil, serr
 		}
@@ -181,7 +184,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	}
 
 	// Build 1-ring face adjacency in CSR format for weighted least-squares surface gradient grad_s(mu)
-	adj := buildFaceAdjacencyCSR(pm)
+	adj := buildFaceAdjacencyCSR(pm, wb)
 
 	mach := cfg.Mach
 	if mach < 0 {

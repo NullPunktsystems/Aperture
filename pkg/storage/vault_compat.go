@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/vault"
 )
 
@@ -208,7 +208,7 @@ func MarshalProjectBundle(proj *ProjectBundle) ([]byte, error) {
 		bundle.SavedAt = time.Now().UTC()
 	}
 
-	return json.Marshal(&bundle)
+	return fastjson.Marshal(&bundle)
 }
 
 const maxProjectBundleBytes = 64 << 20 // 64 MiB safety cap (CWE-770)
@@ -222,7 +222,7 @@ func UnmarshalProjectBundle(raw []byte) (*ProjectBundle, error) {
 		return nil, fmt.Errorf("storage: project bundle size %d exceeds %d byte limit", len(raw), maxProjectBundleBytes)
 	}
 	var bundle ProjectBundle
-	if err := json.Unmarshal(raw, &bundle); err != nil {
+	if err := fastjson.Unmarshal(raw, &bundle); err != nil {
 		return nil, fmt.Errorf("storage: parse project bundle: %w", err)
 	}
 	if bundle.Schema != "" && bundle.Schema != SchemaProjectBundle {

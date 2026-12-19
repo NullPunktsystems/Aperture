@@ -1,9 +1,9 @@
 package main
 
 import (
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/layout"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
 )

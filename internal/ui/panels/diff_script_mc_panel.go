@@ -5,18 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
-
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
+	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/flight/montecarlo"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -24,16 +18,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/script"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-)
-
-const (
-	dsmcTabDiff   = 0
-	dsmcTabScript = 1
-	dsmcTabMC     = 2
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/engpanels"
 )
 
 var dsmcTabLabels = []string{"Revision Diff", "Batch Script", "Monte Carlo"}
@@ -54,30 +39,14 @@ sweep cruise_mach from 0.15 to 0.55 step 0.10 {
 }
 `
 
-// DiffPanelSnapshot holds a thread-safe view of the Revision Diff & Ghost state (#152).
-type DiffPanelSnapshot struct {
-	BaselineLabel string
-	HasBaseline   bool
-	ShowGhost     bool
-	Running       bool
-	Report        *diff.DiffReport
-	LastError     string
-	StatusMsg     string
-	StatusTone    components.Tone
-}
+// DiffPanelSnapshot aliases Gongjang-core's revision diff snapshot.
+type DiffPanelSnapshot = engpanels.DiffPanelSnapshot
 
-// BatchScriptSnapshot holds a thread-safe view of the Batch Scripting Console (#153).
-type BatchScriptSnapshot struct {
-	Source          string
-	Timeout         time.Duration
-	Running         bool
-	Result          *script.ExecutionResult
-	LastError       string
-	StatusMsg       string
-	StatusTone      components.Tone
-	LastExportPath  string
-	LastExportBytes []byte
-}
+// BatchScriptSnapshot aliases Gongjang-core's batch script snapshot.
+type BatchScriptSnapshot = engpanels.BatchScriptSnapshot
+
+// MonteCarloSnapshot aliases Gongjang-core's Monte Carlo snapshot.
+type MonteCarloSnapshot = engpanels.MonteCarloSnapshot
 
 // MonteCarloUIParams configures interactive Monte Carlo dispersion inputs (#154).
 type MonteCarloUIParams struct {
@@ -90,255 +59,136 @@ type MonteCarloUIParams struct {
 	WindGustSigmaMPS float64
 }
 
-// MonteCarloSnapshot holds a thread-safe view of the Monte Carlo CEP95 studio (#154).
-type MonteCarloSnapshot struct {
-	Params     MonteCarloUIParams
-	Running    bool
-	Report     *montecarlo.Report
-	LastError  string
-	StatusMsg  string
-	StatusTone components.Tone
-}
-
-// DiffScriptMCPanel provides the unified Wave 5 studio for:
-//   - Tab 0: Side-by-Side .aperture Revision Diff & 3D Ghost Overlay (#152)
-//   - Tab 1: Offline Batch Scripting Console with timeout guard & evalgate export (#153)
-//   - Tab 2: Seeded Monte Carlo Dispersion / CEP95 Studio (#154)
+// DiffScriptMCPanel adapts Gongjang-core/pkg/ui/engpanels.AnalysisPanel to Aperture's
+// AircraftModel revision diff, 3D ghost overlay, batch script engine, and Monte Carlo evaluator.
 type DiffScriptMCPanel struct {
-	ctrl   *app.Controller
-	inited bool
+	*engpanels.AnalysisPanel
+	ctrl *app.Controller
 
-	// Stage 2 viewport wiring hook: called when ghost overlay toggle or diff baseline changes.
-	OnSceneDirty func()
-
-	// Injectable file dialog hooks and export dir for deterministic headless testing.
-	ExportDir  string
-	OpenFileFn func(title, filterName, pattern string) (string, error)
-	SaveFileFn func(title, defaultName, filterName, pattern string) (string, error)
-
-	mu sync.RWMutex
-
-	// Tab selector
-	activeTab int
-	tabClicks [3]widget.Clickable
-
-	// --- Tab 0: Revision Diff (#152) ---
-	diffList        widget.List
-	baselineModel   *model.AircraftModel
-	baselineHW      *hardware.HardwareLayout
-	baselineLabel   string
-	showGhost       bool
-	diffRunning     bool
-	diffReport      *diff.DiffReport
-	diffErr         string
-	diffStatus      string
-	diffStatusTone  components.Tone
-	diffCancel      context.CancelFunc
-	btnLoadBaseline widget.Clickable
-	btnCapBaseline  widget.Clickable
-	btnRunDiff      widget.Clickable
-	togGhost        widget.Clickable
-	diffKPIOpen     bool
-	diffPartsOpen   bool
-	diffKPIHdrClk   widget.Clickable
-	diffPartsHdrClk widget.Clickable
-
-	// --- Tab 1: Batch Scripting Console (#153) ---
-	scriptList         widget.List
-	scriptEd           widget.Editor
-	scriptSrc          string
-	scriptTimeout      time.Duration
-	scriptRunning      bool
-	scriptResult       *script.ExecutionResult
-	scriptErr          string
-	scriptStatus       string
-	scriptStatusTone   components.Tone
-	scriptExportPath   string
-	scriptExportBytes  []byte
-	scriptCancel       context.CancelFunc
-	slScriptTimeout    widget.Float
-	btnRunScript       widget.Clickable
-	btnCancelScript    widget.Clickable
-	btnPresetAlpha     widget.Clickable
-	btnPresetMach      widget.Clickable
-	btnExportScriptCSV widget.Clickable
-	btnExportScriptJSN widget.Clickable
-	scriptTableOpen    bool
-	scriptTableHdrClk  widget.Clickable
-
-	// --- Tab 2: Monte Carlo CEP95 (#154) ---
-	mcList        widget.List
-	mcParams      MonteCarloUIParams
-	mcRunning     bool
-	mcReport      *montecarlo.Report
-	mcErr         string
-	mcStatus      string
-	mcStatusTone  components.Tone
-	mcCancel      context.CancelFunc
-	mcSeedEd      widget.Editor
-	slMCSamples   widget.Float
-	slMCMass      widget.Float
-	slMCCG        widget.Float
-	slMCInc       widget.Float
-	slMCThrust    widget.Float
-	slMCWind      widget.Float
-	btnRunMC      widget.Clickable
-	btnCancelMC   widget.Clickable
-	mcChartMode   int // 0 = 2D CEP95 dispersion, 1 = convergence
-	mcChartClicks [2]widget.Clickable
-	mcChartState  charts.State
-	mcTolOpen     bool
-	mcStatsOpen   bool
-	mcTolHdrClk   widget.Clickable
-	mcStatsHdrClk widget.Clickable
+	domainMu      sync.RWMutex
+	baselineModel *model.AircraftModel
+	baselineHW    *hardware.HardwareLayout
+	lastDiffRep   *diff.DiffReport
+	lastScriptRes *script.ExecutionResult
 }
 
 // NewDiffScriptMCPanel constructs the Revision Diff, Batch Scripting, and Monte Carlo panel.
 func NewDiffScriptMCPanel(ctrl *app.Controller) *DiffScriptMCPanel {
-	p := &DiffScriptMCPanel{
-		ctrl:            ctrl,
-		diffKPIOpen:     true,
-		diffPartsOpen:   true,
-		scriptTableOpen: true,
-		mcTolOpen:       true,
-		mcStatsOpen:     true,
-	}
-	p.ensureInit()
+	p := &DiffScriptMCPanel{ctrl: ctrl}
+	p.AnalysisPanel = engpanels.NewAnalysisPanel(engpanels.AnalysisHooks{
+		BaselineFileLabel:  "Load Baseline (.aperture)...",
+		BaselineFileFilter: "Aperture Revision (*.aperture *.json)",
+		BaselineFileGlob:   "*.aperture;*.json",
+		ScriptPlaceholder:  "Enter Aperture batch script...",
+		ScriptPresets: []engpanels.ScriptPreset{
+			{Label: "Alpha Sweep Preset", Source: defaultBatchScriptAlphaSweep},
+			{Label: "Mach Sweep Preset", Source: defaultBatchScriptMachSweep},
+		},
+		OpenFileFn: pickOpenFile,
+		SaveFileFn: pickSaveFile,
+		CheckExportAllowed: func() error {
+			return evalgate.CheckFeature(evalgate.FeatureAeroReport)
+		},
+		NotifyLicense: func(cat, msg string) {
+			if ctrl != nil {
+				ctrl.NotifyLicenseRequired(cat, msg)
+			}
+		},
+		OnMarkDirty: func() {
+			if ctrl != nil {
+				ctrl.MarkDirty(app.DirtyLayout | app.DirtyCharts | app.DirtySceneGeom)
+			}
+		},
+		Log: func(cat, format string, args ...any) {
+			if ctrl != nil {
+				ctrl.LogConsole(cat, format, args...)
+			}
+		},
+		PushToast: func(sev appbase.ToastSeverity, msg string, dur time.Duration) {
+			if ctrl != nil {
+				ctrl.PushToast(sev, msg, dur)
+			}
+		},
+		CaptureBaseline: p.captureBaselineHook,
+		LoadBaselineBytes: func(label string, raw []byte) (string, error) {
+			if storage.IsEncryptedVault(raw) {
+				return "", errors.New("diff: baseline file is passphrase-encrypted; export or unlock an unencrypted .aperture snapshot first")
+			}
+			ac, hw, err := diff.ParseSnapshotJSON(raw)
+			if err != nil {
+				return "", err
+			}
+			if ctrl != nil {
+				ctrl.SetDiffBaselineModel(ac)
+			}
+			if strings.TrimSpace(label) == "" {
+				label = fmt.Sprintf("Baseline (%s)", shortRevID(ac.Revision))
+			}
+			p.domainMu.Lock()
+			p.baselineModel = ac
+			p.baselineHW = hw
+			p.domainMu.Unlock()
+			return label, nil
+		},
+		CompareBaseline: p.compareBaselineHook,
+		RunScript:       p.runScriptHook,
+		BuildMonteCarloRun: func(ctx context.Context, params engpanels.MonteCarloUIParams) (montecarlo.Config, montecarlo.EvalFunc, error) {
+			if ctrl == nil {
+				return montecarlo.Config{}, nil, errors.New("montecarlo: nil controller")
+			}
+			m, hw := ctrl.ModelAndHardwareSnapshot()
+			if m == nil {
+				return montecarlo.Config{}, nil, errors.New("montecarlo: no active aircraft model")
+			}
+			evalFn, err := montecarlo.NewAircraftDispersionEvaluator(ctx, m, montecarlo.AircraftEvalConfig{
+				CruiseAltM:  300.0,
+				CruiseTAS:   35.0,
+				FlightTimeS: 60.0,
+				Hardware:    hw,
+			})
+			if err != nil {
+				return montecarlo.Config{}, nil, err
+			}
+			mcCfg := montecarlo.Config{
+				Seed:            params.Seed,
+				NumSamples:      params.NumSamples,
+				Workers:         4,
+				DispersionAxisX: "Downrange (m)",
+				DispersionAxisY: "Crossrange (m)",
+				Distributions: []montecarlo.ParamDist{
+					{Name: montecarlo.ParamStructuralMassDeltaKg, Kind: montecarlo.DistNormalTrunc3Sigma, Mean: 0, Sigma: params.MassSigmaKg},
+					{Name: montecarlo.ParamXCGShiftM, Kind: montecarlo.DistUniform, Min: -params.CGShiftMaxM, Max: params.CGShiftMaxM},
+					{Name: montecarlo.ParamWingIncidenceErrDeg, Kind: montecarlo.DistNormalTrunc3Sigma, Mean: 0, Sigma: params.AngleErrDeg},
+					{Name: montecarlo.ParamThrustTolPct, Kind: montecarlo.DistNormalTrunc3Sigma, Mean: 0, Sigma: params.ForceTolPct},
+					{Name: montecarlo.ParamWindGustNorthMPS, Kind: montecarlo.DistNormalTrunc3Sigma, Mean: 0, Sigma: params.EnvSigmaUnit},
+					{Name: montecarlo.ParamWindGustEastMPS, Kind: montecarlo.DistNormalTrunc3Sigma, Mean: 0, Sigma: params.EnvSigmaUnit},
+				},
+			}
+			return mcCfg, evalFn, nil
+		},
+		MCConvergenceKey: "downrange_m",
+		MCMetrics: []engpanels.MonteCarloMetricSpec{
+			{Key: "downrange_m", Label: "Downrange", Unit: "m"},
+			{Key: "crossrange_m", Label: "Crossrange", Unit: "m"},
+			{Key: "static_margin_pct", Label: "Static Margin", Unit: "%"},
+			{Key: "ld", Label: "Cruise L/D", Unit: ""},
+			{Key: "trim_alpha_deg", Label: "Trim Alpha", Unit: "deg"},
+		},
+	})
 	return p
 }
 
-// ID implements dock.Panel.
-func (p *DiffScriptMCPanel) ID() dock.PanelID { return "diff_script_mc" }
-
-// Title implements dock.Panel.
-func (p *DiffScriptMCPanel) Title() string { return "Diff, Script & Monte Carlo" }
-
-func (p *DiffScriptMCPanel) ensureInit() {
-	if p.inited {
-		return
-	}
-	p.diffList.Axis = layout.Vertical
-	p.scriptList.Axis = layout.Vertical
-	p.mcList.Axis = layout.Vertical
-
-	p.scriptEd.SingleLine = false
-	p.scriptSrc = defaultBatchScriptAlphaSweep
-	p.scriptEd.SetText(p.scriptSrc)
-	p.scriptTimeout = 5 * time.Second
-
-	p.mcParams = MonteCarloUIParams{
-		NumSamples:       64,
-		Seed:             20260501,
-		MassSigmaKg:      1.5,
-		CGShiftMaxM:      0.025,
-		IncidenceErrDeg:  0.35,
-		ThrustTolPct:     3.0,
-		WindGustSigmaMPS: 3.0,
-	}
-	p.mcSeedEd.SingleLine = true
-	p.mcSeedEd.SetText(fmt.Sprintf("%d", p.mcParams.Seed))
-
-	p.inited = true
-}
-
-// ActiveTab returns the active studio tab index (0=Diff, 1=Script, 2=MonteCarlo).
-func (p *DiffScriptMCPanel) ActiveTab() int {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.activeTab
-}
-
-// SetActiveTab switches the active studio tab (0=Diff, 1=Script, 2=MonteCarlo).
-func (p *DiffScriptMCPanel) SetActiveTab(idx int) {
-	if idx < 0 || idx >= len(dsmcTabLabels) {
-		return
-	}
-	p.mu.Lock()
-	p.activeTab = idx
-	p.mu.Unlock()
-}
-
-// GhostOverlayEnabled reports whether the 3D revision ghost overlay toggle is active.
-func (p *DiffScriptMCPanel) GhostOverlayEnabled() bool {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return p.showGhost
-}
-
-// SetGhostOverlayEnabled toggles the 3D revision ghost overlay and notifies OnSceneDirty.
-func (p *DiffScriptMCPanel) SetGhostOverlayEnabled(on bool) {
-	p.mu.Lock()
-	changed := p.showGhost != on
-	p.showGhost = on
-	cb := p.OnSceneDirty
-	p.mu.Unlock()
-	if changed && cb != nil {
-		cb()
-	}
-	if changed && p.ctrl != nil {
-		p.ctrl.MarkDirty(app.DirtySceneGeom | app.DirtyLayout)
-	}
-}
-
-// GhostModel returns a clone of the loaded baseline AircraftModel when the 3D ghost
-// overlay is enabled (or nil when disabled or no baseline is loaded).
-// Exported for Stage 2 W8-1 viewport wiring.
-func (p *DiffScriptMCPanel) GhostModel() *model.AircraftModel {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if !p.showGhost || p.baselineModel == nil {
-		return nil
-	}
-	cp, err := p.baselineModel.Clone()
-	if err != nil {
-		return nil
-	}
-	return cp
-}
-
-// GhostOverlayMesh returns the computed 3D diff.GhostOverlay descriptor when the ghost
-// overlay is enabled and a diff report exists (or nil otherwise).
-// Exported for Stage 2 W8-1 viewport wiring.
-func (p *DiffScriptMCPanel) GhostOverlayMesh() *diff.GhostOverlay {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	if !p.showGhost || p.diffReport == nil {
-		return nil
-	}
-	cp := p.diffReport.Ghost
-	return &cp
-}
-
-// DiffSnapshot returns a thread-safe snapshot of Tab 0 (Revision Diff) state.
-func (p *DiffScriptMCPanel) DiffSnapshot() DiffPanelSnapshot {
-	p.ensureInit()
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	return DiffPanelSnapshot{
-		BaselineLabel: p.baselineLabel,
-		HasBaseline:   p.baselineModel != nil,
-		ShowGhost:     p.showGhost,
-		Running:       p.diffRunning,
-		Report:        p.diffReport,
-		LastError:     p.diffErr,
-		StatusMsg:     p.diffStatus,
-		StatusTone:    p.diffStatusTone,
-	}
-}
-
-// CaptureCurrentAsBaseline stores a clone of the active aircraft model as the diff baseline.
-func (p *DiffScriptMCPanel) CaptureCurrentAsBaseline() error {
-	p.ensureInit()
+func (p *DiffScriptMCPanel) captureBaselineHook() (string, error) {
 	if p.ctrl == nil {
-		return errors.New("diff: nil controller")
+		return "", errors.New("diff: nil controller")
 	}
 	m, hw := p.ctrl.ModelAndHardwareSnapshot()
 	if m == nil {
-		return errors.New("diff: no active aircraft model")
+		return "", errors.New("diff: no active aircraft model")
 	}
 	cp, err := m.Clone()
 	if err != nil {
-		return err
+		return "", err
 	}
 	var hwCopy *hardware.HardwareLayout
 	if hw != nil {
@@ -347,89 +197,14 @@ func (p *DiffScriptMCPanel) CaptureCurrentAsBaseline() error {
 		hwCopy = &c
 	}
 	p.ctrl.SetDiffBaselineModel(cp)
-	label := fmt.Sprintf("Captured (%s)", shortRevID(cp.Revision))
-	p.mu.Lock()
+	p.domainMu.Lock()
 	p.baselineModel = cp
 	p.baselineHW = hwCopy
-	p.baselineLabel = label
-	p.diffErr = ""
-	p.diffStatus = "Captured current revision as baseline"
-	p.diffStatusTone = components.ToneNominal
-	cb := p.OnSceneDirty
-	showGhost := p.showGhost
-	p.mu.Unlock()
-	if showGhost && cb != nil {
-		cb()
-	}
-	return nil
+	p.domainMu.Unlock()
+	return fmt.Sprintf("Captured (%s)", shortRevID(cp.Revision)), nil
 }
 
-// LoadBaselineBytes parses raw .aperture ProjectBundle or AircraftModel JSON as the diff baseline.
-func (p *DiffScriptMCPanel) LoadBaselineBytes(label string, raw []byte) error {
-	p.ensureInit()
-	if storage.IsEncryptedVault(raw) {
-		err := errors.New("diff: baseline file is passphrase-encrypted; export or unlock an unencrypted .aperture snapshot first")
-		p.setDiffError(err)
-		return err
-	}
-	ac, hw, err := diff.ParseSnapshotJSON(raw)
-	if err != nil {
-		p.setDiffError(err)
-		return err
-	}
-	if p.ctrl != nil {
-		p.ctrl.SetDiffBaselineModel(ac)
-	}
-	if strings.TrimSpace(label) == "" {
-		label = fmt.Sprintf("Baseline (%s)", shortRevID(ac.Revision))
-	}
-	p.mu.Lock()
-	p.baselineModel = ac
-	p.baselineHW = hw
-	p.baselineLabel = label
-	p.diffErr = ""
-	p.diffStatus = fmt.Sprintf("Loaded baseline %s", label)
-	p.diffStatusTone = components.ToneNominal
-	cb := p.OnSceneDirty
-	showGhost := p.showGhost
-	p.mu.Unlock()
-	if showGhost && cb != nil {
-		cb()
-	}
-	return nil
-}
-
-// LoadBaselineFile reads a .aperture or .json file from disk and sets it as the diff baseline.
-func (p *DiffScriptMCPanel) LoadBaselineFile(path string) error {
-	clean := filepath.Clean(strings.TrimSpace(path))
-	if clean == "" || clean == "." {
-		return errors.New("diff: empty baseline path")
-	}
-	raw, err := os.ReadFile(clean)
-	if err != nil {
-		p.setDiffError(err)
-		return err
-	}
-	return p.LoadBaselineBytes(filepath.Base(clean), raw)
-}
-
-func (p *DiffScriptMCPanel) setDiffError(err error) {
-	if err == nil {
-		return
-	}
-	p.mu.Lock()
-	p.diffErr = err.Error()
-	p.diffStatus = err.Error()
-	p.diffStatusTone = components.ToneCritical
-	p.mu.Unlock()
-}
-
-// CompareAgainstBaselineSync runs diff.CompareModels synchronously against the loaded baseline.
-func (p *DiffScriptMCPanel) CompareAgainstBaselineSync(ctx context.Context) (*diff.DiffReport, error) {
-	p.ensureInit()
-	if ctx == nil {
-		ctx = context.Background()
-	}
+func (p *DiffScriptMCPanel) compareBaselineHook(ctx context.Context) (*engpanels.DiffReportSummary, error) {
 	if p.ctrl == nil {
 		return nil, errors.New("diff: nil controller")
 	}
@@ -437,257 +212,170 @@ func (p *DiffScriptMCPanel) CompareAgainstBaselineSync(ctx context.Context) (*di
 	if cur == nil {
 		return nil, errors.New("diff: no active aircraft model")
 	}
-	p.mu.RLock()
-	base := p.baselineModel
-	baseHW := p.baselineHW
-	p.mu.RUnlock()
+	p.domainMu.RLock()
+	base, baseHW := p.baselineModel, p.baselineHW
+	p.domainMu.RUnlock()
 	if base == nil {
-		base = cur
-		baseHW = curHW
+		base, baseHW = cur, curHW
 	}
-
-	rep, err := diff.CompareModels(ctx, base, cur, diff.Options{
-		HardwareA: baseHW,
-		HardwareB: curHW,
-	})
+	rep, err := diff.CompareModels(ctx, base, cur, diff.Options{HardwareA: baseHW, HardwareB: curHW})
 	if err != nil {
-		p.setDiffError(err)
 		return nil, err
 	}
+	p.domainMu.Lock()
+	p.lastDiffRep = rep
+	p.domainMu.Unlock()
 
-	p.mu.Lock()
-	p.diffReport = rep
-	p.diffErr = ""
-	p.diffStatus = fmt.Sprintf("Diff complete: +%d / -%d / ~%d components", rep.AddedCount, rep.RemovedCount, rep.ModifiedCnt)
-	p.diffStatusTone = components.ToneNominal
-	cb := p.OnSceneDirty
-	showGhost := p.showGhost
-	p.mu.Unlock()
-
-	if showGhost && cb != nil {
-		cb()
+	d := rep.Deltas
+	kpis := []engpanels.DiffKPIRow{
+		{Label: "dMass (kg)", Value: fmt.Sprintf("%+.2f kg  (%.2f -> %.2f)", d.DMassKg, rep.Baseline.MassKg, rep.Candidate.MassKg)},
+		{Label: "dX_CG (m)", Value: fmt.Sprintf("%+.4f m  (%.3f -> %.3f)", d.DXCGM, rep.Baseline.XCGM, rep.Candidate.XCGM)},
+		{Label: "dStatic Margin", Value: fmt.Sprintf("%+.2f%% MAC  (%.1f%% -> %.1f%%)", d.DStaticMarginPct, rep.Baseline.StaticMarginPct, rep.Candidate.StaticMarginPct)},
+		{Label: "d(L/D)", Value: fmt.Sprintf("%+.2f  (%.2f -> %.2f)", d.DLD, rep.Baseline.LD, rep.Candidate.LD)},
+		{Label: "dCL / dCD", Value: fmt.Sprintf("%+.4f / %+.5f", d.DCL, d.DCD)},
+		{Label: "dWetted Area", Value: fmt.Sprintf("%+.3f m^2  (max disp %.1f mm)", d.DWettedAreaM2, rep.Ghost.MaxVertexDisplacementM*1000.0)},
 	}
-	p.ctrl.MarkDirty(app.DirtyLayout | app.DirtyCharts)
-	return rep, nil
+	comps := make([]engpanels.DiffComponentRow, len(rep.Components))
+	for i, c := range rep.Components {
+		summary := fmt.Sprintf("[%s] %s (%d params)", strings.ToUpper(string(c.Kind)), c.Category, len(c.Params))
+		if len(c.Params) > 0 {
+			p0 := c.Params[0]
+			if p0.Delta != nil && !math.IsNaN(*p0.Delta) {
+				summary = fmt.Sprintf("[%s] %s: %s %+.4g %s", strings.ToUpper(string(c.Kind)), c.Category, p0.Param, *p0.Delta, p0.Unit)
+			} else {
+				summary = fmt.Sprintf("[%s] %s: %s (%s -> %s)", strings.ToUpper(string(c.Kind)), c.Category, p0.Param, p0.Before, p0.After)
+			}
+		}
+		comps[i] = engpanels.DiffComponentRow{ID: c.ID, Summary: summary}
+	}
+	return &engpanels.DiffReportSummary{
+		AddedCount:    rep.AddedCount,
+		RemovedCount:  rep.RemovedCount,
+		ModifiedCount: rep.ModifiedCnt,
+		KPIs:          kpis,
+		Components:    comps,
+	}, nil
 }
 
-// CompareAgainstBaselineAsync executes the revision diff off the UI thread.
-func (p *DiffScriptMCPanel) CompareAgainstBaselineAsync(onDone func(*diff.DiffReport, error)) {
-	p.ensureInit()
-	p.mu.Lock()
-	if p.diffCancel != nil {
-		p.diffCancel()
+func (p *DiffScriptMCPanel) runScriptHook(ctx context.Context, src string, timeout time.Duration) (*engpanels.ScriptResultSummary, error) {
+	if p.ctrl == nil {
+		return nil, errors.New("script: nil controller")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	p.diffCancel = cancel
-	p.diffRunning = true
-	p.diffErr = ""
-	p.diffStatus = "Computing revision diff..."
-	p.diffStatusTone = components.ToneAccent
-	p.mu.Unlock()
+	m, hw := p.ctrl.ModelAndHardwareSnapshot()
+	if m == nil {
+		return nil, errors.New("script: no active aircraft model")
+	}
+	res, err := script.Execute(ctx, src, m, script.Options{Timeout: timeout, Hardware: hw})
+	if err != nil {
+		return nil, err
+	}
+	p.domainMu.Lock()
+	p.lastScriptRes = res
+	p.domainMu.Unlock()
 
-	go func() {
-		defer cancel()
-		rep, err := p.CompareAgainstBaselineSync(ctx)
-		p.mu.Lock()
-		p.diffRunning = false
-		p.mu.Unlock()
+	csvStr, _ := res.FormatCSV()
+	jsonRaw, _ := res.FormatJSON()
+	rows := make([]engpanels.ScriptRow, len(res.Rows))
+	for i, r := range res.Rows {
+		rows[i] = engpanels.ScriptRow{Index: r.Index, Values: r.Values, AssertionsPassed: r.AssertionsPassed}
+	}
+	asserts := make([]engpanels.ScriptAssertion, len(res.Assertions))
+	for i, a := range res.Assertions {
+		asserts[i] = engpanels.ScriptAssertion{
+			Line: a.Line, Expression: a.Expression, Operator: a.Operator,
+			Actual: a.Actual, Bound: a.Bound, Passed: a.Passed,
+		}
+	}
+	return &engpanels.ScriptResultSummary{
+		Columns:             res.Columns,
+		Rows:                rows,
+		Assertions:          asserts,
+		StepsExecuted:       res.StepsExecuted,
+		AllAssertionsPassed: res.AllAssertionsPassed,
+		CSVData:             csvStr,
+		JSONData:            jsonRaw,
+	}, nil
+}
+
+// GhostModel returns a clone of the loaded baseline AircraftModel when the 3D ghost overlay is enabled.
+func (p *DiffScriptMCPanel) GhostModel() *model.AircraftModel {
+	if !p.GhostOverlayEnabled() {
+		return nil
+	}
+	p.domainMu.RLock()
+	base := p.baselineModel
+	p.domainMu.RUnlock()
+	if base == nil {
+		return nil
+	}
+	cp, err := base.Clone()
+	if err != nil {
+		return nil
+	}
+	return cp
+}
+
+// GhostOverlayMesh returns the computed 3D diff.GhostOverlay descriptor when enabled.
+func (p *DiffScriptMCPanel) GhostOverlayMesh() *diff.GhostOverlay {
+	if !p.GhostOverlayEnabled() {
+		return nil
+	}
+	p.domainMu.RLock()
+	rep := p.lastDiffRep
+	p.domainMu.RUnlock()
+	if rep == nil {
+		return nil
+	}
+	cp := rep.Ghost
+	return &cp
+}
+
+// CompareAgainstBaselineSync runs diff.CompareModels synchronously and returns Aperture's DiffReport.
+func (p *DiffScriptMCPanel) CompareAgainstBaselineSync(ctx context.Context) (*diff.DiffReport, error) {
+	if _, err := p.AnalysisPanel.CompareAgainstBaselineSync(ctx); err != nil {
+		return nil, err
+	}
+	p.domainMu.RLock()
+	defer p.domainMu.RUnlock()
+	return p.lastDiffRep, nil
+}
+
+// RunScriptAsync runs the batch script off the UI thread and delivers Aperture's ExecutionResult.
+func (p *DiffScriptMCPanel) RunScriptAsync(onDone func(*script.ExecutionResult, error)) {
+	p.AnalysisPanel.RunScriptAsync(func(_ *engpanels.ScriptResultSummary, err error) {
+		p.domainMu.RLock()
+		res := p.lastScriptRes
+		p.domainMu.RUnlock()
 		if onDone != nil {
-			onDone(rep, err)
+			onDone(res, err)
 		}
-	}()
+	})
 }
 
-func (p *DiffScriptMCPanel) pickAndLoadBaselineAsync() {
-	openFn := p.OpenFileFn
-	if openFn == nil {
-		openFn = pickOpenFile
+// MCConfig returns the current Monte Carlo dispersion configuration.
+func (p *DiffScriptMCPanel) MCConfig() MonteCarloUIParams {
+	c := p.AnalysisPanel.MCConfig()
+	return MonteCarloUIParams{
+		NumSamples:       c.NumSamples,
+		Seed:             c.Seed,
+		MassSigmaKg:      c.MassSigmaKg,
+		CGShiftMaxM:      c.CGShiftMaxM,
+		IncidenceErrDeg:  c.AngleErrDeg,
+		ThrustTolPct:     c.ForceTolPct,
+		WindGustSigmaMPS: c.EnvSigmaUnit,
 	}
-	go func() {
-		chosen, err := openFn("Select Baseline Revision (.aperture / .json)", "Aperture Revision (*.aperture *.json)", "*.aperture;*.json")
-		if err != nil {
-			if !errors.Is(err, filedialog.ErrCanceled) {
-				p.setDiffError(err)
-			}
-			return
-		}
-		if strings.TrimSpace(chosen) == "" {
-			return
-		}
-		if err := p.LoadBaselineFile(chosen); err != nil {
-			return
-		}
-		p.CompareAgainstBaselineAsync(func(rep *diff.DiffReport, dErr error) {
-			if dErr == nil && rep != nil && p.ctrl != nil {
-				p.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Loaded baseline %s", filepath.Base(chosen)), 3*time.Second)
-			}
-		})
-	}()
 }
 
-// Layout renders the unified Wave 5 studio panel with 3 tabs.
-func (p *DiffScriptMCPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	p.ensureInit()
-	tab := p.ActiveTab()
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Revision Diff, Batch Script & Monte Carlo", func(gtx layout.Context) layout.Dimensions {
-				return components.Badge(gtx, th, dsmcTabLabels[tab], components.ToneAccent)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.SegmentedControl(
-					gtx, th,
-					dsmcTabLabels,
-					tab,
-					p.tabClicks[:],
-					components.SegmentedOpts{FullWidth: true, HeightDp: unit.Dp(26)},
-					func(idx int) {
-						p.SetActiveTab(idx)
-					},
-				)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			switch tab {
-			case dsmcTabScript:
-				return p.layoutScriptTab(gtx, th)
-			case dsmcTabMC:
-				return p.layoutMonteCarloTab(gtx, th)
-			default:
-				return p.layoutDiffTab(gtx, th)
-			}
-		}),
-	)
-}
-
-func (p *DiffScriptMCPanel) layoutDiffTab(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	snap := p.DiffSnapshot()
-	var rows []layout.Widget
-
-	rows = append(rows,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(0.40, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.btnLoadBaseline, "Load Baseline (.aperture)...", components.ButtonPrimary, components.ButtonCompact, false, func() {
-							p.pickAndLoadBaselineAsync()
-						})
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Flexed(0.32, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.btnCapBaseline, "Capture Current", components.ButtonSecondary, components.ButtonCompact, false, func() {
-							_ = p.CaptureCurrentAsBaseline()
-						})
-					}),
-					layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
-					layout.Flexed(0.28, func(gtx layout.Context) layout.Dimensions {
-						lbl := "Compare"
-						if snap.Running {
-							lbl = "Running..."
-						}
-						return components.Button(gtx, th, &p.btnRunDiff, lbl, components.ButtonSecondary, components.ButtonCompact, snap.Running, func() {
-							p.CompareAgainstBaselineAsync(nil)
-						})
-					}),
-				)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			baseName := "None loaded"
-			if snap.HasBaseline {
-				baseName = snap.BaselineLabel
-			}
-			return components.PropRowText(gtx, th, "Baseline Revision", baseName, false)
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowToggle(gtx, th, "3D Ghost Overlay", snap.ShowGhost, false, &p.togGhost, func() {
-				p.SetGhostOverlayEnabled(!snap.ShowGhost)
-			})
-		},
-	)
-
-	if snap.StatusMsg != "" {
-		msg := snap.StatusMsg
-		tone := snap.StatusTone
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return components.Badge(gtx, th, msg, tone)
-			})
-		})
-	}
-
-	if snap.Report != nil {
-		rep := snap.Report
-		d := rep.Deltas
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return components.CategoryHeader(gtx, th, &p.diffKPIHdrClk, "Engineering Delta KPIs (#152)", p.diffKPIOpen, func() {
-				p.diffKPIOpen = !p.diffKPIOpen
-			})
-		})
-		if p.diffKPIOpen {
-			rows = append(rows,
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "dMass (kg)",
-						fmt.Sprintf("%+.2f kg  (%.2f -> %.2f)", d.DMassKg, rep.Baseline.MassKg, rep.Candidate.MassKg), false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "dX_CG (m)",
-						fmt.Sprintf("%+.4f m  (%.3f -> %.3f)", d.DXCGM, rep.Baseline.XCGM, rep.Candidate.XCGM), false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "dStatic Margin",
-						fmt.Sprintf("%+.2f%% MAC  (%.1f%% -> %.1f%%)", d.DStaticMarginPct, rep.Baseline.StaticMarginPct, rep.Candidate.StaticMarginPct), false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "d(L/D)",
-						fmt.Sprintf("%+.2f  (%.2f -> %.2f)", d.DLD, rep.Baseline.LD, rep.Candidate.LD), false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "dCL / dCD",
-						fmt.Sprintf("%+.4f / %+.5f", d.DCL, d.DCD), false)
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "dWetted Area",
-						fmt.Sprintf("%+.3f m^2  (max disp %.1f mm)", d.DWettedAreaM2, rep.Ghost.MaxVertexDisplacementM*1000.0), false)
-				},
-			)
-		}
-
-		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			return components.CategoryHeader(gtx, th, &p.diffPartsHdrClk,
-				fmt.Sprintf("Component Changes (%d)", len(rep.Components)), p.diffPartsOpen, func() {
-					p.diffPartsOpen = !p.diffPartsOpen
-				})
-		})
-		if p.diffPartsOpen {
-			if len(rep.Components) == 0 {
-				rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-					return components.PropRowText(gtx, th, "Changes", "Revisions are structurally identical", false)
-				})
-			}
-			for _, ch := range rep.Components {
-				c := ch
-				rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-					summary := fmt.Sprintf("[%s] %s (%d params)", strings.ToUpper(string(c.Kind)), c.Category, len(c.Params))
-					if len(c.Params) > 0 {
-						p0 := c.Params[0]
-						if p0.Delta != nil && !math.IsNaN(*p0.Delta) {
-							summary = fmt.Sprintf("[%s] %s: %s %+.4g %s", strings.ToUpper(string(c.Kind)), c.Category, p0.Param, *p0.Delta, p0.Unit)
-						} else {
-							summary = fmt.Sprintf("[%s] %s: %s (%s -> %s)", strings.ToUpper(string(c.Kind)), c.Category, p0.Param, p0.Before, p0.After)
-						}
-					}
-					return components.PropRowText(gtx, th, c.ID, summary, false)
-				})
-			}
-		}
-	}
-
-	return panelScrollList(gtx, th, &p.diffList, len(rows), func(gtx layout.Context, idx int) layout.Dimensions {
-		return rows[idx](gtx)
+// SetMCConfig updates the interactive Monte Carlo dispersion parameters.
+func (p *DiffScriptMCPanel) SetMCConfig(cfg MonteCarloUIParams) {
+	p.AnalysisPanel.SetMCConfig(engpanels.MonteCarloUIParams{
+		NumSamples:   cfg.NumSamples,
+		Seed:         cfg.Seed,
+		MassSigmaKg:  cfg.MassSigmaKg,
+		CGShiftMaxM:  cfg.CGShiftMaxM,
+		AngleErrDeg:  cfg.IncidenceErrDeg,
+		ForceTolPct:  cfg.ThrustTolPct,
+		EnvSigmaUnit: cfg.WindGustSigmaMPS,
 	})
 }
 

@@ -113,15 +113,15 @@ func (p *TutorialsPanel) commitModel(m *model.AircraftModel, refreshPhysics bool
 	return nil
 }
 
-func buildWalkthroughScenarios() []WalkthroughScenario {
+func buildWalkthroughScenarios(p *TutorialsPanel) []WalkthroughScenario {
 	return []WalkthroughScenario{
-		buildUAV2MScenario(),
-		buildFlyingWingScenario(),
-		buildSoundingRocketScenario(),
+		buildUAV2MScenario(p),
+		buildFlyingWingScenario(p),
+		buildSoundingRocketScenario(p),
 	}
 }
 
-func buildUAV2MScenario() WalkthroughScenario {
+func buildUAV2MScenario(p *TutorialsPanel) WalkthroughScenario {
 	return WalkthroughScenario{
 		ID:      WalkthroughUAV2M,
 		Title:   "2 m UAV",
@@ -134,7 +134,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.CanvasInitialized && s.WingCount == 0 && s.FuselageCount == 0
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m := kinematics.NewBlankAircraft("Explorer-2M UAV", "uav")
 					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
@@ -147,7 +147,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasMainWing && s.MainWingSpanM >= 1.6 && s.MainWingSpanM <= 2.5 && s.MainWingHasAirfoil
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Explorer-2M UAV", "uav")
 					if err != nil {
 						return err
@@ -176,7 +176,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasMainWing && s.FuselageCount >= 1 && s.HasHorizontalTail && s.HasVerticalTail
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Explorer-2M UAV", "uav")
 					if err != nil {
 						return err
@@ -236,7 +236,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasElectricPropulsor && s.HasBatteryPack
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Explorer-2M UAV", "uav")
 					if err != nil {
 						return err
@@ -270,7 +270,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.AeroConverged && s.CLAlpha > 0 && s.StaticMarginPct >= 5.0 && s.StaticMarginPct <= 45.0
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					if p.ctrl != nil {
 						p.ctrl.SetAeroAltM(150.0)
 						p.ctrl.SetAeroMach(0.06)
@@ -293,7 +293,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.ExportVerified
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Explorer-2M UAV", "uav")
 					if err != nil {
 						return err
@@ -316,7 +316,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 	}
 }
 
-func buildFlyingWingScenario() WalkthroughScenario {
+func buildFlyingWingScenario(p *TutorialsPanel) WalkthroughScenario {
 	return WalkthroughScenario{
 		ID:      WalkthroughFlyingWing,
 		Title:   "Flying Wing",
@@ -329,7 +329,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.CanvasInitialized && s.WingCount == 0 && s.FuselageCount == 0
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m := kinematics.NewBlankAircraft("Tailless-180 Flying Wing", "flying_wing")
 					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
@@ -342,7 +342,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasMainWing && !s.HasHorizontalTail && s.MainWingSweepDeg >= 15.0 && s.MainWingWashoutDeg >= 1.5 && s.MainWingHasReflex
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Tailless-180 Flying Wing", "flying_wing")
 					if err != nil {
 						return err
@@ -390,7 +390,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasElevons && s.HasBatteryPack
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("Tailless-180 Flying Wing", "flying_wing")
 					if err != nil {
 						return err
@@ -436,7 +436,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.AeroConverged && s.StaticMarginPct >= 3.0 && (s.TrimConverged || s.Cm0 >= -0.05)
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					if p.ctrl != nil {
 						p.ctrl.SetAeroAltM(200.0)
 						p.ctrl.SetAeroMach(0.07)
@@ -457,7 +457,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 	}
 }
 
-func buildSoundingRocketScenario() WalkthroughScenario {
+func buildSoundingRocketScenario(p *TutorialsPanel) WalkthroughScenario {
 	return WalkthroughScenario{
 		ID:      WalkthroughSoundingRocket,
 		Title:   "4-Fin Sounding Rocket",
@@ -470,7 +470,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.CanvasInitialized && s.WingCount == 0 && s.FuselageCount == 0
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m := kinematics.NewBlankAircraft("SoundingRocket-4Fin", "rocket")
 					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
@@ -483,7 +483,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasNosecone && s.HasBodyTube && s.FuselageCount >= 2
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("SoundingRocket-4Fin", "rocket")
 					if err != nil {
 						return err
@@ -516,7 +516,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.RadialFinCount == 4
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("SoundingRocket-4Fin", "rocket")
 					if err != nil {
 						return err
@@ -544,7 +544,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.HasRocketMotor && s.MassItemCount >= 1
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					m, err := p.currentOrBlankModel("SoundingRocket-4Fin", "rocket")
 					if err != nil {
 						return err
@@ -569,7 +569,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				Predicate: func(s ModelSnapshot) bool {
 					return s.RocketMode && s.BarrowmanCalibersWet >= 1.5
 				},
-				Apply: func(p *TutorialsPanel) error {
+				Apply: func() error {
 					if p.ctrl != nil {
 						p.ctrl.SetAeroAltM(200.0)
 						p.ctrl.SetAeroMach(0.45)

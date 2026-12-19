@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"math"
 
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -84,8 +84,8 @@ func (p *PLMRequirementsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 	rep := evaluateLivePLM(p.ctrl)
 
 	minMoS := 1.25
-	if p.ctrl.LiveStruct != nil {
-		minMoS = p.ctrl.LiveStruct.Sizing.MinOverallMoS
+	if liveStruct := p.ctrl.SnapshotLivePhysics().LiveStruct; liveStruct != nil {
+		minMoS = liveStruct.Sizing.MinOverallMoS
 	}
 	bvrDelta := 0.0
 	if d, ok := p.ctrl.RadarBVRDeltaKm(); ok {

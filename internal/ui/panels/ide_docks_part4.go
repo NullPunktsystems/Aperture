@@ -2,11 +2,11 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -628,15 +628,6 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 	}
 
 	return "—", 0, false, nil, nil, nil
-}
-
-func formatNACA4Code(camberPct, thickPct float64) string {
-	return FormatNACA4CodeWithPos(camberPct, 40.0, thickPct)
-}
-
-func parseNACA4Params(af model.AirfoilSpec) (thickPct, camberPct float64) {
-	t, c, _ := ParseNACA4ParamsFull(af)
-	return t, c
 }
 
 func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {

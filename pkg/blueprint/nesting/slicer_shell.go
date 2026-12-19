@@ -11,27 +11,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
-// BaffleMode selects the internal stiffening architecture of a 3D-printable thin-wall shell.
-type BaffleMode string
-
-const (
-	// BaffleDiagonalLattice generates front/rear spar shear webs plus diagonal
-	// Warren-truss internal shear-web baffles sweeping across Z layers.
-	BaffleDiagonalLattice BaffleMode = "DIAGONAL_LATTICE"
-	// BaffleSparShearWebs generates straight front and rear spar shear-web walls.
-	BaffleSparShearWebs BaffleMode = "SPAR_SHEAR_WEBS"
-	// BaffleVaseSingleWall generates continuous thin-wall pleats optimized for LW-PLA foaming printers.
-	BaffleVaseSingleWall BaffleMode = "VASE_SINGLE_WALL"
-)
-
-// TriangleMM represents one oriented 3D mesh triangle in millimeters.
-type TriangleMM struct {
-	N math3d.Vec3 `json:"n"`
-	A math3d.Vec3 `json:"a"`
-	B math3d.Vec3 `json:"b"`
-	C math3d.Vec3 `json:"c"`
-}
-
 // ShellLoftStation defines one cross-sectional station of a lofted airframe component
 // at print-bed height ZMM in millimeters.
 type ShellLoftStation struct {
@@ -60,37 +39,6 @@ type ShellSlicerSpec struct {
 	PinClearanceMM     float64            `json:"pin_clearance_mm"`   // Radial slip-fit clearance (mm, e.g. 0.15)
 	LayersPerSection   int                `json:"layers_per_section"` // Z tessellation subdivisions per split piece
 	ZeroEachSectionBed bool               `json:"zero_each_section_bed"`
-}
-
-// AlignmentFeatureReport documents a generated male alignment pin or female socket on a split plane.
-type AlignmentFeatureReport struct {
-	Role       string      `json:"role"` // "MALE_KEYED_PIN" | "FEMALE_KEYED_SOCKET"
-	CenterMM   math3d.Vec3 `json:"center_mm"`
-	RadiusMM   float64     `json:"radius_mm"`
-	DepthOrHMM float64     `json:"depth_or_h_mm"`
-}
-
-// MeshValidationReport summarizes manifoldness and geometric integrity checks on a triangle mesh.
-type MeshValidationReport struct {
-	TriangleCount    int     `json:"triangle_count"`
-	UniqueVertices   int     `json:"unique_vertices"`
-	BoundaryEdges    int     `json:"boundary_edges"`
-	NonManifoldEdges int     `json:"non_manifold_edges"`
-	SignedVolumeMM3  float64 `json:"signed_volume_mm3"`
-	Watertight       bool    `json:"watertight"`
-}
-
-// ShellSectionMesh represents one print-bed-sized watertight airframe shell piece.
-type ShellSectionMesh struct {
-	Index       int                      `json:"index"`
-	Name        string                   `json:"name"`
-	ZMinMM      float64                  `json:"z_min_mm"`
-	ZMaxMM      float64                  `json:"z_max_mm"`
-	HeightMM    float64                  `json:"height_mm"`
-	BaffleCount int                      `json:"baffle_count"`
-	Pins        []AlignmentFeatureReport `json:"pins,omitempty"`
-	Triangles   []TriangleMM             `json:"triangles"`
-	Validation  MeshValidationReport     `json:"validation"`
 }
 
 // ShellLoftFromWing converts a model.WingSpec into a millimeter ShellLoftSpec along span Z.
@@ -145,17 +93,6 @@ func ShellLoftFromFuselage(f model.FuselageSpec) []ShellLoftStation {
 	return out
 }
 
-// Fixed chordwise index grid (S = 36) guaranteeing 1-to-1 vertex topology across
-// thin-wall outer skins, hollow internal cells, diagonal lattice shear webs, and alignment bosses.
-const (
-	shellGridS = 36
-)
-
-type webBand struct {
-	sL, sR  int
-	hasBoss bool
-}
-
 type sampledStation struct {
 	zMM   float64
 	chord float64
@@ -165,14 +102,6 @@ type sampledStation struct {
 	twist float64
 	isEll bool
 	af    *airfoil.Section
-}
-
-type layerGrid struct {
-	zMM      float64
-	upperOut [shellGridS + 1]math3d.Vec3
-	lowerOut [shellGridS + 1]math3d.Vec3
-	upperIn  [shellGridS + 1]math3d.Vec3
-	lowerIn  [shellGridS + 1]math3d.Vec3
 }
 
 // GeneratePrintableShellSections slices a lofted wing, fin, or fuselage outer
@@ -309,16 +238,16 @@ func layoutInternalWebs(mode BaffleMode) (webs []webBand, cells [][2]int) {
 	switch mode {
 	case BaffleSparShearWebs:
 		webs = []webBand{
-			{sL: 9, sR: 12, hasBoss: true},  // Front spar shear web + pin pad [10..11]
-			{sL: 24, sR: 27, hasBoss: true}, // Rear spar shear web + pin pad [25..26]
+			{SL: 9, SR: 12, HasBoss: true},  // Front spar shear web + pin pad [10..11]
+			{SL: 24, SR: 27, HasBoss: true}, // Rear spar shear web + pin pad [25..26]
 		}
 		cells = [][2]int{{2, 9}, {12, 24}, {27, 33}}
 	default:
 		// BaffleDiagonalLattice & BaffleVaseSingleWall: front spar + diagonal truss baffle + rear spar.
 		webs = []webBand{
-			{sL: 9, sR: 12, hasBoss: true},   // Front spar web + pin pad [10..11]
-			{sL: 17, sR: 19, hasBoss: false}, // Diagonal Warren-truss shear-web baffle
-			{sL: 25, sR: 28, hasBoss: true},  // Rear spar web + pin pad [26..27]
+			{SL: 9, SR: 12, HasBoss: true},   // Front spar web + pin pad [10..11]
+			{SL: 17, SR: 19, HasBoss: false}, // Diagonal Warren-truss shear-web baffle
+			{SL: 25, SR: 28, HasBoss: true},  // Rear spar web + pin pad [26..27]
 		}
 		cells = [][2]int{{2, 9}, {12, 17}, {19, 25}, {28, 33}}
 	}
@@ -460,7 +389,7 @@ func buildLayerGrid(st sampledStation, zOut, wallMM, webMM, diagShift float64, m
 	}
 
 	var lg layerGrid
-	lg.zMM = zOut
+	lg.ZMM = zOut
 	minCavityGap := math.Max(0.45, 0.5*wallMM)
 
 	for s := 0; s <= shellGridS; s++ {
@@ -469,10 +398,10 @@ func buildLayerGrid(st sampledStation, zOut, wallMM, webMM, diagShift float64, m
 		if s == 0 || s == shellGridS {
 			yMid := 0.5 * (yUp + yLo)
 			p := xform(xc, yMid)
-			lg.upperOut[s] = p
-			lg.lowerOut[s] = p
-			lg.upperIn[s] = p
-			lg.lowerIn[s] = p
+			lg.UpperOut[s] = p
+			lg.LowerOut[s] = p
+			lg.UpperIn[s] = p
+			lg.LowerIn[s] = p
 			continue
 		}
 
@@ -494,10 +423,10 @@ func buildLayerGrid(st sampledStation, zOut, wallMM, webMM, diagShift float64, m
 			yLoIn = mid - half
 		}
 
-		lg.upperOut[s] = xform(xc, yUp)
-		lg.lowerOut[s] = xform(xc, yLo)
-		lg.upperIn[s] = xform(xc, yUpIn)
-		lg.lowerIn[s] = xform(xc, yLoIn)
+		lg.UpperOut[s] = xform(xc, yUp)
+		lg.LowerOut[s] = xform(xc, yLo)
+		lg.UpperIn[s] = xform(xc, yUpIn)
+		lg.LowerIn[s] = xform(xc, yLoIn)
 	}
 	return lg
 }

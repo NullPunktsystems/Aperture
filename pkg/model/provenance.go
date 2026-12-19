@@ -7,7 +7,11 @@ import (
 	"encoding/json"
 	"math"
 	"sort"
+	"strconv"
+	"sync"
 	"time"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 // ProvenanceHash uniquely identifies a deterministic solver execution.
@@ -73,10 +77,14 @@ type ProgressEvent struct {
 	Elapsed      time.Duration `json:"elapsed"`
 }
 
+var canonicalBufPool = sync.Pool{
+	New: func() any { return bytes.NewBuffer(make([]byte, 0, 512)) },
+}
+
 // CanonicalJSON serializes any Go value to deterministic compact JSON with sorted
 // object keys and normalized -0.0 -> 0.0 numbers (RFC 8785 compatible subset).
 func CanonicalJSON(v any) ([]byte, error) {
-	raw, err := json.Marshal(v)
+	raw, err := fastjson.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -86,11 +94,38 @@ func CanonicalJSON(v any) ([]byte, error) {
 	if err := dec.Decode(&generic); err != nil {
 		return nil, err
 	}
-	var buf bytes.Buffer
-	if err := writeCanonical(&buf, generic); err != nil {
+	buf := canonicalBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	if err := writeCanonical(buf, generic); err != nil {
+		if buf.Cap() <= 64<<10 {
+			canonicalBufPool.Put(buf)
+		}
 		return nil, err
 	}
-	return buf.Bytes(), nil
+	out := make([]byte, buf.Len())
+	copy(out, buf.Bytes())
+	if buf.Cap() <= 64<<10 {
+		canonicalBufPool.Put(buf)
+	}
+	return out, nil
+}
+
+func writeCanonicalString(buf *bytes.Buffer, s string) error {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			b, err := json.Marshal(s)
+			if err != nil {
+				return err
+			}
+			buf.Write(b)
+			return nil
+		}
+	}
+	buf.WriteByte('"')
+	buf.WriteString(s)
+	buf.WriteByte('"')
+	return nil
 }
 
 func writeCanonical(buf *bytes.Buffer, v any) error {
@@ -104,11 +139,7 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			buf.WriteString("false")
 		}
 	case string:
-		b, err := json.Marshal(x)
-		if err != nil {
-			return err
-		}
-		buf.Write(b)
+		return writeCanonicalString(buf, x)
 	case json.Number:
 		f, err := x.Float64()
 		if err != nil {
@@ -123,11 +154,16 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			buf.WriteString(x.String())
 			return nil
 		}
-		b, err := json.Marshal(f)
-		if err != nil {
-			return err
+		var numBuf [32]byte
+		if abs := math.Abs(f); abs >= 1e-6 && abs < 1e21 {
+			buf.Write(strconv.AppendFloat(numBuf[:0], f, 'f', -1, 64))
+		} else {
+			b, err := json.Marshal(f)
+			if err != nil {
+				return err
+			}
+			buf.Write(b)
 		}
-		buf.Write(b)
 	case []any:
 		buf.WriteByte('[')
 		for i, elem := range x {
@@ -150,8 +186,9 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 			if i > 0 {
 				buf.WriteByte(',')
 			}
-			kb, _ := json.Marshal(k)
-			buf.Write(kb)
+			if err := writeCanonicalString(buf, k); err != nil {
+				return err
+			}
 			buf.WriteByte(':')
 			if err := writeCanonical(buf, x[k]); err != nil {
 				return err
@@ -159,7 +196,7 @@ func writeCanonical(buf *bytes.Buffer, v any) error {
 		}
 		buf.WriteByte('}')
 	default:
-		b, err := json.Marshal(x)
+		b, err := fastjson.Marshal(x)
 		if err != nil {
 			return err
 		}

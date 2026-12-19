@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"gioui.org/f32"
+	"github.com/NullPunktsystems/santokki/f32"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/flight"

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/widget"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"

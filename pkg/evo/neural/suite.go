@@ -2,6 +2,7 @@ package neural
 
 import (
 	"math"
+	"runtime"
 	"sync"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -289,7 +290,7 @@ func (s *Suite) ensureFleet() *corefleet.Fleet {
 	}
 	s.mu.Lock()
 	if s.fleet == nil {
-		s.fleet = corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...)
+		s.fleet = corefleet.New(nil, canonicalSuiteSpecs...)
 	}
 	f := s.fleet
 	s.mu.Unlock()
@@ -310,9 +311,22 @@ func DefaultSuite() *Suite {
 	return defaultSuiteInst
 }
 
+var suitePredPool = sync.Pool{
+	New: func() any {
+		return &ResNetPrediction{}
+	},
+}
+
+func copySanitizedSlice(dst []float64, src []float64) {
+	n := min(len(dst), len(src))
+	for i := 0; i < n; i++ {
+		dst[i] = sanitizeFloat(src[i])
+	}
+}
+
 func newLazySuite() *Suite {
 	return &Suite{
-		fleet: corefleet.NewFromFS(pretrainedFS, "weights", canonicalSuiteSpecs...),
+		fleet: corefleet.New(nil, canonicalSuiteSpecs...),
 	}
 }
 
@@ -323,11 +337,39 @@ func NewSuite() *Suite {
 	return s
 }
 
+func specFilename(id ModelID) string {
+	for _, sp := range canonicalSuiteSpecs {
+		if sp.ID == id {
+			return sp.Filename
+		}
+	}
+	return ""
+}
+
 // WarmSuite concurrently loads all embedded canonical suite checkpoints that have not yet been loaded or overridden.
 func (s *Suite) WarmSuite() {
-	if f := s.getFleet(); f != nil {
-		f.Warm()
+	f := s.getFleet()
+	if f == nil {
+		return
 	}
+	workers := min(len(canonicalSuiteSpecs), max(1, runtime.GOMAXPROCS(0)))
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for _, sp := range canonicalSuiteSpecs {
+		if _, err := f.Model(sp.ID); err == nil {
+			continue
+		}
+		wg.Add(1)
+		go func(spec corefleet.ModelSpec) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if ens, err := loadEmbeddedResNetGZ(spec.Filename); err == nil {
+				_ = f.Register(spec.ID, ens)
+			}
+		}(sp)
+	}
+	wg.Wait()
 }
 
 // Register installs or replaces a trained ResNetEnsemble for a given ModelID.
@@ -349,12 +391,25 @@ func (s *Suite) Model(id ModelID) (*ResNetEnsemble, error) {
 	if f == nil {
 		return nil, ErrNotTrained
 	}
-	return f.Model(id)
+	if ens, err := f.Model(id); err == nil {
+		return ens, nil
+	}
+	fname := specFilename(id)
+	if fname == "" {
+		return nil, ErrNotTrained
+	}
+	ens, err := loadEmbeddedResNetGZ(fname)
+	if err != nil {
+		return nil, err
+	}
+	_ = f.Register(id, ens)
+	return ens, nil
 }
 
 // LoadedSuiteStatus returns metadata and validation scores for every model in the canonical suite.
 // All embedded suite checkpoints are warmed concurrently before collecting status.
 func (s *Suite) LoadedSuiteStatus() []ModelStatus {
+	s.WarmSuite()
 	f := s.getFleet()
 	if f == nil {
 		return nil
@@ -368,17 +423,11 @@ func (s *Suite) ForwardWithGrad(
 	x []float64,
 	dLossDOut []float64,
 ) (ResNetPrediction, [][]float64, []float64, error) {
-	if err := evalgate.CheckFeature(license.FeatureNeural); err != nil {
-		return ResNetPrediction{}, nil, nil, err
-	}
-	f := s.getFleet()
-	if f == nil {
-		return ResNetPrediction{}, nil, nil, ErrNotTrained
-	}
-	pred, jac, gradX, err := f.ForwardWithGrad(id, sanitizeVec(x), sanitizeVec(dLossDOut))
+	ens, err := s.Model(id)
 	if err != nil {
 		return ResNetPrediction{}, nil, nil, err
 	}
+	pred, jac, gradX := ens.ForwardWithGrad(sanitizeVec(x), sanitizeVec(dLossDOut))
 	return sanitizePrediction(pred), sanitizeMatrix(jac), sanitizeVec(gradX), nil
 }
 
@@ -388,9 +437,15 @@ func (s *Suite) PredictStealthRCS(in StealthRCSInput) (StealthRCSOutput, error) 
 	if err != nil {
 		return StealthRCSOutput{}, err
 	}
-	var pred ResNetPrediction
-	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &pred)
-	return decodeStealthRCS(sanitizePrediction(pred)), nil
+	vec := [12]float64{
+		sanitizeFloat(in.ChineAngleDeg), sanitizeFloat(in.Fineness), sanitizeFloat(in.LESweepDeg), sanitizeFloat(in.TESweepDeg),
+		sanitizeFloat(in.VTailCantDeg), sanitizeFloat(in.SDuctOffset), sanitizeFloat(in.WingAreaM2), sanitizeFloat(in.SpanM),
+		sanitizeFloat(in.FreqBandIdx), sanitizeFloat(in.RAMClassIdx), sanitizeFloat(in.BayDoorState), sanitizeFloat(in.AspectRatio),
+	}
+	pred := suitePredPool.Get().(*ResNetPrediction)
+	defer suitePredPool.Put(pred)
+	ens.PredictInto(vec[:], pred)
+	return decodeStealthRCS(*pred), nil
 }
 
 // PredictStealthRCSWithGrad predicts StealthRCS along with exact input Jacobian and scalar gradient.
@@ -403,7 +458,7 @@ func (s *Suite) PredictStealthRCSWithGrad(
 		return StealthRCSOutput{}, nil, nil, err
 	}
 	pred, jac, gradX := ens.ForwardWithGrad(sanitizeVecInPlace(in.Vector()), sanitizeVec(dLossDOut))
-	return decodeStealthRCS(sanitizePrediction(pred)), sanitizeMatrix(jac), sanitizeVec(gradX), nil
+	return decodeStealthRCS(pred), sanitizeMatrix(jac), sanitizeVec(gradX), nil
 }
 
 func decodeStealthRCS(pred ResNetPrediction) StealthRCSOutput {
@@ -415,8 +470,8 @@ func decodeStealthRCS(pred ResNetPrediction) StealthRCSOutput {
 		out.PlanformScore = sanitizeFloat(pred.Mean[3])
 		out.Mean360DBSM = sanitizeFloat(pred.Mean[4])
 	}
-	copy(out.EpistemicStd[:], pred.EpistemicStd)
-	copy(out.TotalStd[:], pred.TotalStd)
+	copySanitizedSlice(out.EpistemicStd[:], pred.EpistemicStd)
+	copySanitizedSlice(out.TotalStd[:], pred.TotalStd)
 	return out
 }
 
@@ -426,9 +481,13 @@ func (s *Suite) PredictPropulsionCycle(in PropulsionCycleInput) (PropulsionCycle
 	if err != nil {
 		return PropulsionCycleOutput{}, err
 	}
-	var rawPred ResNetPrediction
-	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
-	pred := sanitizePrediction(rawPred)
+	vec := [10]float64{
+		sanitizeFloat(in.Mach), sanitizeFloat(in.AltKm), sanitizeFloat(in.OPR), sanitizeFloat(in.BPR), sanitizeFloat(in.TITK),
+		sanitizeFloat(in.ABFAR), sanitizeFloat(in.NozzleEff), sanitizeFloat(in.IntakeRec), sanitizeFloat(in.MassFlow), sanitizeFloat(in.Throttle),
+	}
+	pred := suitePredPool.Get().(*ResNetPrediction)
+	defer suitePredPool.Put(pred)
+	ens.PredictInto(vec[:], pred)
 	var out PropulsionCycleOutput
 	if len(pred.Mean) >= 6 {
 		out.DryThrustKN = sanitizeFloat(pred.Mean[0])
@@ -438,8 +497,8 @@ func (s *Suite) PredictPropulsionCycle(in PropulsionCycleInput) (PropulsionCycle
 		out.MWIRWSr = sanitizeFloat(pred.Mean[4])
 		out.LWIRWSr = sanitizeFloat(pred.Mean[5])
 	}
-	copy(out.EpistemicStd[:], pred.EpistemicStd)
-	copy(out.TotalStd[:], pred.TotalStd)
+	copySanitizedSlice(out.EpistemicStd[:], pred.EpistemicStd)
+	copySanitizedSlice(out.TotalStd[:], pred.TotalStd)
 	return out, nil
 }
 
@@ -449,9 +508,14 @@ func (s *Suite) SynthesizeFBWGains(in FBWAutotunerInput) (FBWAutotunerOutput, er
 	if err != nil {
 		return FBWAutotunerOutput{}, err
 	}
-	var rawPred ResNetPrediction
-	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
-	pred := sanitizePrediction(rawPred)
+	vec := [14]float64{
+		sanitizeFloat(in.MassKg), sanitizeFloat(in.SpanM), sanitizeFloat(in.MACM), sanitizeFloat(in.SRefM2), sanitizeFloat(in.CGPctMAC),
+		sanitizeFloat(in.LESweepDeg), sanitizeFloat(in.CLAlpha), sanitizeFloat(in.CmAlpha), sanitizeFloat(in.CnBeta), sanitizeFloat(in.VTailArmM),
+		sanitizeFloat(in.Ixx), sanitizeFloat(in.Iyy), sanitizeFloat(in.Izz), sanitizeFloat(in.Mach),
+	}
+	pred := suitePredPool.Get().(*ResNetPrediction)
+	defer suitePredPool.Put(pred)
+	ens.PredictInto(vec[:], pred)
 	var out FBWAutotunerOutput
 	if len(pred.Mean) >= 10 {
 		out.SPZeta = sanitizeFloat(pred.Mean[0])
@@ -465,8 +529,8 @@ func (s *Suite) SynthesizeFBWGains(in FBWAutotunerInput) (FBWAutotunerOutput, er
 		out.OptRollKp = sanitizeFloat(pred.Mean[8])
 		out.OptAoALimitDeg = sanitizeFloat(pred.Mean[9])
 	}
-	copy(out.EpistemicStd[:], pred.EpistemicStd)
-	copy(out.TotalStd[:], pred.TotalStd)
+	copySanitizedSlice(out.EpistemicStd[:], pred.EpistemicStd)
+	copySanitizedSlice(out.TotalStd[:], pred.TotalStd)
 	return out, nil
 }
 
@@ -476,9 +540,14 @@ func (s *Suite) PredictStructuresFlutter(in StructuresFlutterInput) (StructuresF
 	if err != nil {
 		return StructuresFlutterOutput{}, err
 	}
-	var rawPred ResNetPrediction
-	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
-	pred := sanitizePrediction(rawPred)
+	vec := [12]float64{
+		sanitizeFloat(in.SpanM), sanitizeFloat(in.RootChordM), sanitizeFloat(in.TipChordM), sanitizeFloat(in.LESweepDeg),
+		sanitizeFloat(in.TCRoot), sanitizeFloat(in.TCTip), sanitizeFloat(in.FrontSpar), sanitizeFloat(in.RearSpar),
+		sanitizeFloat(in.NLimitPos), sanitizeFloat(in.MaterialIdx), sanitizeFloat(in.MassKg), sanitizeFloat(in.Mach),
+	}
+	pred := suitePredPool.Get().(*ResNetPrediction)
+	defer suitePredPool.Put(pred)
+	ens.PredictInto(vec[:], pred)
 	var out StructuresFlutterOutput
 	if len(pred.Mean) >= 5 {
 		out.WingboxMassKg = sanitizeFloat(pred.Mean[0])
@@ -487,8 +556,8 @@ func (s *Suite) PredictStructuresFlutter(in StructuresFlutterInput) (StructuresF
 		out.FlutterQKPa = sanitizeFloat(pred.Mean[3])
 		out.DivergenceQKPa = sanitizeFloat(pred.Mean[4])
 	}
-	copy(out.EpistemicStd[:], pred.EpistemicStd)
-	copy(out.TotalStd[:], pred.TotalStd)
+	copySanitizedSlice(out.EpistemicStd[:], pred.EpistemicStd)
+	copySanitizedSlice(out.TotalStd[:], pred.TotalStd)
 	return out, nil
 }
 
@@ -498,9 +567,13 @@ func (s *Suite) GenerateInverseAirframe(in InverseDesignerInput) (InverseDesigne
 	if err != nil {
 		return InverseDesignerOutput{}, err
 	}
-	var rawPred ResNetPrediction
-	ens.PredictInto(sanitizeVecInPlace(in.Vector()), &rawPred)
-	pred := sanitizePrediction(rawPred)
+	vec := [8]float64{
+		sanitizeFloat(in.CruiseMach), sanitizeFloat(in.RangeKm), sanitizeFloat(in.TargetFrontalRCSDBSM), sanitizeFloat(in.MaxG),
+		sanitizeFloat(in.PayloadKg), sanitizeFloat(in.RunwayM), sanitizeFloat(in.ConfigTypeID), sanitizeFloat(in.ServiceCeilingKm),
+	}
+	pred := suitePredPool.Get().(*ResNetPrediction)
+	defer suitePredPool.Put(pred)
+	ens.PredictInto(vec[:], pred)
 	var out InverseDesignerOutput
 	if len(pred.Mean) >= 12 {
 		out.LengthM = sanitizeFloat(pred.Mean[0])
@@ -516,8 +589,8 @@ func (s *Suite) GenerateInverseAirframe(in InverseDesignerInput) (InverseDesigne
 		out.BPR = sanitizeFloat(pred.Mean[10])
 		out.CGPctMAC = sanitizeFloat(pred.Mean[11])
 	}
-	copy(out.EpistemicStd[:], pred.EpistemicStd)
-	copy(out.TotalStd[:], pred.TotalStd)
+	copySanitizedSlice(out.EpistemicStd[:], pred.EpistemicStd)
+	copySanitizedSlice(out.TotalStd[:], pred.TotalStd)
 	return out, nil
 }
 

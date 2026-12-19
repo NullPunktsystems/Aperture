@@ -2,10 +2,10 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/f32"
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -51,8 +51,7 @@ func (p *ViewportPanel) previewMultiGizmoMove(delta math3d.Vec3) {
 			}
 		}
 	}
-	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); len(p.gizmoOrigHWs) > 0 && hwClone != nil {
 		for id, orig := range p.gizmoOrigHWs {
 			if it := hwClone.Find(id); it != nil {
 				if next, ok := applyHardwareGizmoTranslateVec(orig, delta); ok {
@@ -118,8 +117,7 @@ func (p *ViewportPanel) previewMultiGizmoAxis(axis int, mode string, qVal float6
 			}
 		}
 	}
-	if len(p.gizmoOrigHWs) > 0 && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); len(p.gizmoOrigHWs) > 0 && hwClone != nil {
 		for id, orig := range p.gizmoOrigHWs {
 			if it := hwClone.Find(id); it != nil {
 				var next hardware.HardwareItem
@@ -163,8 +161,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 		if p.ctrl.TranslatePreviewComponentInPlace(p.gizmoComp, p.gizmoHWID, qVec) {
 			return
 		}
-		if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-			hwClone := p.ctrl.LiveHardware.Clone()
+		if hwClone := p.ctrl.CloneLiveHardware(); p.gizmoHasOrigHW && p.gizmoHWID != "" && hwClone != nil {
 			if it := hwClone.Find(p.gizmoHWID); it != nil {
 				if next, ok := applyHardwareGizmoTranslateVec(p.gizmoOrigHW, qVec); ok {
 					*it = next
@@ -239,8 +236,7 @@ func (p *ViewportPanel) previewGizmoDrag() {
 	}
 
 	axisDir := gizmoAxisDir(p.gizmoAxis, p.gizmoDragBasis)
-	if p.gizmoHasOrigHW && p.gizmoHWID != "" && p.ctrl.LiveHardware != nil {
-		hwClone := p.ctrl.LiveHardware.Clone()
+	if hwClone := p.ctrl.CloneLiveHardware(); p.gizmoHasOrigHW && p.gizmoHWID != "" && hwClone != nil {
 		if it := hwClone.Find(p.gizmoHWID); it != nil {
 			var next hardware.HardwareItem
 			var ok bool
@@ -710,29 +706,6 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 		return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return components.Button(gtx, th, clk, label, components.ButtonPrimary, components.ButtonStandard, false, fn)
 		})
-	})
-}
-
-func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk, incClk *widget.Clickable, onDec, onInc func()) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := panelLabel(th, label+": "+value)
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				}),
-				toolBtn(gtx, th, decClk, "-", onDec),
-				toolBtn(gtx, th, incClk, "+", onInc),
-			)
-		})
-	})
-}
-
-func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.CategoryHeader(gtx, th, nil, title, true, nil)
 	})
 }
 

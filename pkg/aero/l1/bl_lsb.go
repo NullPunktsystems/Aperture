@@ -26,9 +26,10 @@ type surfaceBLResult struct {
 //     artificial Re_theta >= 200 clamp)
 func marchSurfaceBL(s, x, ue []float64, re, nCrit, forcedTrip float64) surfaceBLResult {
 	n := len(s)
-	cf := make([]float64, n)
-	dstar := make([]float64, n)
-	theta := make([]float64, n)
+	slab := make([]float64, 3*n)
+	cf := slab[0:n]
+	dstar := slab[n : 2*n]
+	theta := slab[2*n : 3*n]
 	res := surfaceBLResult{
 		cf:       cf,
 		dstar:    dstar,
@@ -83,8 +84,13 @@ func marchSurfaceBL(s, x, ue []float64, re, nCrit, forcedTrip float64) surfaceBL
 
 		if !turbulent && !inLSB {
 			// Thwaites quadrature: theta^2 * u^6 = 0.45 * nu * int_0^s u^5 ds.
-			integralU5 += 0.5 * (math.Pow(u0, 5) + math.Pow(u1, 5)) * ds
-			th2 := (0.45 * nu / math.Pow(u1, 6)) * integralU5
+			u0_2 := u0 * u0
+			u1_2 := u1 * u1
+			u0_5 := u0_2 * u0_2 * u0
+			u1_5 := u1_2 * u1_2 * u1
+			u1_6 := u1_5 * u1
+			integralU5 += 0.5 * (u0_5 + u1_5) * ds
+			th2 := (0.45 * nu / u1_6) * integralU5
 			if th2 > 1e-14 {
 				th = math.Sqrt(th2)
 			}
@@ -124,7 +130,8 @@ func marchSurfaceBL(s, x, ue []float64, re, nCrit, forcedTrip float64) surfaceBL
 				hEff := math.Max(1.8, H)
 				logReCrit := 2.492*math.Pow(1.0/(hEff-1.0), 0.43) + 0.7*(math.Tanh(14.0/(hEff-1.0)-9.24)+1.0)
 				if math.Log10(math.Max(10.0, reTh)) > logReCrit {
-					dnDre := 0.01 * math.Sqrt(math.Pow(2.4*H-3.7+2.5*math.Tanh(1.5*H-4.65), 2)+0.25)
+					t := 2.4*H - 3.7 + 2.5*math.Tanh(1.5*H-4.65)
+					dnDre := 0.01 * math.Sqrt(t*t+0.25)
 					dThPos := math.Max(0, th-theta[i-1])
 					fsFac := 0.22 + 0.56*math.Max(0, H-2.55)
 					dReTh := math.Max(uMid*dThPos/nu, fsFac*ds/math.Max(1e-6, th))

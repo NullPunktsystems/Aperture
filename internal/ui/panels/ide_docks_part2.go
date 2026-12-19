@@ -2,9 +2,9 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -318,7 +318,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 	}
 	hwSnap := p.ctrl.ActiveHardwareSnapshot()
 	if hwSnap == nil {
-		hwSnap = p.ctrl.LiveHardware
+		hwSnap = p.ctrl.CloneLiveHardware()
 	}
 	kind, fIdx, wIdx := ResolveInspectorTarget(m, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, hwSnap)
 	if kind == "hardware" {

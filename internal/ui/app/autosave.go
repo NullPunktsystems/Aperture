@@ -13,6 +13,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/airframevcs"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 )
 
 const (
@@ -22,45 +23,9 @@ const (
 	scratchAutosaveFilename = ".scratch.aperture.autosave"
 )
 
-// writeFileAtomicFsync writes data to a sibling temp file, fsyncs it, sets perm,
-// and atomically renames it onto dstPath.
+// writeFileAtomicFsync delegates atomic temp+fsync+rename writes to Gongjang-core/pkg/safeio.
 func writeFileAtomicFsync(dstPath string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(dstPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("autosave: mkdir %s: %w", dir, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".aperture-atomic-*.tmp")
-	if err != nil {
-		return fmt.Errorf("autosave: create temp: %w", err)
-	}
-	tmpPath := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("autosave: write temp: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("autosave: fsync temp: %w", err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("autosave: chmod temp: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("autosave: close temp: %w", err)
-	}
-	if err := os.Rename(tmpPath, dstPath); err != nil {
-		return fmt.Errorf("autosave: rename temp: %w", err)
-	}
-	cleanup = false
-	return nil
+	return safeio.WriteFileAtomic(dstPath, data, perm)
 }
 
 // AutosavePathFor returns the .aperture.autosave sidecar path for projectPath,

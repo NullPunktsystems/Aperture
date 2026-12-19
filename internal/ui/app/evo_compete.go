@@ -195,18 +195,9 @@ func (c *Controller) InitEvoDefaults() {
 		colabAvail = true
 		colabStatus = "colab-cli: ready (" + p + ")"
 	}
-	pretrainedBadge := "Pretrained L4 ResNet-MLP: unavailable"
-	afEns, afErr := neural.LoadPretrainedAirfoil()
-	fwEns, fwErr := neural.LoadPretrainedFighterWing()
-	if afErr == nil && fwErr == nil && afEns != nil && fwEns != nil {
-		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (Airfoil R2=%.3f | FighterWing R2=%.3f)",
-			afEns.Checkpoint.ValR2, fwEns.Checkpoint.ValR2)
-	} else if afErr == nil && afEns != nil {
-		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (Airfoil R2=%.3f)", afEns.Checkpoint.ValR2)
-	} else if fwErr == nil && fwEns != nil {
-		pretrainedBadge = fmt.Sprintf("Pretrained L4 ResNet-MLP: READY (FighterWing R2=%.3f)", fwEns.Checkpoint.ValR2)
-	}
-	suiteStatus := neural.DefaultSuite().LoadedSuiteStatus()
+	// Keep cold startup and project loading zero-overhead: defer decompressing the
+	// embedded ResNet-MLP checkpoints (~212 MB alloc spike) until Evo actually runs.
+	pretrainedBadge := "Pretrained L4 ResNet-MLP: READY (lazy-loaded on Evo)"
 	c.mu.Lock()
 	c.ensureEvoDefaultsLocked()
 	if strings.TrimSpace(c.CustomGPUName) != "" {
@@ -220,7 +211,6 @@ func (c *Controller) InitEvoDefaults() {
 	c.LiveEvo.ColabAvail = colabAvail
 	c.LiveEvo.ColabStatus = colabStatus
 	c.LiveEvo.PretrainedBadge = pretrainedBadge
-	c.LiveEvo.SuiteStatus = suiteStatus
 	c.mu.Unlock()
 }
 

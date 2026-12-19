@@ -319,10 +319,6 @@ func (c *Controller) ActiveAircraftShortName() string {
 	return "Aircraft"
 }
 
-func buildBlankStarterAircraft() *model.AircraftModel {
-	return kinematics.NewBlankAircraft("New Custom Aircraft", "fighter")
-}
-
 func isScratchOrOpenTubeCanvas(activeRef string, cur *model.AircraftModel) bool {
 	if activeRef == "" || activeRef == "blank" || !isBuiltInRefID(activeRef) {
 		return true
@@ -385,9 +381,6 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 			}
 		}
 	}
-	rigSnap := rig.Clone()
-	deltas := kinematics.ComputePhysicsDeltas(cur, rigSnap)
-	c.LiveKinDeltas = deltas
 	var wingAlbedo color.RGBA
 	if c.ActiveLivery != nil {
 		matID := c.ActiveLivery.ComponentMaterials["main_wing"]
@@ -405,6 +398,16 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 		}
 	}
 	activeRef := strings.ToLower(strings.TrimSpace(c.ActiveRefID))
+	movingKey := movingPartsCacheKey(cur, rig, wingAlbedo, activeRef)
+	if !animating && c.cachedMovingValid && cur != nil && cur.Revision != "" && movingKey == c.cachedMovingKey {
+		c.LiveKinDeltas = c.cachedKinDeltas
+		cached := c.cachedMovingParts
+		c.mu.Unlock()
+		return cached
+	}
+	rigSnap := rig.Clone()
+	deltas := kinematics.ComputePhysicsDeltas(cur, rigSnap)
+	c.LiveKinDeltas = deltas
 	c.mu.Unlock()
 
 	isBlankCustom := isScratchOrOpenTubeCanvas(activeRef, cur)
@@ -482,6 +485,14 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 			Deflected: deflected,
 			Color:     col,
 		})
+	}
+	if !animating && cur != nil && cur.Revision != "" {
+		c.mu.Lock()
+		c.cachedMovingParts = out
+		c.cachedKinDeltas = deltas
+		c.cachedMovingKey = movingKey
+		c.cachedMovingValid = true
+		c.mu.Unlock()
 	}
 	return out
 }

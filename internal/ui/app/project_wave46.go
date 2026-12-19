@@ -132,6 +132,12 @@ func (c *Controller) clearWave46Stores() {
 	wave5AppStore.Delete(c)
 	wave6AppStore.Delete(c)
 	ClearCadInteropStore(c)
+	c.clearPrimarySceneCache()
+	c.mu.Lock()
+	c.cachedStaticPhys = nil
+	c.cachedStaticPhysKey = 0
+	c.cachedStaticPhysValid = false
+	c.mu.Unlock()
 	if prevEnvListener != nil {
 		c.SetReferenceEnvelopeListener(prevEnvListener)
 		c.NotifyReferenceEnvelopesChanged()

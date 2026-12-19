@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/unit"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/unit"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -127,20 +127,18 @@ func (p *IDEPropertyGridPanel) selectedBatchItems(m *model.AircraftModel, hw *ha
 	return items
 }
 
-// ApplyBatchVisibility sets hidden state on all multi-selected items with Undo support.
+// ApplyBatchVisibility sets hidden state on all multi-selected items in a single atomic Undo step.
 func (p *IDEPropertyGridPanel) ApplyBatchVisibility(hidden bool) int {
 	if p == nil || p.ctrl == nil {
 		return 0
 	}
 	m, hw := p.ctrl.ModelAndHardwareSnapshot()
-	changed := 0
-	for _, it := range p.selectedBatchItems(m, hw) {
-		if p.ctrl.IsFeatureHidden(it.key) != hidden {
-			p.ctrl.ToggleFeatureHiddenWithUndo(it.key, it.label)
-			changed++
-		}
+	sel := p.selectedBatchItems(m, hw)
+	targets := make([]app.BatchFeatureTarget, len(sel))
+	for i, it := range sel {
+		targets[i] = app.BatchFeatureTarget{Key: it.key, Label: it.label}
 	}
-	return changed
+	return p.ctrl.SetBatchFeatureHiddenWithUndo(targets, hidden)
 }
 
 // ApplyBatchLock sets lock state on all multi-selected items.
@@ -159,20 +157,18 @@ func (p *IDEPropertyGridPanel) ApplyBatchLock(locked bool) int {
 	return changed
 }
 
-// ApplyBatchSuppress sets parametric suppression on all multi-selected items with Undo support.
+// ApplyBatchSuppress sets parametric suppression on all multi-selected items in a single atomic Undo step.
 func (p *IDEPropertyGridPanel) ApplyBatchSuppress(suppressed bool) int {
 	if p == nil || p.ctrl == nil {
 		return 0
 	}
 	m, hw := p.ctrl.ModelAndHardwareSnapshot()
-	changed := 0
-	for _, it := range p.selectedBatchItems(m, hw) {
-		if p.ctrl.IsFeatureSuppressed(it.key) != suppressed {
-			p.ctrl.ToggleFeatureSuppressedWithUndo(it.key, it.label)
-			changed++
-		}
+	sel := p.selectedBatchItems(m, hw)
+	targets := make([]app.BatchFeatureTarget, len(sel))
+	for i, it := range sel {
+		targets[i] = app.BatchFeatureTarget{Key: it.key, Label: it.label}
 	}
-	return changed
+	return p.ctrl.SetBatchFeatureSuppressedWithUndo(targets, suppressed)
 }
 
 // ApplyBatchMaterial updates the airframe structural material specification in a single Undo command.
@@ -213,6 +209,9 @@ func (p *IDEPropertyGridPanel) ApplyBatchMaterial(materialSpec string) error {
 func (p *IDEPropertyGridPanel) ApplyBatchOffsetXYZ(delta math3d.Vec3) error {
 	if p == nil || p.ctrl == nil || p.ctrl.Store == nil {
 		return fmt.Errorf("batch offset: controller unavailable")
+	}
+	if !delta.IsFinite() {
+		return fmt.Errorf("batch offset: non-finite delta %+v", delta)
 	}
 	if delta.X == 0 && delta.Y == 0 && delta.Z == 0 {
 		return nil

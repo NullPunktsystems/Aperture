@@ -7,14 +7,10 @@
 package cert
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"math"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	corecert "github.com/NullPunktsystems/Gongjang-core/pkg/cert"
 )
 
 // BirdStrikeInput defines a FAR/CS 25.571 bird strike screening case.
@@ -147,64 +143,22 @@ func EvaluateIcingDegradation(in IcingInput) (IcingResult, error) {
 }
 
 // EWISRoute represents a 3D electrical wire harness or fluid/bleed routing zone.
-type EWISRoute struct {
-	ID         string      `json:"id"`
-	Kind       string      `json:"kind"` // "primary_fbw", "redundant_fbw", "power_270v", "fuel_line", "hot_bleed"
-	CenterCAD  math3d.Vec3 `json:"center_cad"`
-	Shielded   bool        `json:"shielded"`
-}
+type EWISRoute = corecert.Route
 
 // EWISViolation flags a FAR 25 Subpart H / AMC 20-21 zonal separation hazard.
-type EWISViolation struct {
-	RouteA        string  `json:"route_a"`
-	RouteB        string  `json:"route_b"`
-	ClearanceMM   float64 `json:"clearance_mm"`
-	MinRequiredMM float64 `json:"min_required_mm"`
-	Reason        string  `json:"reason"`
+type EWISViolation = corecert.SeparationViolation
+
+var aerospaceEWISRules = []corecert.SeparationRule{
+	{KindA: "primary_fbw", KindB: "redundant_fbw", MinRequiredMM: 50.0, ShieldedMinMM: 15.0},
+	{KindA: "power_270v", KindB: "fuel_line", MinRequiredMM: 75.0, ShieldedMinMM: 15.0},
+	{KindA: "power_270v", KindB: "hot_bleed", MinRequiredMM: 75.0, ShieldedMinMM: 15.0},
+	{KindA: "primary_fbw", KindB: "hot_bleed", MinRequiredMM: 50.0, ShieldedMinMM: 15.0},
 }
 
 // AuditEWISZonalSeparation checks physical separation between redundant channels,
-// high-voltage harnesses, fuel lines, and hot bleed ducts.
+// high-voltage harnesses, fuel lines, and hot bleed ducts via Gongjang-core/pkg/cert.
 func AuditEWISZonalSeparation(routes []EWISRoute) []EWISViolation {
-	var out []EWISViolation
-	for i := 0; i < len(routes); i++ {
-		for j := i + 1; j < len(routes); j++ {
-			a, b := routes[i], routes[j]
-			minMM := requiredSeparationMM(a, b)
-			if minMM <= 0 {
-				continue
-			}
-			distMM := a.CenterCAD.Sub(b.CenterCAD).Norm() * 1e3
-			if distMM < minMM {
-				out = append(out, EWISViolation{
-					RouteA:        a.ID,
-					RouteB:        b.ID,
-					ClearanceMM:   distMM,
-					MinRequiredMM: minMM,
-					Reason:        fmt.Sprintf("AMC 20-21 zonal separation < %.0f mm between %s and %s", minMM, a.Kind, b.Kind),
-				})
-			}
-		}
-	}
-	return out
-}
-
-func requiredSeparationMM(a, b EWISRoute) float64 {
-	if a.Shielded && b.Shielded {
-		return 15.0
-	}
-	pair := a.Kind + "|" + b.Kind
-	switch {
-	case (a.Kind == "primary_fbw" && b.Kind == "redundant_fbw") || (b.Kind == "primary_fbw" && a.Kind == "redundant_fbw"):
-		return 50.0
-	case (a.Kind == "power_270v" && (b.Kind == "fuel_line" || b.Kind == "hot_bleed")) ||
-		(b.Kind == "power_270v" && (a.Kind == "fuel_line" || a.Kind == "hot_bleed")):
-		return 75.0
-	case pair == "primary_fbw|hot_bleed" || pair == "hot_bleed|primary_fbw":
-		return 50.0
-	default:
-		return 0
-	}
+	return corecert.AuditZonalSeparation(routes, aerospaceEWISRules)
 }
 
 // CalibrationDomain defines validated wind-tunnel / flight-test bounds for
@@ -217,68 +171,31 @@ type CalibrationDomain struct {
 
 // CbAQuery is a proposed certification analysis point.
 type CbAQuery struct {
-	Mach               float64 `json:"mach"`
-	AoADeg             float64 `json:"aoa_deg"`
-	CorrelationErrPct  float64 `json:"correlation_err_pct"`
+	Mach              float64 `json:"mach"`
+	AoADeg            float64 `json:"aoa_deg"`
+	CorrelationErrPct float64 `json:"correlation_err_pct"`
 }
 
 // CbAVerdict reports whether Certification by Analysis credit is authorized.
-type CbAVerdict struct {
-	CreditAuthorized bool     `json:"credit_authorized"`
-	Extrapolated     bool     `json:"extrapolated"`
-	Reasons          []string `json:"reasons,omitempty"`
-}
+type CbAVerdict = corecert.CbAVerdict
 
-// EvaluateCbACredit enforces NASA-STD-7009B calibration-domain boundaries and
-// blocks certification credit whenever a query extrapolates out of domain.
+// EvaluateCbACredit enforces NASA-STD-7009B calibration-domain boundaries via Gongjang-core/pkg/cert.
 func EvaluateCbACredit(dom CalibrationDomain, q CbAQuery) CbAVerdict {
-	var reasons []string
-	extrap := false
-	if q.Mach < dom.MachMin || q.Mach > dom.MachMax {
-		extrap = true
-		reasons = append(reasons, fmt.Sprintf("Mach %.3f outside calibrated domain [%.2f, %.2f]", q.Mach, dom.MachMin, dom.MachMax))
-	}
-	if q.AoADeg < dom.AoAMinDeg || q.AoADeg > dom.AoAMaxDeg {
-		extrap = true
-		reasons = append(reasons, fmt.Sprintf("AoA %.2f deg outside calibrated domain [%.1f, %.1f]", q.AoADeg, dom.AoAMinDeg, dom.AoAMaxDeg))
-	}
-	if q.CorrelationErrPct > dom.MaxCorrelationErrPct {
-		reasons = append(reasons, fmt.Sprintf("VVUQ correlation error %.2f%% exceeds limit %.2f%%", q.CorrelationErrPct, dom.MaxCorrelationErrPct))
-	}
-	return CbAVerdict{
-		CreditAuthorized: !extrap && len(reasons) == 0,
-		Extrapolated:     extrap,
-		Reasons:          reasons,
-	}
+	return corecert.EvaluateCbACredit(corecert.CalibrationDomain{
+		Bounds: []corecert.ParamBound{
+			{Name: "Mach", Min: dom.MachMin, Max: dom.MachMax},
+			{Name: "AoA", Min: dom.AoAMinDeg, Max: dom.AoAMaxDeg},
+		},
+		MaxCorrelationErrPct: dom.MaxCorrelationErrPct,
+	}, corecert.CbAQuery{
+		Values:            map[string]float64{"Mach": q.Mach, "AoA": q.AoADeg},
+		CorrelationErrPct: q.CorrelationErrPct,
+	})
 }
 
 // DO330QualKit captures a deterministic RTCA DO-330 / ED-215 TQL-5 Tool
 // Qualification Support Pack with reproducible SHA-256 evidence digest.
-type DO330QualKit struct {
-	ToolName       string            `json:"tool_name"`
-	ToolVersion    string            `json:"tool_version"`
-	TQL            string            `json:"tql"` // "TQL-5"
-	Requirements   []string          `json:"tool_operational_requirements"`
-	TestResults    map[string]string `json:"verification_results"`
-	EvidenceSHA256 string            `json:"evidence_sha256"`
-}
+type DO330QualKit = corecert.ToolQualKit
 
 // GenerateDO330QualKit builds a deterministic RTCA DO-330 TQL-5 qualification pack.
-func GenerateDO330QualKit(toolName, toolVersion string, results map[string]string) DO330QualKit {
-	kit := DO330QualKit{
-		ToolName:    toolName,
-		ToolVersion: toolVersion,
-		TQL:         "TQL-5",
-		Requirements: []string{
-			"TOR-001: Deterministic SI-unit solver execution with zero NaN/Inf propagation",
-			"TOR-002: Bit-exact C99 firmware wire-protocol parity with hardware codecs",
-			"TOR-003: Calibration-domain extrapolation guard blocks unverified CbA credit",
-			"TOR-004: Content-addressed RevisionID and SHA-256 provenance digest",
-		},
-		TestResults: results,
-	}
-	raw, _ := json.Marshal(kit)
-	sum := sha256.Sum256(raw)
-	kit.EvidenceSHA256 = hex.EncodeToString(sum[:])
-	return kit
-}
+var GenerateDO330QualKit = corecert.GenerateToolQualKit

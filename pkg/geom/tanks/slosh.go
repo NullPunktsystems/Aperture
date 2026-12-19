@@ -75,9 +75,11 @@ func (t *VolumetricTank) EvaluateFill(fillFrac float64, att AttitudeDeg) (TankFi
 		return TankFillState{}, fmt.Errorf("tanks: tank %q has invalid mesh", t.ID)
 	}
 
+	dots := make([]float64, len(t.Mesh.Vertices))
 	dMin, dMax := math.Inf(1), math.Inf(-1)
-	for _, v := range t.Mesh.Vertices {
+	for i, v := range t.Mesh.Vertices {
 		d := u.Dot(v)
+		dots[i] = d
 		if d < dMin {
 			dMin = d
 		}
@@ -90,8 +92,8 @@ func (t *VolumetricTank) EvaluateFill(fillFrac float64, att AttitudeDeg) (TankFi
 		// Empty limit: zero liquid mass/inertia; CG sits at the lowest sump vertex along u.
 		sumpCG := t.Full.CGCAD
 		bestD := math.Inf(1)
-		for _, v := range t.Mesh.Vertices {
-			if d := u.Dot(v); d < bestD {
+		for i, v := range t.Mesh.Vertices {
+			if d := dots[i]; d < bestD {
 				bestD = d
 				sumpCG = v
 			}
@@ -118,14 +120,11 @@ func (t *VolumetricTank) EvaluateFill(fillFrac float64, att AttitudeDeg) (TankFi
 	targetGeomV := fillFrac * totalGeomV
 	lo, hi := dMin, dMax
 	var bestPlane float64
-	var bestVerts []math3d.Vec3
-	var bestTris [][3]uint32
 
 	for iter := 0; iter < 54; iter++ {
 		mid := 0.5 * (lo + hi)
-		cVerts, cTris, vMid := clipClosedMeshBelowPlane(t.Mesh.Vertices, t.Mesh.Triangles, u, mid)
+		vMid := clipVolumeBelowPlane(t.Mesh.Vertices, t.Mesh.Triangles, dots, u, mid)
 		bestPlane = mid
-		bestVerts, bestTris = cVerts, cTris
 		if math.Abs(vMid-targetGeomV) <= 1e-8*totalGeomV {
 			break
 		}
@@ -136,6 +135,7 @@ func (t *VolumetricTank) EvaluateFill(fillFrac float64, att AttitudeDeg) (TankFi
 		}
 	}
 
+	bestVerts, bestTris, _ := clipClosedMeshBelowPlane(t.Mesh.Vertices, t.Mesh.Triangles, u, bestPlane)
 	props, err := ComputeMeshMassProperties(bestVerts, bestTris, t.DensityKgM3, t.UsableFactor)
 	if err != nil {
 		return TankFillState{}, fmt.Errorf("tanks: partial fill %g on %q: %w", fillFrac, t.ID, err)
@@ -146,6 +146,75 @@ func (t *VolumetricTank) EvaluateFill(fillFrac float64, att AttitudeDeg) (TankFi
 		PlaneOffsetM: bestPlane,
 		Liquid:       props,
 	}, nil
+}
+
+// clipVolumeBelowPlane computes the exact enclosed volume below plane u.p <= d
+// with zero heap allocations. Using ref = u*d (on the cut plane) makes every
+// planar free-surface cap triangle contribute identically zero signed volume.
+func clipVolumeBelowPlane(verts []math3d.Vec3, tris [][3]uint32, dots []float64, u math3d.Vec3, d float64) float64 {
+	ref := u.Scale(d)
+	var vol6 float64
+	for _, t := range tris {
+		i0, i1, i2 := t[0], t[1], t[2]
+		s0, s1, s2 := dots[i0]-d, dots[i1]-d, dots[i2]-d
+		in0, in1, in2 := s0 <= 0, s1 <= 0, s2 <= 0
+		if in0 && in1 && in2 {
+			a := verts[i0].Sub(ref)
+			b := verts[i1].Sub(ref)
+			c := verts[i2].Sub(ref)
+			vol6 += a.Dot(b.Cross(c))
+			continue
+		}
+		if !in0 && !in1 && !in2 {
+			continue
+		}
+		p := [3]math3d.Vec3{verts[i0], verts[i1], verts[i2]}
+		s := [3]float64{s0, s1, s2}
+		nIn := 0
+		if in0 {
+			nIn++
+		}
+		if in1 {
+			nIn++
+		}
+		if in2 {
+			nIn++
+		}
+		if nIn == 1 {
+			k0 := 0
+			if in1 {
+				k0 = 1
+			} else if in2 {
+				k0 = 2
+			}
+			k1 := (k0 + 1) % 3
+			k2 := (k0 + 2) % 3
+			q1 := p[k0].Lerp(p[k1], -s[k0]/(s[k1]-s[k0]))
+			q2 := p[k0].Lerp(p[k2], -s[k0]/(s[k2]-s[k0]))
+			a := p[k0].Sub(ref)
+			b := q1.Sub(ref)
+			c := q2.Sub(ref)
+			vol6 += a.Dot(b.Cross(c))
+		} else {
+			o := 0
+			if !in1 {
+				o = 1
+			} else if !in2 {
+				o = 2
+			}
+			k1 := (o + 1) % 3
+			k2 := (o + 2) % 3
+			q1 := p[k1].Lerp(p[o], -s[k1]/(s[o]-s[k1]))
+			q2 := p[k2].Lerp(p[o], -s[k2]/(s[o]-s[k2]))
+			a := p[k1].Sub(ref)
+			b := p[k2].Sub(ref)
+			c := q2.Sub(ref)
+			e := q1.Sub(ref)
+			vol6 += a.Dot(b.Cross(c))
+			vol6 += a.Dot(c.Cross(e))
+		}
+	}
+	return vol6 / 6.0
 }
 
 // clipClosedMeshBelowPlane slices an outward-oriented closed triangle mesh by

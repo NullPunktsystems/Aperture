@@ -8,7 +8,7 @@ import (
 	"time"
 	"weak"
 
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"

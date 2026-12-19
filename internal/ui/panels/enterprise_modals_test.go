@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"gioui.org/layout"
-	"gioui.org/op"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	aptsrv "github.com/NullPunktsystems/Aperture/pkg/server"

@@ -3,7 +3,7 @@ package panels
 import (
 	"fmt"
 
-	"gioui.org/layout"
+	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"

@@ -579,77 +579,44 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}
 	startGen := c.physicsGen.Load()
 	m := c.Store.Snapshot()
+	suppressed := c.SuppressedFeaturesSnapshot()
+
 	c.mu.RLock()
 	refID := c.ActiveRefID
 	mach := c.AeroMach
 	aeroAltM := c.AeroAltM
 	pla := c.PropPLA
 	altM := c.PropAltM
-	var hwSnap *hardware.HardwareLayout
-	if c.LiveHardware != nil {
-		hwSnap = c.LiveHardware.Clone()
-	}
 	matID := ""
 	if c.ActiveLivery != nil {
 		matID = c.ActiveLivery.ComponentMaterials["fuselage"]
 	}
 	baseCGX := c.baseHWCGX
 	baseCGValid := c.baseHWCGValid
-	c.mu.RUnlock()
-	if hwSnap == nil {
-		hwSnap = hardware.DefaultLayoutForModel(m)
+	staticKey, canCacheStatic := staticPhysicsCacheKey(m, c.LiveHardware, matID, refID, suppressed)
+	var hitStatic *staticPhysicsCache
+	if canCacheStatic && c.cachedStaticPhysValid && c.cachedStaticPhysKey == staticKey && c.cachedStaticPhys != nil {
+		hitStatic = c.cachedStaticPhys
 	}
-	origHW := hwSnap
-	m, hwSnap = c.ActiveAircraftForPhysicsFrom(m, hwSnap)
+	var hwSnap *hardware.HardwareLayout
+	if hitStatic == nil && c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
+	}
+	c.mu.RUnlock()
+
 	if mach <= 0 {
 		mach = 0.65
 	}
 
-	// Phase A: run independent hardware packaging, built-up mass, and coupled delta audits in parallel.
 	var (
-		hwPack   hardware.PackagingReport
-		hwMass   hardware.BuiltUpMassReport
-		hwDeltas hardware.CoupledAeroPropDeltas
-		wgA      sync.WaitGroup
-	)
-	wgA.Add(3)
-	go func() {
-		defer wgA.Done()
-		hwPack = hardware.AuditPackaging(m, hwSnap)
-	}()
-	go func() {
-		defer wgA.Done()
-		hwMass = hardware.ComputeBuiltUpMass(m, hwSnap, matID)
-	}()
-	go func() {
-		defer wgA.Done()
-		hwDeltas = hardware.ComputeCoupledDeltas(m, hwSnap, mach)
-	}()
-	wgA.Wait()
-
-	if !baseCGValid && hwMass.TotalMassKg > 1.0 {
-		baseCGX = hwMass.CG.X
-		baseCGValid = true
-	}
-	cgShiftX := 0.0
-	if baseCGValid && hwMass.TotalMassKg > 1.0 {
-		cgShiftX = hwMass.CG.X - baseCGX
-	}
-
-	rollup, hwIncluded := c.buildLiveMassRollup(m, hwSnap, matID)
-	if len(m.MassItems) == 0 && rollup.HasMass {
-		syncBuiltUpReportWithRollup(&hwMass, rollup)
-	}
-	effM, usedUnified := effectiveModelWithUnifiedMass(m, rollup)
-	aeroCGShiftX := cgShiftX
-	if usedUnified && hwIncluded {
-		aeroCGShiftX = 0
-	}
-
-	massSt := rollup.Inertia
-
-	// Phase B: run independent physics, structures, flight, blueprint, buildability, and observables in parallel.
-	var (
+		origHW          *hardware.HardwareLayout
+		effM            *model.AircraftModel
+		hwPack          hardware.PackagingReport
+		hwMass          hardware.BuiltUpMassReport
+		hwDeltas        hardware.CoupledAeroPropDeltas
+		rollup          mass.UnifiedMassRollup
+		hwIncluded      bool
+		usedUnified     bool
 		aeroRes         LiveAeroState
 		propRes         LivePropState
 		structRep       *structbridge.AircraftStructuresReport
@@ -657,54 +624,115 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		flightRes       LiveFlightState
 		initTelem       TelemetryFrame
 		bpRes           LiveBlueprintState
-		dfmFindings     []DFMFinding
+		baseDFMFindings []DFMFinding
 		buildabilityRes dfm.BuildabilityReport
 		obsRes          any
-		wgB             sync.WaitGroup
 	)
-	wgB.Add(6)
-	go func() {
-		defer wgB.Done()
-		aeroRes = computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
-	}()
-	go func() {
-		defer wgB.Done()
-		propRes = computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
-	}()
-	go func() {
-		defer wgB.Done()
-		adb, adbErr := flightbridge.BuildAeroDBForModel(effM)
-		var wgSF sync.WaitGroup
-		wgSF.Add(2)
-		go func() {
-			defer wgSF.Done()
-			structRep, structErr = computeLiveStructures(ctx, effM, adb, adbErr)
-		}()
-		go func() {
-			defer wgSF.Done()
-			flightRes, initTelem = computeLiveFlight(ctx, effM, refID, hwSnap, adb)
-		}()
-		wgSF.Wait()
-	}()
-	go func() {
-		defer wgB.Done()
-		bpRes, dfmFindings = computeLiveBlueprint(ctx, effM, hwSnap)
-	}()
-	go func() {
-		defer wgB.Done()
-		buildabilityRes = dfm.EvaluateBuildability(effM, hwSnap)
-	}()
-	go func() {
-		defer wgB.Done()
-		obsRes = c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
-	}()
-	wgB.Wait()
 
+	if hitStatic != nil {
+		m, effM, hwSnap = hitStatic.m, hitStatic.effM, hitStatic.hwSnap
+		hwPack, hwMass, rollup = hitStatic.hwPack, hitStatic.hwMass, hitStatic.rollup
+		hwIncluded, usedUnified = hitStatic.hwIncluded, hitStatic.usedUnified
+		structRep, structErr = hitStatic.structRep, hitStatic.structErr
+		flightRes, initTelem = hitStatic.flightRes, hitStatic.initTelem
+		bpRes, baseDFMFindings, buildabilityRes = hitStatic.bpRes, hitStatic.baseDFMFindings, hitStatic.buildabilityRes
+		hwDeltas, aeroRes, propRes, obsRes, baseCGX, baseCGValid = c.evalDynamicPhysicsFromStaticCache(
+			ctx, hitStatic, refID, mach, aeroAltM, altM, pla, baseCGX, baseCGValid,
+		)
+	} else {
+		if hwSnap == nil {
+			hwSnap = hardware.DefaultLayoutForModel(m)
+		}
+		origHW = hwSnap
+		m, hwSnap = FilterSuppressedAircraft(m, hwSnap, suppressed)
+
+		// Phase A: run independent hardware packaging, built-up mass, and coupled delta audits in parallel.
+		var wgA sync.WaitGroup
+		wgA.Add(3)
+		go func() {
+			defer wgA.Done()
+			hwPack = hardware.AuditPackaging(m, hwSnap)
+		}()
+		go func() {
+			defer wgA.Done()
+			hwMass = hardware.ComputeBuiltUpMass(m, hwSnap, matID)
+		}()
+		go func() {
+			defer wgA.Done()
+			hwDeltas = hardware.ComputeCoupledDeltas(m, hwSnap, mach)
+		}()
+		wgA.Wait()
+
+		if !baseCGValid && hwMass.TotalMassKg > 1.0 {
+			baseCGX = hwMass.CG.X
+			baseCGValid = true
+		}
+		cgShiftX := 0.0
+		if baseCGValid && hwMass.TotalMassKg > 1.0 {
+			cgShiftX = hwMass.CG.X - baseCGX
+		}
+
+		rollup, hwIncluded = c.buildLiveMassRollup(m, hwSnap, matID)
+		if len(m.MassItems) == 0 && rollup.HasMass {
+			syncBuiltUpReportWithRollup(&hwMass, rollup)
+		}
+		effM, usedUnified = effectiveModelWithUnifiedMass(m, rollup)
+		aeroCGShiftX := cgShiftX
+		if usedUnified && hwIncluded {
+			aeroCGShiftX = 0
+		}
+		massSt := rollup.Inertia
+
+		// Phase B: run independent physics, structures, flight, blueprint, buildability, and observables in parallel.
+		var wgB sync.WaitGroup
+		wgB.Add(6)
+		go func() {
+			defer wgB.Done()
+			aeroRes = computeLiveAero(ctx, effM, mach, aeroAltM, hwDeltas, aeroCGShiftX, massSt.CGCAD, massSt.MassKg > 0)
+		}()
+		go func() {
+			defer wgB.Done()
+			propRes = computeLiveProp(effM, refID, hwSnap, mach, altM, pla)
+		}()
+		go func() {
+			defer wgB.Done()
+			adb, adbErr := flightbridge.BuildAeroDBForModel(effM)
+			var wgSF sync.WaitGroup
+			wgSF.Add(2)
+			go func() {
+				defer wgSF.Done()
+				structRep, structErr = computeLiveStructures(ctx, effM, adb, adbErr)
+			}()
+			go func() {
+				defer wgSF.Done()
+				flightRes, initTelem = computeLiveFlight(ctx, effM, refID, hwSnap, adb)
+			}()
+			wgSF.Wait()
+		}()
+		go func() {
+			defer wgB.Done()
+			bpRes, baseDFMFindings = computeLiveBlueprint(ctx, effM, hwSnap)
+		}()
+		go func() {
+			defer wgB.Done()
+			buildabilityRes = dfm.EvaluateBuildability(effM, hwSnap)
+		}()
+		go func() {
+			defer wgB.Done()
+			obsRes = c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
+		}()
+		wgB.Wait()
+	}
+
+	massSt := rollup.Inertia
 	solverDiags := collectSolverDiagnostics(effM, aeroRes, structErr)
 	aeroRes.StructSolverError = structErr
 	aeroRes.Diagnostics = solverDiags
+	dfmFindings := baseDFMFindings
 	if len(solverDiags) > 0 {
-		dfmFindings = append(dfmFindings, solverDiagnosticsToDFMFindings(solverDiags)...)
+		dfmFindings = make([]DFMFinding, len(baseDFMFindings)+len(solverDiags))
+		copy(dfmFindings, baseDFMFindings)
+		copy(dfmFindings[len(baseDFMFindings):], solverDiagnosticsToDFMFindings(solverDiags))
 	}
 
 	var vnRes structures.VnEnvelope
@@ -722,8 +750,16 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		c.mu.Unlock()
 		return
 	}
-	if c.LiveHardware == nil {
+	if c.LiveHardware == nil && origHW != nil {
 		c.LiveHardware = origHW
+	}
+	if hitStatic == nil {
+		c.storeStaticPhysicsCacheLocked(
+			m, effM, hwSnap, matID, refID, suppressed,
+			hwPack, hwMass, rollup, hwIncluded, usedUnified,
+			structRep, structErr, flightRes, initTelem,
+			bpRes, baseDFMFindings, buildabilityRes, obsRes, hwDeltas.DeltaRCSdB,
+		)
 	}
 	if baseCGValid && !c.baseHWCGValid {
 		c.baseHWCGX = baseCGX
@@ -738,16 +774,20 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	c.LiveProp = propRes
 	c.LiveStruct = structRep
 	c.LiveVn = vnRes
-	c.LiveFlight = flightRes
-	c.LatestTelem = initTelem
-	c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
+	if hitStatic == nil || c.LiveFlight.Coupled == nil {
+		c.LiveFlight = flightRes
+		c.LatestTelem = initTelem
+		c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
+	}
 	c.LiveBlueprint = bpRes
 	c.LiveBuildability = buildabilityRes
 	c.applyObservablesLocked(obsRes)
 	c.DFMFindings = dfmFindings
 	c.mu.Unlock()
 
-	_, _ = c.RefreshCompGeom(m)
+	if hitStatic == nil {
+		_, _ = c.RefreshCompGeom(m)
+	}
 	c.RebuildScene()
 }
 
@@ -760,8 +800,10 @@ type LivePhysicsSnapshot struct {
 	LiveCGEnvelope mass.CGEnvelopeReport
 	LiveAero       LiveAeroState
 	LiveProp       LivePropState
+	LiveStruct     *structbridge.AircraftStructuresReport
 	LiveFlight     LiveFlightState
 	LatestTelem    TelemetryFrame
+	TelemHistory   []TelemetryFrame
 	PropAltM       float64
 	AeroMach       float64
 	DFMFindings    []DFMFinding
@@ -783,10 +825,14 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 		LiveCGEnvelope: rollup.CGEnvelope,
 		LiveAero:       c.LiveAero,
 		LiveProp:       c.LiveProp,
+		LiveStruct:     c.LiveStruct,
 		LiveFlight:     c.LiveFlight,
 		LatestTelem:    c.LatestTelem,
 		PropAltM:       c.PropAltM,
 		AeroMach:       c.AeroMach,
+	}
+	if len(c.TelemHistory) > 0 {
+		snap.TelemHistory = append([]TelemetryFrame(nil), c.TelemHistory...)
 	}
 	if len(c.DFMFindings) > 0 {
 		snap.DFMFindings = append([]DFMFinding(nil), c.DFMFindings...)

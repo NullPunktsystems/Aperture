@@ -24,8 +24,11 @@ func (s *Server) RegisterUIPlayTools(drv uiplay.PlayDriver) error {
 	if drv == nil {
 		return fmt.Errorf("mcp: nil uiplay.PlayDriver")
 	}
+	s.invalidateToolsListCache()
 	if err := uiplay.RegisterTools(s.core, drv, ""); err != nil {
+		s.invalidateToolsListCache()
 		return fmt.Errorf("mcp: register uiplay tools: %w", err)
 	}
+	s.invalidateToolsListCache()
 	return nil
 }

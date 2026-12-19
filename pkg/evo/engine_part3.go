@@ -36,7 +36,25 @@ func pretrainedLCB(part PartKind, pred neural.ResNetPrediction, beta float64) fl
 var frontalSectorAzDeg = []float64{-30.0, -15.0, 0.0, 15.0, 30.0}
 
 func mergeEvoPanelMeshes(meshes []*mesh.PanelMesh) *mesh.PanelMesh {
-	out := &mesh.PanelMesh{}
+	var totalVerts, totalFaces, totalTE int
+	for _, sub := range meshes {
+		if sub == nil || len(sub.Faces) == 0 {
+			continue
+		}
+		totalVerts += len(sub.Vertices)
+		totalFaces += len(sub.Faces)
+		totalTE += len(sub.TEEdges)
+	}
+	out := &mesh.PanelMesh{
+		Vertices:    make([]math3d.Vec3, 0, totalVerts),
+		Faces:       make([][4]uint32, 0, totalFaces),
+		FaceIsTri:   make([]bool, 0, totalFaces),
+		Normals:     make([]math3d.Vec3, 0, totalFaces),
+		Areas:       make([]float64, 0, totalFaces),
+		ComponentID: make([]uint32, 0, totalFaces),
+		SurfaceID:   make([]uint32, 0, totalFaces),
+		TEEdges:     make([]mesh.Edge, 0, totalTE),
+	}
 	for _, sub := range meshes {
 		if sub == nil || len(sub.Faces) == 0 {
 			continue
@@ -44,14 +62,14 @@ func mergeEvoPanelMeshes(meshes []*mesh.PanelMesh) *mesh.PanelMesh {
 		vOff := uint32(len(out.Vertices))
 		fOff := uint32(len(out.Faces))
 		out.Vertices = append(out.Vertices, sub.Vertices...)
-		for i, f := range sub.Faces {
+		for _, f := range sub.Faces {
 			out.Faces = append(out.Faces, [4]uint32{f[0] + vOff, f[1] + vOff, f[2] + vOff, f[3] + vOff})
-			out.FaceIsTri = append(out.FaceIsTri, sub.FaceIsTri[i])
-			out.Normals = append(out.Normals, sub.Normals[i])
-			out.Areas = append(out.Areas, sub.Areas[i])
-			out.ComponentID = append(out.ComponentID, sub.ComponentID[i])
-			out.SurfaceID = append(out.SurfaceID, sub.SurfaceID[i])
 		}
+		out.FaceIsTri = append(out.FaceIsTri, sub.FaceIsTri...)
+		out.Normals = append(out.Normals, sub.Normals...)
+		out.Areas = append(out.Areas, sub.Areas...)
+		out.ComponentID = append(out.ComponentID, sub.ComponentID...)
+		out.SurfaceID = append(out.SurfaceID, sub.SurfaceID...)
 		for _, te := range sub.TEEdges {
 			out.TEEdges = append(out.TEEdges, mesh.Edge{
 				V0:         te.V0 + vOff,
@@ -112,12 +130,15 @@ func verifyBestWithRealPhysics(
 		if err != nil || rep == nil || !isFiniteF64(rep.CL) || !isFiniteF64(rep.CD) || rep.CD <= 1e-6 {
 			return 0, 0, false
 		}
-		pm := buildAircraftRCSMesh(m)
-		if pm == nil || len(pm.Faces) == 0 {
-			return 0, 0, false
-		}
 		realLD := rep.CL / rep.CD
-		realRCS := evalFrontalSectorDBSM(pm, true)
+		var realRCS float64
+		if hasResearchObservables {
+			pm := buildAircraftRCSMesh(m)
+			if pm == nil || len(pm.Faces) == 0 {
+				return 0, 0, false
+			}
+			realRCS = evalFrontalSectorDBSM(pm, true)
+		}
 		if !isFiniteF64(realLD) || !isFiniteF64(realRCS) {
 			return 0, 0, false
 		}

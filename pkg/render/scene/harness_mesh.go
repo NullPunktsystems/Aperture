@@ -1,20 +1,9 @@
 package scene
 
 import (
-	"image/color"
-	"math"
-	"strings"
-
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/cadmesh"
-	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
-)
-
-const (
-	harnessCompIDBase uint32 = 4200
-	minWireRadiusM           = 0.0045
-	maxWireRadiusM           = 0.035
 )
 
 // BuildAvionicsHarnessParts constructs 3D renderable wire harness bundles and
@@ -24,102 +13,41 @@ func BuildAvionicsHarnessParts(bayOriginCAD math3d.Vec3, payload *busbridge.Airf
 	if payload == nil || (len(payload.Bundles) == 0 && len(payload.Boards) == 0) {
 		return nil
 	}
-
-	parts := make([]MovingPartMesh, 0, len(payload.Boards)+len(payload.Bundles))
-	compID := harnessCompIDBase
-
-	boardPos := make(map[string]math3d.Vec3, len(payload.Boards))
-	for _, b := range payload.Boards {
-		pos := math3d.Vec3{
-			X: bayOriginCAD.X + b.PositionMM.X/1000.0,
-			Y: bayOriginCAD.Y + b.PositionMM.Y/1000.0,
-			Z: bayOriginCAD.Z + b.PositionMM.Z/1000.0,
+	boards := make([]cadmesh.HarnessBoardSpec, len(payload.Boards))
+	for i, b := range payload.Boards {
+		boards[i] = cadmesh.HarnessBoardSpec{
+			BoardID:    b.BoardID,
+			PositionMM: math3d.Vec3{X: b.PositionMM.X, Y: b.PositionMM.Y, Z: b.PositionMM.Z},
 		}
-		boardPos[b.BoardID] = pos
-
-		mb := cadmesh.BuildHardwareMesh(cadmesh.HardwareSpec{
-			Category: "avionics",
-			LengthM:  0.072,
-			WidthM:   0.052,
-			HeightM:  0.004,
-		}, pos, compID)
-		pid := uint32(1)
-		standoffOffsets := [4][2]float64{{-0.028, -0.020}, {0.028, -0.020}, {-0.028, 0.020}, {0.028, 0.020}}
-		for _, off := range standoffOffsets {
-			stPts := []math3d.Vec3{
-				{X: pos.X + off[0], Y: pos.Y + off[1], Z: pos.Z - 0.008},
-				{X: pos.X + off[0], Y: pos.Y + off[1], Z: pos.Z - 0.002},
-			}
-			cadmesh.AppendPipePolyline(mb, stPts, 0.0022, compID, &pid)
-		}
-		mb.ComputeBBox()
-		gjscene.RecalcSmoothNormals(mb, 0)
-		parts = append(parts, MovingPartMesh{
-			Mesh:  mb,
-			Role:  "avionics_pcb",
-			Color: color.RGBA{R: 34, G: 118, B: 66, A: 255},
-		})
-		compID++
 	}
-
-	for _, bun := range payload.Bundles {
-		pts := make([]math3d.Vec3, 0, len(bun.Waypoints3D)+2)
-		for _, wp := range bun.Waypoints3D {
-			pts = append(pts, math3d.Vec3{
-				X: bayOriginCAD.X + wp.X/1000.0,
-				Y: bayOriginCAD.Y + wp.Y/1000.0,
-				Z: bayOriginCAD.Z + wp.Z/1000.0,
-			})
+	bundles := make([]cadmesh.HarnessBundleSpec, len(payload.Bundles))
+	for i, bun := range payload.Bundles {
+		wps := make([]math3d.Vec3, len(bun.Waypoints3D))
+		for j, wp := range bun.Waypoints3D {
+			wps[j] = math3d.Vec3{X: wp.X, Y: wp.Y, Z: wp.Z}
 		}
-		if len(pts) < 2 {
-			p0, ok0 := boardPos[bun.FromBoardID]
-			p1, ok1 := boardPos[bun.ToBoardID]
-			if ok0 && ok1 {
-				mid := math3d.Vec3{
-					X: 0.5 * (p0.X + p1.X),
-					Y: 0.5 * (p0.Y + p1.Y),
-					Z: math.Max(p0.Z, p1.Z) + 0.018,
-				}
-				pts = []math3d.Vec3{p0, mid, p1}
-			}
+		bundles[i] = cadmesh.HarnessBundleSpec{
+			FromBoardID:     bun.FromBoardID,
+			ToBoardID:       bun.ToBoardID,
+			Waypoints3DMM:   wps,
+			OuterDiameterMM: bun.OuterDiameterMM,
+			SignalClass:     bun.SignalClass,
+			Protocol:        bun.Protocol,
+			Shielded:        bun.Shielded,
 		}
-		if len(pts) < 2 {
-			continue
-		}
-
-		radiusM := math.Max(bun.OuterDiameterMM/2000.0, minWireRadiusM)
-		if radiusM > maxWireRadiusM {
-			radiusM = maxWireRadiusM
-		}
-
-		mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
-		pid := uint32(1)
-		cadmesh.AppendPipePolyline(mb, pts, radiusM, compID, &pid)
-		mb.ComputeBBox()
-		gjscene.RecalcSmoothNormals(mb, 0)
-
-		parts = append(parts, MovingPartMesh{
-			Mesh:  mb,
-			Role:  "avionics_harness",
-			Color: harnessBundleColor(bun),
-		})
-		compID++
 	}
-
-	return parts
-}
-
-func harnessBundleColor(bun busbridge.AirframeBundle3D) color.RGBA {
-	sig := strings.ToLower(strings.TrimSpace(bun.SignalClass))
-	proto := strings.ToLower(strings.TrimSpace(bun.Protocol))
-	switch {
-	case strings.Contains(sig, "power") || strings.Contains(proto, "28v") || strings.Contains(proto, "power"):
-		return color.RGBA{R: 232, G: 93, B: 38, A: 255}
-	case strings.Contains(sig, "rf") || bun.Shielded:
-		return color.RGBA{R: 214, G: 168, B: 56, A: 255}
-	case strings.Contains(proto, "can") || strings.Contains(proto, "arinc") || strings.Contains(proto, "1553"):
-		return color.RGBA{R: 48, G: 174, B: 196, A: 255}
-	default:
-		return color.RGBA{R: 130, G: 146, B: 164, A: 255}
+	coreParts := cadmesh.BuildHarnessParts(bayOriginCAD, boards, bundles)
+	out := make([]MovingPartMesh, len(coreParts))
+	for i, p := range coreParts {
+		role := "avionics_harness"
+		if p.Role == "electronics_pcb" || p.Role == "avionics_pcb" {
+			role = "avionics_pcb"
+		}
+		out[i] = MovingPartMesh{
+			Mesh:  p.Mesh,
+			Role:  role,
+			Color: p.Color,
+		}
 	}
+	return out
 }

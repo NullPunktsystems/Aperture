@@ -4,15 +4,15 @@ import (
 	"image"
 	"strings"
 
-	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/io/event"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/io/pointer"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -422,7 +422,7 @@ func (p *FeatureTreePanel) layoutFeatureContextMenu(gtx layout.Context, th *them
 			p.ctrl.DuplicateSelectedComponent()
 		}},
 		{label: hideLabel, onClick: func() {
-			p.ctrl.ToggleFeatureHidden(row.key, row.label)
+			p.ctrl.ToggleFeatureHiddenWithUndo(row.key, row.label)
 		}},
 		{label: lockLabel, onClick: func() {
 			p.ctrl.ToggleFeatureLocked(row.key, row.label)

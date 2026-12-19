@@ -114,6 +114,9 @@ func (c *Controller) SetOMLArealDensity(fuselageGm2, wingGm2 float64) {
 	st.fuselageArealGm2 = fuselageGm2
 	st.wingArealGm2 = wingGm2
 	liveMassMu.Unlock()
+	c.mu.Lock()
+	c.cachedStaticPhysValid = false
+	c.mu.Unlock()
 
 	c.physicsGen.Add(1)
 	c.MarkDirty(DirtyLayout | DirtyCharts)

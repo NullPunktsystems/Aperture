@@ -224,25 +224,40 @@ func extractTrianglesInto(pm *mesh.PanelMesh, dst []tri3) ([]tri3, error) {
 	if cap(out) < need {
 		out = make([]tri3, 0, need)
 	}
-	pushTri := func(i0, i1, i2 uint32) {
-		if i0 >= nv || i1 >= nv || i2 >= nv {
-			return
-		}
-		a, b, c := pm.Vertices[i0], pm.Vertices[i1], pm.Vertices[i2]
-		n := b.Sub(a).Cross(c.Sub(a))
-		if n.NormSq() < 1e-20 {
-			return
-		}
-		bb := math3d.EmptyBBox3()
-		bb.Expand(a)
-		bb.Expand(b)
-		bb.Expand(c)
-		out = append(out, tri3{a: a, b: b, c: c, normal: n.Normalized(), bbox: bb})
-	}
 	for fi, f := range pm.Faces {
-		pushTri(f[0], f[1], f[2])
+		i0, i1, i2 := f[0], f[1], f[2]
+		if i0 < nv && i1 < nv && i2 < nv {
+			a, b, c := pm.Vertices[i0], pm.Vertices[i1], pm.Vertices[i2]
+			n := b.Sub(a).Cross(c.Sub(a))
+			if nSq := n.NormSq(); nSq >= 1e-20 {
+				inv := 1.0 / math.Sqrt(nSq)
+				bb := math3d.BBox3{Min: a, Max: a}
+				bb.Expand(b)
+				bb.Expand(c)
+				out = append(out, tri3{
+					a: a, b: b, c: c,
+					normal: math3d.Vec3{X: n.X * inv, Y: n.Y * inv, Z: n.Z * inv},
+					bbox:   bb,
+				})
+			}
+		}
 		if fi < len(pm.FaceIsTri) && !pm.FaceIsTri[fi] {
-			pushTri(f[0], f[2], f[3])
+			i0, i1, i2 := f[0], f[2], f[3]
+			if i0 < nv && i1 < nv && i2 < nv {
+				a, b, c := pm.Vertices[i0], pm.Vertices[i1], pm.Vertices[i2]
+				n := b.Sub(a).Cross(c.Sub(a))
+				if nSq := n.NormSq(); nSq >= 1e-20 {
+					inv := 1.0 / math.Sqrt(nSq)
+					bb := math3d.BBox3{Min: a, Max: a}
+					bb.Expand(b)
+					bb.Expand(c)
+					out = append(out, tri3{
+						a: a, b: b, c: c,
+						normal: math3d.Vec3{X: n.X * inv, Y: n.Y * inv, Z: n.Z * inv},
+						bbox:   bb,
+					})
+				}
+			}
 		}
 	}
 	if len(out) == 0 {
@@ -270,6 +285,7 @@ func DetectClearanceCollisions(bodies []ColliderBody, opts ClearanceOptions) (Cl
 		body ColliderBody
 		tris []tri3
 		pool *[]tri3
+		bvh  *triBVH
 		aabb math3d.BBox3
 		obb  OBB3
 		ign  map[string]bool
@@ -277,6 +293,9 @@ func DetectClearanceCollisions(bodies []ColliderBody, opts ClearanceOptions) (Cl
 	prepped := make([]preppedBody, len(bodies))
 	defer func() {
 		for i := range prepped {
+			if prepped[i].bvh != nil {
+				releaseTriBVH(prepped[i].bvh)
+			}
 			if p := prepped[i].pool; p != nil {
 				if cap(prepped[i].tris) <= 65536 {
 					*p = prepped[i].tris[:0]
@@ -333,7 +352,18 @@ func DetectClearanceCollisions(bodies []ColliderBody, opts ClearanceOptions) (Cl
 			}
 			rep.CheckedPairs++
 
-			pairRes := evaluatePairClearance(ba.body, ba.tris, ba.aabb, ba.obb, bb.body, bb.tris, bb.aabb, bb.obb, minSafe)
+			var bvhA, bvhB *triBVH
+			if len(ba.tris) >= 64 && len(bb.tris) >= 64 {
+				if prepped[i].bvh == nil {
+					prepped[i].bvh = acquireTriBVH(ba.tris)
+				}
+				if prepped[j].bvh == nil {
+					prepped[j].bvh = acquireTriBVH(bb.tris)
+				}
+				bvhA = prepped[i].bvh
+				bvhB = prepped[j].bvh
+			}
+			pairRes := evaluatePairClearance(ba.body, ba.tris, bvhA, ba.aabb, ba.obb, bb.body, bb.tris, bvhB, bb.aabb, bb.obb, minSafe)
 			rep.Pairs = append(rep.Pairs, pairRes)
 			if pairRes.ClearanceM < rep.MinClearanceM {
 				rep.MinClearanceM = pairRes.ClearanceM
@@ -395,8 +425,8 @@ func aabbMinDistSqLowerBound(a, b math3d.BBox3) float64 {
 }
 
 func evaluatePairClearance(
-	bodyA ColliderBody, trisA []tri3, aabbA math3d.BBox3, obbA OBB3,
-	bodyB ColliderBody, trisB []tri3, aabbB math3d.BBox3, obbB OBB3,
+	bodyA ColliderBody, trisA []tri3, bvhA *triBVH, aabbA math3d.BBox3, obbA OBB3,
+	bodyB ColliderBody, trisB []tri3, bvhB *triBVH, aabbB math3d.BBox3, obbB OBB3,
 	minSafe float64,
 ) PairClearance {
 	res := PairClearance{
@@ -411,7 +441,7 @@ func evaluatePairClearance(
 	var bestPA, bestPB math3d.Vec3
 
 	// Pre-seed bestDistSq with the triangles closest to the opposing AABB so
-	// subsequent AABB lower-bound pruning discards 95%+ of non-facing triangles
+	// subsequent BVH branch-and-bound pruning discards 95%+ of non-facing subtrees
 	// with zero numerical drift.
 	if len(trisA) > 0 && len(trisB) > 0 {
 		seedA, minA := 0, aabbMinDistSqLowerBound(trisA[0].bbox, aabbB)
@@ -432,98 +462,113 @@ func evaluatePairClearance(
 	}
 
 	if !mayOverlapOBB {
-		// Fast exact clearance path when OBBs are strictly separated:
-		// filter candidate triangles against the opposing AABB before the nested loop.
-		candB := make([]int, 0, 32)
-		for ib := range trisB {
-			if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) < bestDistSq {
-				candB = append(candB, ib)
+		if bvhA != nil && bvhB != nil && len(bvhA.nodes) > 0 && len(bvhB.nodes) > 0 {
+			bvhMinDistTraversal(bvhA, trisA, 0, bvhB, trisB, 0, &bestDistSq, &bestPA, &bestPB)
+		} else {
+			candB := make([]int, 0, 32)
+			for ib := range trisB {
+				if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) < bestDistSq {
+					candB = append(candB, ib)
+				}
 			}
-		}
-		for ia := range trisA {
-			ta := trisA[ia]
-			if aabbMinDistSqLowerBound(ta.bbox, aabbB) >= bestDistSq {
-				continue
-			}
-			for _, ib := range candB {
-				tb := trisB[ib]
-				if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
+			for ia := range trisA {
+				ta := trisA[ia]
+				if aabbMinDistSqLowerBound(ta.bbox, aabbB) >= bestDistSq {
 					continue
 				}
-				pa, pb, dSq := closestPointsTriTri(ta, tb)
-				if dSq < bestDistSq {
-					bestDistSq = dSq
-					bestPA = pa
-					bestPB = pb
+				for _, ib := range candB {
+					tb := trisB[ib]
+					if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
+						continue
+					}
+					if triTriPlaneSeparates(ta, tb, bestDistSq) {
+						continue
+					}
+					pa, pb, dSq := closestPointsTriTri(ta, tb)
+					if dSq < bestDistSq {
+						bestDistSq = dSq
+						bestPA = pa
+						bestPB = pb
+					}
 				}
 			}
 		}
 	} else {
-		var hitTriA map[int]bool
-		var hitTriB map[int]bool
 		var maxTriChordPen float64
-
-		// Any triangle in B whose AABB is strictly farther from aabbA than bestDistSq
-		// cannot intersect any triangle in A (distance > 0) and cannot improve bestDistSq.
-		candB := make([]int, 0, 32)
-		for ib := range trisB {
-			if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) <= bestDistSq {
-				candB = append(candB, ib)
+		if bvhA != nil && bvhB != nil && len(bvhA.nodes) > 0 && len(bvhB.nodes) > 0 {
+			st := bvhOverlapState{
+				res:        &res,
+				bestDistSq: &bestDistSq,
+				bestPA:     &bestPA,
+				bestPB:     &bestPB,
 			}
-		}
-
-		for ia := range trisA {
-			ta := trisA[ia]
-			if !res.Colliding && isFinite(bestDistSq) {
-				if aabbMinDistSqLowerBound(ta.bbox, aabbB) > bestDistSq {
-					continue
+			bvhOverlapTraversal(bvhA, trisA, 0, bvhB, trisB, 0, &st)
+			maxTriChordPen = st.maxTriChordPen
+		} else {
+			var hitTriA map[int]bool
+			var hitTriB map[int]bool
+			candB := make([]int, 0, 32)
+			for ib := range trisB {
+				if aabbMinDistSqLowerBound(trisB[ib].bbox, aabbA) <= bestDistSq {
+					candB = append(candB, ib)
 				}
-			} else if res.Colliding && !ta.bbox.Intersects(aabbB) {
-				continue
 			}
-			for _, ib := range candB {
-				tb := trisB[ib]
-				if ta.bbox.Intersects(tb.bbox) {
-					if hit, seg, pen := triTriIntersection(ta, tb); hit {
-						res.Colliding = true
-						bestDistSq = 0
-						if seg[0].Dist(seg[1]) > 1e-7 {
-							res.HighlightSegments = append(res.HighlightSegments, seg)
-							bestPA = seg[0]
-							bestPB = seg[1]
-						} else {
-							bestPA = seg[0]
-							bestPB = seg[0]
-						}
-						if pen > maxTriChordPen {
-							maxTriChordPen = pen
-						}
-						if hitTriA == nil {
-							hitTriA = make(map[int]bool)
-							hitTriB = make(map[int]bool)
-						}
-						if !hitTriA[ia] {
-							hitTriA[ia] = true
-							res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{ta.a, ta.b, ta.c})
-						}
-						if !hitTriB[ib] {
-							hitTriB[ib] = true
-							res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{tb.a, tb.b, tb.c})
-						}
+			for ia := range trisA {
+				ta := trisA[ia]
+				if !res.Colliding && isFinite(bestDistSq) {
+					if aabbMinDistSqLowerBound(ta.bbox, aabbB) > bestDistSq {
 						continue
 					}
-				}
-				if res.Colliding {
+				} else if res.Colliding && !ta.bbox.Intersects(aabbB) {
 					continue
 				}
-				if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
-					continue
-				}
-				pa, pb, dSq := closestPointsTriTri(ta, tb)
-				if dSq < bestDistSq {
-					bestDistSq = dSq
-					bestPA = pa
-					bestPB = pb
+				for _, ib := range candB {
+					tb := trisB[ib]
+					if ta.bbox.Intersects(tb.bbox) {
+						if hit, seg, pen := triTriIntersection(ta, tb); hit {
+							res.Colliding = true
+							bestDistSq = 0
+							if seg[0].Dist(seg[1]) > 1e-7 {
+								res.HighlightSegments = append(res.HighlightSegments, seg)
+								bestPA = seg[0]
+								bestPB = seg[1]
+							} else {
+								bestPA = seg[0]
+								bestPB = seg[0]
+							}
+							if pen > maxTriChordPen {
+								maxTriChordPen = pen
+							}
+							if hitTriA == nil {
+								hitTriA = make(map[int]bool)
+								hitTriB = make(map[int]bool)
+							}
+							if !hitTriA[ia] {
+								hitTriA[ia] = true
+								res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{ta.a, ta.b, ta.c})
+							}
+							if !hitTriB[ib] {
+								hitTriB[ib] = true
+								res.HighlightTriangles = append(res.HighlightTriangles, [3]math3d.Vec3{tb.a, tb.b, tb.c})
+							}
+							continue
+						}
+					}
+					if res.Colliding {
+						continue
+					}
+					if aabbMinDistSqLowerBound(ta.bbox, tb.bbox) >= bestDistSq {
+						continue
+					}
+					if triTriPlaneSeparates(ta, tb, bestDistSq) {
+						continue
+					}
+					pa, pb, dSq := closestPointsTriTri(ta, tb)
+					if dSq < bestDistSq {
+						bestDistSq = dSq
+						bestPA = pa
+						bestPB = pb
+					}
 				}
 			}
 		}

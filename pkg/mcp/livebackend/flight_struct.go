@@ -296,7 +296,10 @@ func defaultCycleConfig(cycleType string) prop.CycleConfig {
 
 func (lb *LiveBackend) handleMassCompute(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	lb.mu.RLock()
-	hw := lb.activeHardware
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
 	lb.mu.RUnlock()
 	mm := flightbridge.BuildMassModelWithHardware(m, hw)
 	st, err := mm.Compute()
@@ -575,7 +578,10 @@ func (p simpleProp) Clone() prop.PropulsionModel { return p }
 
 func (lb *LiveBackend) buildAircraft6DOF(m *model.AircraftModel) *flight.Aircraft6DOF {
 	lb.mu.RLock()
-	hw := lb.activeHardware
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
 	lb.mu.RUnlock()
 
 	mm := flightbridge.BuildMassModelWithHardware(m, hw)

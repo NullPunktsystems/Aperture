@@ -65,18 +65,18 @@ func checkUIASTFile(filename string, src any) ([]uiASTViolation, error) {
 
 	for _, imp := range f.Imports {
 		path := strings.Trim(imp.Path.Value, `"`)
-		if path == "gioui.org/widget/material" {
-			add(imp.Pos(), "RuleA-NoMaterialImport", `direct import of "gioui.org/widget/material" is banned outside viewport_*.go/blueprint_*.go; use Gongjang-core/pkg/ui/components or panel primitives`)
+		if path == "gioui.org/widget/material" || path == "github.com/NullPunktsystems/santokki/widget/material" {
+			add(imp.Pos(), "RuleA-NoMaterialImport", `direct import of "widget/material" is banned outside viewport_*.go/blueprint_*.go; use Gongjang-core/pkg/ui/components or panel primitives`)
 		}
 		if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
 			switch path {
 			case "image/color":
 				colorPkg = imp.Name.Name
-			case "gioui.org/widget":
+			case "gioui.org/widget", "github.com/NullPunktsystems/santokki/widget":
 				widgetPkg = imp.Name.Name
-			case "gioui.org/op/clip":
+			case "gioui.org/op/clip", "github.com/NullPunktsystems/santokki/op/clip":
 				clipPkg = imp.Name.Name
-			case "gioui.org/layout":
+			case "gioui.org/layout", "github.com/NullPunktsystems/santokki/layout":
 				layoutPkg = imp.Name.Name
 			}
 		}

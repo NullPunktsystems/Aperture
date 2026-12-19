@@ -2,15 +2,15 @@ package panels
 
 import (
 	"fmt"
-	"gioui.org/f32"
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -22,37 +22,6 @@ import (
 	"math"
 	"strings"
 )
-
-func drawProjected3DRing(
-	ops *op.Ops,
-	cam camera.State,
-	center, u, v math3d.Vec3,
-	radius float64,
-	col color.NRGBA,
-	width float32,
-	physW, physH int,
-) {
-	const segs = 40
-	var path clip.Path
-	path.Begin(ops)
-	started := false
-	for i := 0; i <= segs; i++ {
-		ang := float64(i) * 2.0 * math.Pi / segs
-		pt3 := center.Add(u.Scale(radius * math.Cos(ang))).Add(v.Scale(radius * math.Sin(ang)))
-		spt, ok := projectWorldToScreen(cam, pt3, physW, physH)
-		if !ok {
-			started = false
-			continue
-		}
-		if !started {
-			path.MoveTo(spt)
-			started = true
-		} else {
-			path.LineTo(spt)
-		}
-	}
-	paint.FillShape(ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
-}
 
 func (p *ViewportPanel) gizmoPrecisionBtn(
 	gtx layout.Context,
@@ -137,24 +106,6 @@ func (p *ViewportPanel) drawBlueprintPlaneOverlay(
 	frame.LineTo(pts[3])
 	frame.Close()
 	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Stroke{Path: frame.End(), Width: 1.5}.Op())
-}
-
-func (p *ViewportPanel) gizmoNudgeBtn(
-	gtx layout.Context,
-	th *theme.Theme,
-	_ cadOverlayPalette,
-	clk *widget.Clickable,
-	label string,
-	_ color.NRGBA,
-	axis int,
-	deltaM float64,
-) layout.Dimensions {
-	return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.Button(gtx, th, clk, label, components.ButtonSecondary, components.ButtonCompact, false, func() {
-			p.ctrl.SetActiveGizmoAxis(axis)
-			p.SimulateGizmoDrag(axis, deltaM, true)
-		})
-	})
 }
 
 // layoutSectionCutBar renders the toggleable floating Liquid Glass Multi-Axis Section Cut
@@ -428,12 +379,13 @@ func (p *ViewportPanel) cachedHonestCGAndNP() HonestCGNPReadout {
 		return HonestCGNPReadout{}
 	}
 	aeroSt, massSt := p.ctrl.LiveAeroMassSnapshot()
+	hwMassKg, hwCG := p.ctrl.LiveHWMassCG()
 	key := viewportCGNPCacheKey{
 		sceneVer:   p.ctrl.SceneVersion(),
 		massKg:     massSt.MassKg,
 		cg:         massSt.CGCAD,
-		hwMassKg:   p.ctrl.LiveHWMass.TotalMassKg,
-		hwCG:       p.ctrl.LiveHWMass.CG,
+		hwMassKg:   hwMassKg,
+		hwCG:       hwCG,
 		clAlpha:    aeroSt.CLAlpha,
 		cmAlpha:    aeroSt.CmAlpha,
 		mac:        aeroSt.MAC,
@@ -543,7 +495,7 @@ func (p *ViewportPanel) drawPhysicsVectorsOverlay(
 	if aeroSt.LDMax > 0.1 {
 		dragKN = liftKN / aeroSt.LDMax
 	}
-	thrustKN := p.ctrl.LiveProp.NetThrustKN
+	thrustKN := p.ctrl.SnapshotLivePhysics().LiveProp.NetThrustKN
 	if p.ctrl.LiveFlyActive && p.ctrl.LiveFly.Telemetry.ThrustKN > 0 {
 		thrustKN = p.ctrl.LiveFly.Telemetry.ThrustKN
 	}

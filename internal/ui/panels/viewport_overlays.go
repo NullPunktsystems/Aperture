@@ -8,16 +8,16 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/f32"
-	"gioui.org/font"
-	"gioui.org/io/key"
-	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
-	"gioui.org/widget/material"
+	"github.com/NullPunktsystems/santokki/f32"
+	"github.com/NullPunktsystems/santokki/font"
+	"github.com/NullPunktsystems/santokki/io/key"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
+	"github.com/NullPunktsystems/santokki/widget/material"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -428,13 +428,6 @@ func gizmoAxisLabel(hit int) string {
 	default:
 		return "X"
 	}
-}
-
-func scaleHandleHitID(idx int) int {
-	if idx < 3 {
-		return idx
-	}
-	return gizmoHitAxisNegX + (idx - 3)
 }
 
 type activeGizmoGeometry struct {

@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"math"
 
-	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
-	"gioui.org/widget"
+	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
+	"github.com/NullPunktsystems/santokki/unit"
+	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
@@ -252,30 +252,6 @@ func clampF64(v, lo, hi float64) float64 {
 		}
 	}
 	return v
-}
-
-func hwCategoryTag(it hardware.HardwareItem) string {
-	switch it.Category {
-	case hardware.CategoryEngine:
-		return "ENG"
-	case hardware.CategoryInletNozzle:
-		return "DCT"
-	case hardware.CategoryFuel:
-		return "FUL"
-	case hardware.CategoryAvionics:
-		return "AVR"
-	case hardware.CategoryCockpit:
-		return "CKP"
-	case hardware.CategoryWeapons:
-		if it.Mount == hardware.MountExternal {
-			return "PYL"
-		}
-		return "IWB"
-	case hardware.CategoryGear:
-		return "LND"
-	default:
-		return "HW"
-	}
 }
 
 func hwPackagingStatus(id string, pack hardware.PackagingReport) string {
