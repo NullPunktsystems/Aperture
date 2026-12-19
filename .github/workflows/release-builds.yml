@@ -115,9 +115,47 @@ jobs:
           NULLPUNKT_BUILD_TIMESTAMP: ${{ steps.meta.outputs.timestamp }}
           CC: ${{ matrix.cc }}
           CGO_CFLAGS: ${{ runner.os == 'Linux' && format('-ffile-prefix-map={0}=.', github.workspace) || '' }}
+          APPLE_CODESIGN_IDENTITY: ${{ secrets.APPLE_CODESIGN_IDENTITY }}
+          APPLE_NOTARY_PROFILE: ${{ secrets.APPLE_NOTARY_PROFILE }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+          WINDOWS_SIGN_CERT_PATH: ${{ secrets.WINDOWS_SIGN_CERT_PATH }}
+          WINDOWS_SIGN_CERT_PASSWORD: ${{ secrets.WINDOWS_SIGN_CERT_PASSWORD }}
         run: |
           chmod +x scripts/build-release.sh
           ./scripts/build-release.sh --target "${{ matrix.target }}" --version "$VERSION" --out-dir dist
+
+      - name: Run aperture-cli runtime smoke tests (Linux, Windows, macOS)
+        if: matrix.target != 'darwin/amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          if [[ "${{ runner.os }}" == "Linux" ]]; then
+            ARCHIVE="$(ls -1 dist/aperture-*-linux-amd64.tar.gz)"
+            tar -xzf "$ARCHIVE" -C "$TMP_DIR"
+            CLI="$TMP_DIR/aperture-cli"
+          else
+            ARCHIVE="$(ls -1 dist/aperture-*.zip | head -n 1)"
+            python3 - "$ARCHIVE" "$TMP_DIR" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as zf:
+              zf.extractall(sys.argv[2])
+          PY
+            if [[ "${{ runner.os }}" == "Windows" ]]; then
+              CLI="$TMP_DIR/aperture-cli.exe"
+            else
+              CLI="$TMP_DIR/aperture-cli"
+              chmod +x "$CLI"
+            fi
+          fi
+          "$CLI" info --ref c172
+          "$CLI" validate --ref c172
+          "$CLI" export --ref c172 --format step_ap242 --out "$TMP_DIR/c172.step"
+          test -s "$TMP_DIR/c172.step"
+          grep -Fq "ISO-10303-21;" "$TMP_DIR/c172.step"
+          echo "Runtime smoke test PASS (${{ matrix.target }}): info + validate + Free-Eval c172 STEP export"
 
       - name: Verify Linux GUI binary GLIBC symbol version ceiling
         if: runner.os == 'Linux'
@@ -159,6 +197,10 @@ jobs:
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.dmg
+            dist/*.msi
+            dist/*.deb
+            dist/*.AppImage
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -176,10 +218,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p release-dist
-          find release-artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release-dist/ \;
+          find release-artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.AppImage' \) -exec cp {} release-dist/ \;
           (
             cd release-dist
-            LC_ALL=C sha256sum *.tar.gz *.zip | sort -k2 > SHA256SUMS.txt
+            shopt -s nullglob
+            LC_ALL=C sha256sum *.tar.gz *.zip *.dmg *.msi *.deb *.AppImage | sort -k2 > SHA256SUMS.txt
             sha256sum -c SHA256SUMS.txt
           )
           cat release-dist/SHA256SUMS.txt

@@ -22,6 +22,7 @@ type Config struct {
 	Users                []UserSeed
 	SeedRefs             bool
 	Integrated           bool
+	LocalPeerMode        bool
 	SessionTTL           time.Duration
 	MaxVaultsPerUser     int
 	MaxTotalVaultBytes   int64
@@ -143,6 +144,7 @@ func New(cfg Config) (*Server, error) {
 		Adapter:              apertureDomainAdapter{},
 		VaultFormat:          &vf,
 		Integrated:           cfg.Integrated,
+		LocalPeerMode:        cfg.LocalPeerMode,
 		SessionTTL:           cfg.SessionTTL,
 		MaxVaultsPerUser:     cfg.MaxVaultsPerUser,
 		MaxTotalVaultBytes:   cfg.MaxTotalVaultBytes,
@@ -198,6 +200,32 @@ func StartIntegrated(ctx context.Context) (*Server, error) {
 		Integrated: true,
 		SeedRefs:   true,
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.Start(ctx); err != nil {
+		_ = srv.Close()
+		return nil, err
+	}
+	return srv, nil
+}
+
+// StartLocalPeer launches a loopback/LAN/SSH-tunnel local-peer collaboration
+// server (Pro up to 3 concurrent peers; Enterprise-only endpoints disabled).
+func StartLocalPeer(ctx context.Context, opts ...func(*Config)) (*Server, error) {
+	cfg := Config{
+		ListenAddr:     "127.0.0.1:0",
+		LocalPeerMode:  true,
+		RequireLicense: true,
+		SeedRefs:       true,
+	}
+	for _, fn := range opts {
+		if fn != nil {
+			fn(&cfg)
+		}
+	}
+	cfg.LocalPeerMode = true
+	srv, err := New(cfg)
 	if err != nil {
 		return nil, err
 	}

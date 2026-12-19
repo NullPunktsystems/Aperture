@@ -5,7 +5,7 @@ set -euo pipefail
 # Never passes -tags internal_research.
 # Usage:
 #   ./scripts/build-release.sh [OUT_DIR]
-#   ./scripts/build-release.sh --target <linux/amd64|windows/amd64|darwin/arm64|darwin/amd64|all-headless> [--version <ver>] [--out-dir <dir>]
+#   ./scripts/build-release.sh --target <linux/amd64|windows/amd64|darwin/arm64|darwin/amd64|all-headless> [--version <ver>] [--out-dir <dir>] [--dry-run]
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -37,6 +37,7 @@ TARGET="${TARGET:-}"
 VERSION="${VERSION:-}"
 OUT_DIR="${OUT_DIR:-}"
 HEADLESS_ONLY=0
+DRY_RUN=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -54,6 +55,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --headless-only)
       HEADLESS_ONLY=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
       shift
       ;;
     -h|--help)
@@ -75,9 +80,13 @@ done
 OUT_DIR="${OUT_DIR:-dist}"
 TARGET="${TARGET:-$(detect_host_target)}"
 VERSION="$(detect_default_version)"
-# Normalize version for archive filenames (strip leading v if present, sanitize slashes).
 ARCHIVE_VER="${VERSION#v}"
 ARCHIVE_VER="${ARCHIVE_VER//\//-}"
+# Normalize numeric semver for MSI/DEB metadata (e.g. 0.0.0-dev -> 0.0.0).
+NUMERIC_VER="$(printf '%s' "$ARCHIVE_VER" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+if [[ ! "$NUMERIC_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  NUMERIC_VER="0.1.0"
+fi
 TS="${NULLPUNKT_BUILD_TIMESTAMP:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
 BASE_LDFLAGS="-s -w -X github.com/NullPunktsystems/Gongjang-core/pkg/license.BuildTimestamp=${TS}"
@@ -114,6 +123,10 @@ sha256_file() {
 
 check_binary_hygiene() {
   local bin="$1"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "  [hygiene dry-run] $(basename "$bin")"
+    return
+  fi
   if [[ ! -f "$bin" ]]; then
     echo "HYGIENE FAIL: missing binary $bin" >&2
     exit 1
@@ -130,6 +143,24 @@ check_binary_hygiene() {
     fi
   done
   echo "  [hygiene ok] $(basename "$bin")"
+}
+
+# Emit OS packaging manifests from the single source of truth in
+# cmd/aperture/dnd_platform_backend.go (PackagingManifestForTarget).
+emit_packaging_manifest() {
+  local goos="$1"
+  local goarch="$2"
+  local out_dir="$3"
+  mkdir -p "$out_dir"
+  (
+    cd "$REPO_ROOT"
+    APERTURE_PACKAGING_OS="$goos" \
+    APERTURE_PACKAGING_ARCH="$goarch" \
+    APERTURE_PACKAGING_VERSION="$ARCHIVE_VER" \
+    APERTURE_PACKAGING_OUT_DIR="$out_dir" \
+      go test -count=1 -run '^TestEmitPackagingManifestCLI$' ./cmd/aperture >/dev/null
+  )
+  echo "  [manifest ok] single-source PackagingManifestForTarget (${goos}/${goarch})"
 }
 
 create_zip_archive() {
@@ -162,9 +193,45 @@ PY
   fi
 }
 
-build_macos_app_bundle() {
+sign_macos_artifact() {
+  local target_path="$1"
+  if [[ -n "${APPLE_CODESIGN_IDENTITY:-}" ]] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --deep --options runtime --timestamp \
+      --sign "$APPLE_CODESIGN_IDENTITY" "$target_path"
+    echo "  [signed macOS] $(basename "$target_path")"
+  else
+    echo "  [sign skip] APPLE_CODESIGN_IDENTITY unset or codesign unavailable (unsigned dry-run)"
+  fi
+}
+
+notarize_macos_dmg() {
+  local dmg_path="$1"
+  if ! command -v xcrun >/dev/null 2>&1; then
+    echo "  [notary skip] xcrun unavailable"
+    return
+  fi
+  if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+    xcrun notarytool submit "$dmg_path" --keychain-profile "$APPLE_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$dmg_path"
+    echo "  [notarized macOS] $(basename "$dmg_path")"
+  elif [[ -n "${APPLE_NOTARY_KEY_ID:-}" && -n "${APPLE_NOTARY_ISSUER_ID:-}" && -n "${APPLE_NOTARY_KEY_PATH:-}" ]]; then
+    xcrun notarytool submit "$dmg_path" \
+      --key "$APPLE_NOTARY_KEY_PATH" \
+      --key-id "$APPLE_NOTARY_KEY_ID" \
+      --issuer "$APPLE_NOTARY_ISSUER_ID" \
+      --wait
+    xcrun stapler staple "$dmg_path"
+    echo "  [notarized macOS] $(basename "$dmg_path")"
+  else
+    echo "  [notary skip] Apple notarization credentials unset (unsigned dry-run)"
+  fi
+}
+
+build_macos_app_and_dmg() {
   local stage_dir="$1"
   local gui_bin="$2"
+  local goarch="$3"
+  local manifest_dir="$4"
   local app_dir="${stage_dir}/Aperture.app"
   local macos_dir="${app_dir}/Contents/MacOS"
   local res_dir="${app_dir}/Contents/Resources"
@@ -199,38 +266,190 @@ build_macos_app_bundle() {
     fi
   fi
 
-  cat > "${app_dir}/Contents/Info.plist" <<EOF
+  cp "${manifest_dir}/Info.plist" "${app_dir}/Contents/Info.plist"
+  if [[ "$icon_key" != "Aperture.icns" ]]; then
+    sed "s|<string>Aperture.icns</string>|<string>${icon_key}</string>|g" \
+      "${manifest_dir}/Info.plist" > "${app_dir}/Contents/Info.plist"
+  fi
+
+  sign_macos_artifact "$app_dir"
+
+  if [[ "$DRY_RUN" == "0" ]] && command -v hdiutil >/dev/null 2>&1; then
+    local dmg_name="aperture-${ARCHIVE_VER}-darwin-${goarch}.dmg"
+    local dmg_path="${ABS_OUT_DIR}/${dmg_name}"
+    local dmg_src="${stage_dir}/.dmg-root"
+    rm -rf "$dmg_src" "$dmg_path"
+    mkdir -p "$dmg_src"
+    cp -R "$app_dir" "${dmg_src}/Aperture.app"
+    ln -s /Applications "${dmg_src}/Applications"
+    hdiutil create -volname "Aperture ${ARCHIVE_VER}" -srcfolder "$dmg_src" -ov -format UDZO "$dmg_path" >/dev/null
+    rm -rf "$dmg_src"
+    sign_macos_artifact "$dmg_path"
+    notarize_macos_dmg "$dmg_path"
+    echo "  [packaged] ${dmg_name}"
+    BUILT_ARCHIVES+=("$dmg_name")
+  else
+    echo "  [dmg skip] hdiutil unavailable or dry-run (staged Aperture.app with single-source Info.plist)"
+  fi
+}
+
+sign_windows_artifact() {
+  local target_path="$1"
+  local ts_url="${WINDOWS_SIGN_TIMESTAMP_URL:-http://timestamp.digicert.com}"
+  if [[ -z "${WINDOWS_SIGN_CERT_PATH:-}" ]]; then
+    echo "  [sign skip] WINDOWS_SIGN_CERT_PATH unset (unsigned dry-run)"
+    return
+  fi
+  if command -v signtool.exe >/dev/null 2>&1; then
+    signtool.exe sign /fd SHA256 /f "$WINDOWS_SIGN_CERT_PATH" /p "${WINDOWS_SIGN_CERT_PASSWORD:-}" /tr "$ts_url" /td SHA256 "$target_path"
+    echo "  [signed Windows] $(basename "$target_path")"
+  elif command -v osslsigncode >/dev/null 2>&1; then
+    local signed_tmp="${target_path}.signed"
+    osslsigncode sign -pkcs12 "$WINDOWS_SIGN_CERT_PATH" -pass "${WINDOWS_SIGN_CERT_PASSWORD:-}" -h sha256 -t "$ts_url" -in "$target_path" -out "$signed_tmp"
+    mv "$signed_tmp" "$target_path"
+    echo "  [signed Windows] $(basename "$target_path")"
+  else
+    echo "  [sign skip] neither signtool.exe nor osslsigncode available"
+  fi
+}
+
+build_windows_msi() {
+  local stage_dir="$1"
+  local goarch="$2"
+  local manifest_dir="$3"
+  cp "${manifest_dir}/AppxManifest.xml" "${stage_dir}/AppxManifest.xml"
+
+  local wxs_path="${stage_dir}/Aperture.wxs"
+  cat > "$wxs_path" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
-  <string>en</string>
-  <key>CFBundleDisplayName</key>
-  <string>Aperture</string>
-  <key>CFBundleExecutable</key>
-  <string>aperture</string>
-  <key>CFBundleIconFile</key>
-  <string>${icon_key}</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.nullpunktsystems.aperture</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleName</key>
-  <string>Aperture</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>${ARCHIVE_VER}</string>
-  <key>CFBundleVersion</key>
-  <string>${ARCHIVE_VER}</string>
-  <key>LSMinimumSystemVersion</key>
-  <string>12.0</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-</dict>
-</plist>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Aperture" Manufacturer="Nullpunkt Systems" Version="${NUMERIC_VER}" UpgradeCode="8D9F4A5C-3E67-4B8F-9A41-2C6E7F8A1024">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Aperture is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Nullpunkt Systems\\Aperture">
+        <Component Id="ApertureExecutables" Guid="9C2F1E34-6A7B-4D8E-B501-7F3E2D1C4A90">
+          <File Source="${stage_dir}/aperture.exe" KeyPath="yes" />
+          <File Source="${stage_dir}/aperture-cli.exe" />
+          <File Source="${stage_dir}/aperture-mcp.exe" />
+          <File Source="${stage_dir}/aperture-server.exe" />
+          <ProgId Id="NullpunktSystems.ApertureProject" Description="Aperture Aerospace Project">
+            <Extension Id="aperture" ContentType="application/vnd.nullpunkt.aperture">
+              <Verb Id="open" Command="Open" TargetFile="aperture.exe" Argument="&quot;%1&quot;" />
+            </Extension>
+          </ProgId>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="MainFeature" Title="Aperture" Level="1">
+      <ComponentRef Id="ApertureExecutables" />
+    </Feature>
+  </Package>
+</Wix>
 EOF
+
+  if [[ "$DRY_RUN" == "0" ]] && command -v wix >/dev/null 2>&1; then
+    local msi_name="aperture-${ARCHIVE_VER}-windows-${goarch}.msi"
+    local msi_path="${ABS_OUT_DIR}/${msi_name}"
+    rm -f "$msi_path"
+    wix build -arch x64 -o "$msi_path" "$wxs_path"
+    sign_windows_artifact "$msi_path"
+    echo "  [packaged] ${msi_name}"
+    BUILT_ARCHIVES+=("$msi_name")
+  else
+    echo "  [msi skip] WiX toolset unavailable or dry-run (staged AppxManifest.xml + Aperture.wxs)"
+  fi
+}
+
+build_linux_installers() {
+  local stage_dir="$1"
+  local goarch="$2"
+  local manifest_dir="$3"
+  local desktop_file="${manifest_dir}/systems.nullpunkt.aperture.desktop"
+  local mime_file="${manifest_dir}/systems.nullpunkt.aperture.xml"
+  local src_icon="${REPO_ROOT}/assets/icon/icon.png"
+
+  cp "$desktop_file" "${stage_dir}/systems.nullpunkt.aperture.desktop"
+  cp "$mime_file" "${stage_dir}/systems.nullpunkt.aperture.xml"
+
+  # Runtime library check for Linux GUI binary (libxkbcommon-x11-0).
+  if [[ "$DRY_RUN" == "0" && -f "${stage_dir}/aperture" ]] && command -v readelf >/dev/null 2>&1; then
+    if readelf -d "${stage_dir}/aperture" 2>/dev/null | grep -Fq "libxkbcommon-x11.so"; then
+      echo "  [linux runtime ok] libxkbcommon-x11.so linked and declared in .deb Depends"
+    else
+      echo "  [linux runtime info] libxkbcommon-x11-0 declared in .deb Depends for X11/Wayland portability"
+    fi
+  fi
+
+  # 1. Debian .deb package declaring libxkbcommon-x11-0 runtime dependency.
+  local deb_arch="$goarch"
+  local deb_root="${stage_dir}/.deb-root"
+  rm -rf "$deb_root"
+  mkdir -p \
+    "${deb_root}/DEBIAN" \
+    "${deb_root}/usr/bin" \
+    "${deb_root}/usr/share/applications" \
+    "${deb_root}/usr/share/mime/packages" \
+    "${deb_root}/usr/share/icons/hicolor/256x256/apps"
+  cp "${stage_dir}/aperture" "${stage_dir}/aperture-cli" "${stage_dir}/aperture-mcp" "${stage_dir}/aperture-server" "${deb_root}/usr/bin/"
+  cp "$desktop_file" "${deb_root}/usr/share/applications/systems.nullpunkt.aperture.desktop"
+  cp "$mime_file" "${deb_root}/usr/share/mime/packages/systems.nullpunkt.aperture.xml"
+  if [[ -f "$src_icon" ]]; then
+    cp "$src_icon" "${deb_root}/usr/share/icons/hicolor/256x256/apps/systems.nullpunkt.aperture.png"
+  fi
+  cat > "${deb_root}/DEBIAN/control" <<EOF
+Package: aperture
+Version: ${NUMERIC_VER}
+Section: science
+Priority: optional
+Architecture: ${deb_arch}
+Maintainer: Nullpunkt Systems <nullpunkt@xenoo.dev>
+Depends: libc6 (>= 2.35), libxkbcommon-x11-0, libxkbcommon0, libwayland-client0, libvulkan1 | libgl1
+Description: Nullpunkt Aperture industrial aerospace CAD and flight engineering IDE
+ Parametric aerospace CAD, multi-fidelity aerodynamics, 6-DOF flight simulation,
+ and ASME Y14.5 / ISO 128 engineering blueprints.
+EOF
+  if [[ "$DRY_RUN" == "0" ]] && command -v dpkg-deb >/dev/null 2>&1; then
+    local deb_name="aperture_${ARCHIVE_VER}_${deb_arch}.deb"
+    local deb_path="${ABS_OUT_DIR}/${deb_name}"
+    rm -f "$deb_path"
+    dpkg-deb --build --root-owner-group "$deb_root" "$deb_path" >/dev/null
+    echo "  [packaged] ${deb_name}"
+    BUILT_ARCHIVES+=("$deb_name")
+  else
+    echo "  [deb skip] dpkg-deb unavailable or dry-run (staged DEBIAN/control with libxkbcommon-x11-0)"
+  fi
+  rm -rf "$deb_root"
+
+  # 2. Linux AppImage (AppDir + AppRun).
+  local appdir="${stage_dir}/.Aperture.AppDir"
+  rm -rf "$appdir"
+  mkdir -p "${appdir}/usr/bin" "${appdir}/usr/share/mime/packages"
+  cp "${stage_dir}/aperture" "${stage_dir}/aperture-cli" "${stage_dir}/aperture-mcp" "${stage_dir}/aperture-server" "${appdir}/usr/bin/"
+  cp "$desktop_file" "${appdir}/systems.nullpunkt.aperture.desktop"
+  cp "$mime_file" "${appdir}/usr/share/mime/packages/systems.nullpunkt.aperture.xml"
+  if [[ -f "$src_icon" ]]; then
+    cp "$src_icon" "${appdir}/systems.nullpunkt.aperture.png"
+    cp "$src_icon" "${appdir}/.DirIcon"
+  fi
+  cat > "${appdir}/AppRun" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+HERE="$(dirname "$(readlink -f "$0")")"
+exec "${HERE}/usr/bin/aperture" "$@"
+EOF
+  chmod +x "${appdir}/AppRun"
+  if [[ "$DRY_RUN" == "0" ]] && command -v appimagetool >/dev/null 2>&1; then
+    local appimage_name="Aperture-${ARCHIVE_VER}-${goarch}.AppImage"
+    local appimage_path="${ABS_OUT_DIR}/${appimage_name}"
+    rm -f "$appimage_path"
+    ARCH="$goarch" appimagetool "$appdir" "$appimage_path" >/dev/null
+    echo "  [packaged] ${appimage_name}"
+    BUILT_ARCHIVES+=("$appimage_name")
+  else
+    echo "  [appimage skip] appimagetool unavailable or dry-run (staged Aperture.AppDir)"
+  fi
+  rm -rf "$appdir"
 }
 
 build_target() {
@@ -243,21 +462,32 @@ build_target() {
   fi
 
   local stage_dir="${ABS_OUT_DIR}/stage-${goos}-${goarch}-${mode}"
+  local manifest_dir="${stage_dir}/.manifest"
   rm -rf "$stage_dir"
   mkdir -p "$stage_dir"
 
-  echo "==> Building Aperture ${VERSION} for ${goos}/${goarch} (${mode}, BuildTimestamp=${TS})"
+  echo "==> Building Aperture ${VERSION} for ${goos}/${goarch} (${mode}, dry_run=${DRY_RUN}, BuildTimestamp=${TS})"
+
+  emit_packaging_manifest "$goos" "$goarch" "$manifest_dir"
 
   local cli_bins=(aperture-cli aperture-mcp aperture-server)
   local bin_name out_bin
   for bin_name in "${cli_bins[@]}"; do
     out_bin="${stage_dir}/${bin_name}${ext}"
-    (
-      cd "$REPO_ROOT"
-      GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-        go build -trimpath -ldflags "$BASE_LDFLAGS" -o "$out_bin" "./cmd/${bin_name}"
-    )
+    if [[ "$DRY_RUN" == "1" ]]; then
+      printf '#!/usr/bin/env sh\n' > "$out_bin"
+      chmod +x "$out_bin"
+    else
+      (
+        cd "$REPO_ROOT"
+        GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+          go build -trimpath -ldflags "$BASE_LDFLAGS" -o "$out_bin" "./cmd/${bin_name}"
+      )
+    fi
     check_binary_hygiene "$out_bin"
+    if [[ "$goos" == "windows" && "$DRY_RUN" == "0" ]]; then
+      sign_windows_artifact "$out_bin"
+    fi
   done
 
   if [[ "$mode" == "full" ]]; then
@@ -273,22 +503,41 @@ build_target() {
       gui_out="${stage_dir}/.aperture-darwin-bin"
     fi
 
-    (
-      cd "$REPO_ROOT"
-      if [[ "$goos" == "darwin" && "$goarch" == "amd64" && -z "${CC:-}" ]]; then
-        GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$gui_cgo" CC="clang -arch x86_64" \
-          go build -trimpath -ldflags "$gui_ldflags" -o "$gui_out" ./cmd/aperture
-      else
-        GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$gui_cgo" \
-          go build -trimpath -ldflags "$gui_ldflags" -o "$gui_out" ./cmd/aperture
-      fi
-    )
+    if [[ "$DRY_RUN" == "1" ]]; then
+      printf '#!/usr/bin/env sh\n' > "$gui_out"
+      chmod +x "$gui_out"
+    else
+      (
+        cd "$REPO_ROOT"
+        if [[ "$goos" == "darwin" && "$goarch" == "amd64" && -z "${CC:-}" ]]; then
+          GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$gui_cgo" CC="clang -arch x86_64" \
+            go build -trimpath -ldflags "$gui_ldflags" -o "$gui_out" ./cmd/aperture
+        else
+          GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="$gui_cgo" \
+            go build -trimpath -ldflags "$gui_ldflags" -o "$gui_out" ./cmd/aperture
+        fi
+      )
+    fi
     check_binary_hygiene "$gui_out"
 
     if [[ "$goos" == "darwin" ]]; then
-      build_macos_app_bundle "$stage_dir" "$gui_out"
+      build_macos_app_and_dmg "$stage_dir" "$gui_out" "$goarch" "$manifest_dir"
       rm -f "$gui_out"
+    elif [[ "$goos" == "windows" ]]; then
+      if [[ "$DRY_RUN" == "0" ]]; then
+        sign_windows_artifact "$gui_out"
+      fi
+      build_windows_msi "$stage_dir" "$goarch" "$manifest_dir"
+    elif [[ "$goos" == "linux" ]]; then
+      build_linux_installers "$stage_dir" "$goarch" "$manifest_dir"
     fi
+  fi
+
+  rm -rf "$manifest_dir"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    rm -rf "$stage_dir"
+    echo "  [dry-run ok] ${goos}/${goarch} (${mode})"
+    return
   fi
 
   local archive_prefix="aperture"
@@ -335,6 +584,11 @@ else
       exit 2
       ;;
   esac
+fi
+
+if [[ "$DRY_RUN" == "1" ]]; then
+  echo "Dry-run completed cleanly for target=${TARGET}."
+  exit 0
 fi
 
 CHECKSUM_FILE="${ABS_OUT_DIR}/SHA256SUMS.txt"
