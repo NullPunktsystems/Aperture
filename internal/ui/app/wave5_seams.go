@@ -93,6 +93,7 @@ type wave5AppState struct {
 	mu              sync.RWMutex
 	eqGraph         *equations.Graph
 	eqSpec          Wave5EquationsBundle
+	lastAutoEvalRev model.RevisionID
 	diffBaseline    *model.AircraftModel
 	coupledInFlight bool
 	mission         Wave5MissionBundle

@@ -43,13 +43,19 @@ type SectionSample struct {
 
 // SectionPolar is an immutable, C1-continuous 2D viscous airfoil polar valid
 // over [-pi/2, +pi/2] with exact linear slope near alpha_0L and smooth post-stall rollover.
+// When constructed via NewMultiReSectionPolar, it evaluates imported XFOIL/XFLR5
+// multi-Re tables directly inside the tabulated alpha envelope and blends smoothly
+// into Kirchhoff/Viterna deep-stall rollover outside the tabulated range.
 type SectionPolar struct {
-	spec       ParametricPolarSpec
-	aLinPos    float64
-	aStallPos  float64
-	aLinNeg    float64
-	aStallNeg  float64
-	stallWidth float64
+	spec          ParametricPolarSpec
+	aLinPos       float64
+	aStallPos     float64
+	aLinNeg       float64
+	aStallNeg     float64
+	stallWidth    float64
+	multiRe       *l1.MultiRePolarSet
+	tabMinRad     float64
+	tabMaxRad     float64
 }
 
 // NewParametricPolar constructs a C1-smooth 2D viscous polar from spec.
@@ -189,6 +195,89 @@ func FitAirfoilPolar(ctx context.Context, sec *aero.AirfoilSection, mach, re flo
 	}), nil
 }
 
+// NewMultiReSectionPolar wraps an imported XFOIL/XFLR5 MultiRePolarSet into a
+// SectionPolar consumable directly by pkg/aero/strip. Inside the tabulated alpha
+// envelope, Eval uses log-Re bilinear interpolation from the imported polars;
+// outside the tabulated envelope, it blends smoothly into Kirchhoff/Viterna
+// deep-stall physics so 3D strip convergence stays well-posed at extreme angles.
+func NewMultiReSectionPolar(set *l1.MultiRePolarSet) (*SectionPolar, error) {
+	if set == nil || set.Len() == 0 {
+		return nil, errors.New("strip: non-empty l1.MultiRePolarSet required")
+	}
+	minRe, maxRe := set.ReRange()
+	midRe := math.Sqrt(math.Max(1e4, minRe) * math.Max(1e4, maxRe))
+	minDeg, maxDeg := set.AlphaRangeDeg()
+
+	// Calibrate parametric fallback spec from the imported polar set at midRe.
+	clMax := math.Inf(-1)
+	clMin := math.Inf(1)
+	cdMin := math.Inf(1)
+	clAtCdMin := 0.0
+	var a0Sum, cm0Sum float64
+	var clAlphaSum float64
+	var linCount int
+
+	for deg := minDeg; deg <= maxDeg; deg += 0.5 {
+		rad := deg * math.Pi / 180.0
+		smp := set.Eval(rad, midRe)
+		if smp.Cl > clMax {
+			clMax = smp.Cl
+		}
+		if smp.Cl < clMin {
+			clMin = smp.Cl
+		}
+		if smp.Cd < cdMin {
+			cdMin = smp.Cd
+			clAtCdMin = smp.Cl
+		}
+		if deg >= -2.0 && deg <= 5.0 && smp.DClDAlpha > 2.5 && smp.DClDAlpha < 9.5 {
+			clAlphaSum += smp.DClDAlpha
+			cm0Sum += smp.Cm
+			a0Sum += rad - smp.Cl/smp.DClDAlpha
+			linCount++
+		}
+	}
+	clAlpha := 2.0 * math.Pi
+	alpha0L := 0.0
+	cm0 := 0.0
+	if linCount > 0 {
+		clAlpha = clAlphaSum / float64(linCount)
+		alpha0L = a0Sum / float64(linCount)
+		cm0 = cm0Sum / float64(linCount)
+	}
+	if !isFinite(clMax) || clMax <= 0.2 {
+		clMax = 1.35
+	}
+	if !isFinite(clMin) || clMin >= -0.2 {
+		clMin = -0.85 * clMax
+	}
+	if !isFinite(cdMin) || cdMin <= 1e-4 {
+		cdMin = 0.0068
+	}
+
+	p := NewParametricPolar(ParametricPolarSpec{
+		AirfoilID: set.AirfoilName,
+		ClAlpha:   clAlpha,
+		Alpha0L:   alpha0L,
+		ClMax:     clMax,
+		ClMin:     clMin,
+		CdMin:     cdMin,
+		ClAtCdMin: clAtCdMin,
+		Cm0:       cm0,
+		ReRef:     midRe,
+	})
+	p.multiRe = set
+	p.tabMinRad = minDeg * math.Pi / 180.0
+	p.tabMaxRad = maxDeg * math.Pi / 180.0
+	return p, nil
+}
+
+// HasMultiReTable reports whether this SectionPolar is backed by an imported
+// XFOIL/XFLR5 multi-Re polar set.
+func (p *SectionPolar) HasMultiReTable() bool {
+	return p != nil && p.multiRe != nil && p.multiRe.Len() > 0
+}
+
 // AlphaStallPosRad returns the positive stall peak effective angle of attack [rad].
 func (p *SectionPolar) AlphaStallPosRad() float64 {
 	return p.spec.Alpha0L + p.aStallPos
@@ -214,6 +303,78 @@ func (p *SectionPolar) Eval(alphaEff, reLocal float64) SectionSample {
 	} else if alphaEff < -0.5*math.Pi {
 		alphaEff = -0.5 * math.Pi
 	}
+
+	// Direct multi-Re XFOIL/XFLR5 table lookup inside the imported alpha envelope,
+	// with smooth 4-deg blend into Kirchhoff/Viterna deep-stall outside the table.
+	if p.multiRe != nil && p.multiRe.Len() > 0 {
+		const blendRad = 4.0 * math.Pi / 180.0
+		if alphaEff >= p.tabMinRad && alphaEff <= p.tabMaxRad {
+			return p.evalMultiReSample(alphaEff, reLocal)
+		}
+		if alphaEff > p.tabMaxRad && alphaEff < p.tabMaxRad+blendRad {
+			t := (alphaEff - p.tabMaxRad) / blendRad
+			sTab := p.evalMultiReSample(p.tabMaxRad, reLocal)
+			sParam := p.evalParametric(alphaEff, reLocal)
+			return blendSectionSamples(sTab, sParam, t)
+		}
+		if alphaEff < p.tabMinRad && alphaEff > p.tabMinRad-blendRad {
+			t := (p.tabMinRad - alphaEff) / blendRad
+			sTab := p.evalMultiReSample(p.tabMinRad, reLocal)
+			sParam := p.evalParametric(alphaEff, reLocal)
+			return blendSectionSamples(sTab, sParam, t)
+		}
+	}
+
+	return p.evalParametric(alphaEff, reLocal)
+}
+
+func (p *SectionPolar) evalMultiReSample(alphaEff, reLocal float64) SectionSample {
+	if !isFinite(reLocal) || reLocal <= 0 {
+		reLocal = p.spec.ReRef
+	}
+	smp := p.multiRe.Eval(alphaEff, reLocal)
+	aStall := p.spec.Alpha0L + p.aStallPos
+	if alphaEff < p.spec.Alpha0L {
+		aStall = p.spec.Alpha0L - p.aStallNeg
+	}
+	margin := math.Abs(aStall-p.spec.Alpha0L) - math.Abs(alphaEff-p.spec.Alpha0L)
+	stalled := smp.DClDAlpha <= 0 || margin <= 0
+	sepFrac := 0.0
+	if stalled {
+		sepFrac = math.Min(1.0, 0.35+0.65*math.Min(1.0, math.Max(0, -margin)/0.20))
+	} else if smp.DClDAlpha < 0.75*p.spec.ClAlpha {
+		sepFrac = math.Min(0.35, 0.35*(1.0-smp.DClDAlpha/math.Max(1.0, p.spec.ClAlpha)))
+	}
+	return SectionSample{
+		Cl:             smp.Cl,
+		DClDAlpha:      smp.DClDAlpha,
+		Cd:             smp.Cd,
+		Cm:             smp.Cm,
+		SeparationFrac: sepFrac,
+		Stalled:        stalled,
+		StallMarginRad: margin,
+	}
+}
+
+func blendSectionSamples(a, b SectionSample, t float64) SectionSample {
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	lerp := func(u, v float64) float64 { return u + t*(v-u) }
+	return SectionSample{
+		Cl:             lerp(a.Cl, b.Cl),
+		DClDAlpha:      lerp(a.DClDAlpha, b.DClDAlpha),
+		Cd:             lerp(a.Cd, b.Cd),
+		Cm:             lerp(a.Cm, b.Cm),
+		SeparationFrac: lerp(a.SeparationFrac, b.SeparationFrac),
+		Stalled:        a.Stalled || b.Stalled,
+		StallMarginRad: lerp(a.StallMarginRad, b.StallMarginRad),
+	}
+}
+
+func (p *SectionPolar) evalParametric(alphaEff, reLocal float64) SectionSample {
 
 	// Mild Reynolds scaling across tapered spanwise stations (low tip Re stalls slightly earlier & higher Cd0).
 	reScaleCl := 1.0

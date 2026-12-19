@@ -426,7 +426,8 @@ func (p *TutorialsPanel) CurrentSnapshot() ModelSnapshot {
 		if bp.LastExported != "" {
 			verified = true
 		}
-		return SnapshotFromModelAndAero(m, p.ctrl.LiveAero, p.baselineRev, verified)
+		a, _ := p.ctrl.LiveAeroMassSnapshot()
+		return SnapshotFromModelAndAero(m, a, p.baselineRev, verified)
 	}
 	return SnapshotFromModelAndAero(p.localModel, p.localAero, p.baselineRev, verified)
 }

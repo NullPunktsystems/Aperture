@@ -35,6 +35,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model/equations"
 	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/nurbs"
@@ -56,6 +57,7 @@ type LiveBackend struct {
 	activeHardware   *hardware.HardwareLayout
 	ecnStore         *plm.ECNStore
 	airframeComments *airframevcs.CommentStore
+	eqGraph          *equations.Graph
 	lastVerifiedRev  model.RevisionID
 }
 
@@ -270,6 +272,20 @@ func (lb *LiveBackend) dispatch(ctx context.Context, name string, args map[strin
 		return lb.handleEvoTopologyOptimizeRib(ctx, m, args)
 	case "evo_apply_candidate":
 		return lb.handleEvoApplyCandidate(ctx, m, args)
+	case "trade_study_run":
+		return lb.handleTradeStudyRun(ctx, m, args)
+	case "equations_list":
+		return lb.handleEquationsList(ctx, m, args)
+	case "equations_set":
+		return lb.handleEquationsSet(ctx, m, args)
+	case "equations_eval":
+		return lb.handleEquationsEval(ctx, m, args)
+	case "script_execute":
+		return lb.handleScriptExecute(ctx, m, args)
+	case "montecarlo_run":
+		return lb.handleMonteCarloRun(ctx, m, args)
+	case "report_export":
+		return lb.handleReportExport(ctx, m, args)
 
 	// Competitor-Parity Aeroelastic, Thermal, Sizing, ISAR & Airfoil Lab
 	case "comp_aeroelastic_fsi":

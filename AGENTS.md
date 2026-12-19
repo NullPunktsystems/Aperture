@@ -11,7 +11,7 @@ Skills live in the standalone `NullPunktsystems/Docs` repository (`/mnt/bigdrive
 | [aperture-overview/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-overview/SKILL.md) | Repo layout, `internal/archcheck` DAG rules, Nix builds/tests, security hardening boundaries, deferred roadmap |
 | [aperture-cad-physics/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-cad-physics/SKILL.md) | `pkg/` CAD geometry, aerodynamics (`l0`..`l3`), propulsion, structures, 6-DOF flight, stealth radar, 154-item OEM/ATA + open-data hardware packaging & plumbing |
 | [aperture-vulkan-ui/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-vulkan-ui/SKILL.md) | Hardware Vulkan 4x MSAA viewport (`pkg/render/gpuvk`), Blender 5.1+ Cycles Studio PBR (`pkg/render/cycles`), GLSL shaders, Gio 4-zone IDE, JSON UI schemas, interactive charts |
-| [aperture-mcp-qa/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-mcp-qa/SKILL.md) | 104-tool commercial MCP server (`112` under `-tags internal_research`; `cmd/aperture-mcp`, `pkg/mcp`), live IDE Unix IPC, `--human-mode` usability audits, `pkg/vv` benchmarks |
+| [aperture-mcp-qa/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-mcp-qa/SKILL.md) | 111-tool commercial MCP server (`119` under `-tags internal_research`; `cmd/aperture-mcp`, `pkg/mcp`), live IDE Unix IPC, `--human-mode` usability audits, `pkg/vv` benchmarks |
 | [aperture-blueprints-evo-server/SKILL.md](/mnt/bigdrive/Projects/Docs/apps/aperture/aperture-blueprints-evo-server/SKILL.md) | MIL-DTL-31000B blueprints, per-part mm plans, STEP/IGES/TDP, GPU/Colab wing evolution & surrogates, `aperture-server`, encrypted `.aperture` vaults, Git-style VCS |
 
 ## Golden Nix Build and Test Commands

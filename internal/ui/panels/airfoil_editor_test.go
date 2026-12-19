@@ -61,4 +61,30 @@ func TestAirfoilCSTShaperAndL1PolarFeedback(t *testing.T) {
 	if panel.Feedback() == nil {
 		t.Fatalf("expected async L1 polar feedback to populate within 3s")
 	}
+
+	// 5. XFOIL/XFLR5 multi-Re .polar import and strip.SectionPolar handoff
+	polarTxt := `
+ Calculated polar for: NACA 2412
+ 1 1 Reynolds number fixed          Mach number fixed
+ Mach =   0.000     Re =     0.500 e 6     Ncrit =   9.000
+  alpha    CL        CD       CDp       CM     Top_Xtr  Bot_Xtr
+ ------ -------- --------- --------- -------- -------- --------
+ -2.000   0.0260   0.00790   0.00210  -0.0525   0.8200   0.3300
+  0.000   0.2400   0.00720   0.00180  -0.0532   0.6900   0.7800
+  4.000   0.6650   0.00860   0.00260  -0.0530   0.3900   0.9800
+`
+	if err := panel.ImportXFOILPolarText("NACA 2412", polarTxt); err != nil {
+		t.Fatalf("ImportXFOILPolarText: %v", err)
+	}
+	if panel.ImportedPolarSet() == nil || panel.ImportedPolarSet().Len() != 1 {
+		t.Fatalf("expected 1 imported polar in panel")
+	}
+	sp, err := panel.ImportedSectionPolar()
+	if err != nil || !sp.HasMultiReTable() {
+		t.Fatalf("ImportedSectionPolar failed: sp=%v err=%v", sp, err)
+	}
+	panel.ClearImportedPolars()
+	if panel.ImportedPolarSet() != nil {
+		t.Fatalf("expected nil imported polar after clear")
+	}
 }

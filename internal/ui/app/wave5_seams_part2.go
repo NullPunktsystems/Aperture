@@ -80,6 +80,64 @@ func (c *Controller) ApplyParametricEquations(g *equations.Graph) (*model.Aircra
 	return c.Store.Snapshot(), nil
 }
 
+// AutoEvaluateEquationsOnEdit re-evaluates the parametric Equations DAG whenever
+// the active aircraft model revision changes due to a CAD edit, and applies any
+// derived bindings safely via CommitEditInteractive (zero Undo history wipes).
+func (c *Controller) AutoEvaluateEquationsOnEdit() (map[string]float64, bool, error) {
+	if c == nil {
+		return nil, false, nil
+	}
+	cur, _ := c.ModelAndHardwareSnapshot()
+	if cur == nil {
+		return nil, false, nil
+	}
+	st := c.wave5State()
+	st.mu.Lock()
+	if st.lastAutoEvalRev == cur.Revision {
+		st.mu.Unlock()
+		vals, err := st.eqGraph.Evaluate()
+		return vals, false, err
+	}
+	st.lastAutoEvalRev = cur.Revision
+	g := st.eqGraph
+	st.mu.Unlock()
+
+	vals, err := g.Evaluate()
+	if err != nil {
+		return nil, false, err
+	}
+	bindings := g.Bindings()
+	if len(bindings) == 0 {
+		return vals, false, nil
+	}
+	// Check whether any bound target currently differs from the evaluated DAG value.
+	needsApply := false
+	for _, b := range bindings {
+		want, ok := vals[b.Variable]
+		if !ok {
+			continue
+		}
+		got, rerr := equations.ResolveTarget(cur, b.Target)
+		if rerr != nil || math.Abs(got-want) > 1e-6 {
+			needsApply = true
+			break
+		}
+	}
+	if !needsApply {
+		return vals, false, nil
+	}
+	next, err := c.ApplyParametricEquations(g)
+	if err != nil {
+		return vals, false, err
+	}
+	if next != nil {
+		st.mu.Lock()
+		st.lastAutoEvalRev = next.Revision
+		st.mu.Unlock()
+	}
+	return vals, true, nil
+}
+
 // ExportFabricationNestingAsync runs 1:1 mm laser/CNC sheet nesting and optional LW-PLA
 // 3MF thin-wall shell slicing off the UI thread (#146, #147).
 func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF bool, onDone func(*Wave5NestingSummary, error)) {

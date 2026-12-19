@@ -52,11 +52,27 @@ func (s *ideShell) dispatchWave4Command(cmdID string) bool {
 	case "export_vsp3":
 		s.startWave4ExportVSP3()
 		return true
+	case "import_vsp3":
+		s.startWave4ImportVSP3()
+		return true
 	case "export_cpacs":
 		s.startWave4ExportCPACS()
 		return true
 	case "import_cpacs":
 		s.startWave4ImportCPACS()
+		return true
+	case "step_mode_solid":
+		s.ctrl.SetSTEPExportMode(cad.STEPModeSolidBRepDFM)
+		s.ctrl.LogConsole("EXPORT", "STEP AP242 mode set to Solid B-Rep (DFM)")
+		s.ctrl.PushToast(appbase.ToastInfo, "STEP mode: Solid B-Rep (DFM)", 3*time.Second)
+		return true
+	case "step_mode_nurbs":
+		s.ctrl.SetSTEPExportMode(cad.STEPModeNURBSPatches)
+		s.ctrl.LogConsole("EXPORT", "STEP AP242 mode set to NURBS Surface Patches")
+		s.ctrl.PushToast(appbase.ToastInfo, "STEP mode: NURBS Surface Patches", 3*time.Second)
+		return true
+	case "export_step_solid":
+		s.startWave4ExportSTEPWithMode(cad.STEPModeSolidBRepDFM)
 		return true
 	case "export_step_nurbs":
 		s.startWave4ExportSTEPExtended()
@@ -119,6 +135,32 @@ func (s *ideShell) startWave4ExportVSP3() {
 	}()
 }
 
+func (s *ideShell) startWave4ImportVSP3() {
+	go func() {
+		path, err := pickOpenFile("Import OpenVSP (.vsp3)", "OpenVSP (*.vsp3)", "*.vsp3")
+		if err != nil {
+			if !errors.Is(err, filedialog.ErrCanceled) {
+				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("OpenVSP import failed: %v", err), 5*time.Second)
+			}
+			return
+		}
+		path = strings.TrimSpace(path)
+		if path == "" {
+			return
+		}
+		s.ctrl.ImportOpenVSP3Async(context.Background(), path, func(_ *model.AircraftModel, err error) {
+			if err != nil {
+				s.ctrl.LogConsole("IMPORT", "OpenVSP import failed: %v", err)
+				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("OpenVSP import failed: %v", err), 5*time.Second)
+				return
+			}
+			s.ctrl.RefreshCompGeomAsync()
+			s.ctrl.LogConsole("IMPORT", "Imported OpenVSP .vsp3 <- %s", path)
+			s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Imported %s", filepath.Base(path)), 4*time.Second)
+		})
+	}()
+}
+
 func (s *ideShell) startWave4ExportCPACS() {
 	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
 		s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
@@ -176,18 +218,28 @@ func (s *ideShell) startWave4ImportCPACS() {
 }
 
 func (s *ideShell) startWave4ExportSTEPExtended() {
+	s.startWave4ExportSTEPWithMode(s.ctrl.STEPExportMode())
+}
+
+func (s *ideShell) startWave4ExportSTEPWithMode(mode cad.STEPExportMode) {
 	if err := s.ctrl.CheckExportLicense("step"); err != nil {
 		if errors.Is(err, evalgate.ErrLicenseRequired) {
 			s.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
 		} else {
-			s.ctrl.LogConsole("EXPORT", "NURBS STEP export unavailable: %v", err)
+			s.ctrl.LogConsole("EXPORT", "STEP AP242 export unavailable: %v", err)
 			s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("STEP export failed: %v", err), 5*time.Second)
 		}
 		return
 	}
-	defaultName := fmt.Sprintf("aperture_nurbs_%s.step", time.Now().Format("20060102_150405"))
+	suffix := "solid"
+	dialogTitle := "Export STEP AP242 Solid B-Rep (.step)"
+	if mode == cad.STEPModeNURBSPatches {
+		suffix = "nurbs"
+		dialogTitle = "Export NURBS STEP AP242 (.step)"
+	}
+	defaultName := fmt.Sprintf("aperture_%s_%s.step", suffix, time.Now().Format("20060102_150405"))
 	go func() {
-		path, err := pickSaveFile("Export NURBS STEP AP242 (.step)", defaultName, "STEP CAD (*.step;*.stp)", "*.step")
+		path, err := pickSaveFile(dialogTitle, defaultName, "STEP CAD (*.step;*.stp)", "*.step")
 		if err != nil {
 			if !errors.Is(err, filedialog.ErrCanceled) {
 				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("STEP export failed: %v", err), 5*time.Second)
@@ -199,16 +251,20 @@ func (s *ideShell) startWave4ExportSTEPExtended() {
 			return
 		}
 		opts := cad.STEPExportOptions{
-			IncludeNURBSPatches:   true,
-			IncludeControlCutouts: true,
+			PMI: cad.STEPPMIOptions{
+				IncludePMI: true,
+				Mode:       mode,
+			},
+			IncludeNURBSPatches:   mode == cad.STEPModeNURBSPatches,
+			IncludeControlCutouts: mode == cad.STEPModeNURBSPatches,
 		}
 		s.ctrl.ExportSTEPExtendedAsync(context.Background(), path, opts, true, func(err error) {
 			if err != nil {
-				s.ctrl.LogConsole("EXPORT", "NURBS STEP export failed: %v", err)
+				s.ctrl.LogConsole("EXPORT", "STEP AP242 export failed: %v", err)
 				s.ctrl.PushToast(appbase.ToastError, fmt.Sprintf("STEP export failed: %v", err), 5*time.Second)
 				return
 			}
-			s.ctrl.LogConsole("EXPORT", "Exported NURBS STEP AP242 -> %s", path)
+			s.ctrl.LogConsole("EXPORT", "Exported STEP AP242 (%s) -> %s", mode.String(), path)
 			s.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s", filepath.Base(path)), 4*time.Second)
 		})
 	}()

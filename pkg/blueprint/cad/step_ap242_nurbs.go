@@ -12,6 +12,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
@@ -27,6 +28,7 @@ type STEPExportOptions struct {
 	IncludeNURBSPatches   bool
 	IncludeControlCutouts bool
 	Hardware              *hardware.HardwareLayout
+	Livery                *livery.LiverySpec
 }
 
 const (
@@ -46,7 +48,7 @@ func ExportSTEPAP242Extended(m *model.AircraftModel, opts STEPExportOptions) ([]
 		return nil, err
 	}
 
-	asm := aircraftToCADAssemblyWithOptions(m, opts.PMI)
+	asm := aircraftToCADAssemblyWithAppearance(m, opts.PMI, opts.Livery)
 	if opts.Hardware != nil && len(opts.Hardware.Items) > 0 {
 		asm.Parts = append(asm.Parts, hardwareLayoutToCADParts(opts.Hardware, m.Structure.MaterialSpec)...)
 	}
@@ -57,7 +59,9 @@ func ExportSTEPAP242Extended(m *model.AircraftModel, opts STEPExportOptions) ([]
 		patches    []cadexport.NURBSSurface
 		wingDoneCh chan struct{}
 	)
-	if (opts.IncludeNURBSPatches || opts.IncludeControlCutouts) && len(m.Geometry.Wings) > 0 {
+	wantAppendedNURBS := (opts.IncludeNURBSPatches || opts.IncludeControlCutouts) &&
+		(opts.PMI.Mode != cadexport.NURBSPatches || opts.IncludeControlCutouts)
+	if wantAppendedNURBS && len(m.Geometry.Wings) > 0 {
 		wingDoneCh = make(chan struct{})
 		go func() {
 			defer close(wingDoneCh)

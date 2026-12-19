@@ -760,6 +760,7 @@ type LivePhysicsSnapshot struct {
 	LiveCGEnvelope mass.CGEnvelopeReport
 	LiveAero       LiveAeroState
 	LiveProp       LivePropState
+	LiveFlight     LiveFlightState
 	LatestTelem    TelemetryFrame
 	PropAltM       float64
 	AeroMach       float64
@@ -782,6 +783,7 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 		LiveCGEnvelope: rollup.CGEnvelope,
 		LiveAero:       c.LiveAero,
 		LiveProp:       c.LiveProp,
+		LiveFlight:     c.LiveFlight,
 		LatestTelem:    c.LatestTelem,
 		PropAltM:       c.PropAltM,
 		AeroMach:       c.AeroMach,

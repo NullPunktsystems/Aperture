@@ -23,6 +23,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
 	"github.com/NullPunktsystems/Aperture/pkg/mission"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Aperture/pkg/structures"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -35,9 +36,11 @@ import (
 // latest asynchronous solver outputs for Stage 2 wiring and tests.
 type MissionPanelSnapshot struct {
 	Computing     bool
-	Mission       mission.MissionPerfSummary
-	MissionValid  bool
-	Rocket        mission.RocketAscentResult
+	Mission        mission.MissionPerfSummary
+	MissionValid   bool
+	TimeMarch      mission.MissionResult
+	TimeMarchValid bool
+	Rocket         mission.RocketAscentResult
 	RocketValid   bool
 	Motor         *mission.RocketMotor
 	Envelope      mission.FlightEnvelopeResult
@@ -58,9 +61,10 @@ type MissionPanel struct {
 	ctrl *app.Controller
 
 	tab       int
-	tabClicks [5]widget.Clickable
+	tabClicks [6]widget.Clickable
 	tabList   widget.List
 	stagingW8 *MissionStagingW8SubTab
+	builder   MissionBuilderState
 
 	// Interactive chart states
 	chartPayloadRange charts.State
@@ -109,9 +113,11 @@ type MissionPanel struct {
 	envMaxMach    float64
 	motor         *mission.RocketMotor
 	motorStatus   string
-	missionRes    mission.MissionPerfSummary
-	missionValid  bool
-	rocketRes     mission.RocketAscentResult
+	missionRes     mission.MissionPerfSummary
+	missionValid   bool
+	timeMarchRes   mission.MissionResult
+	timeMarchValid bool
+	rocketRes      mission.RocketAscentResult
 	rocketValid   bool
 	envRes        mission.FlightEnvelopeResult
 	envValid      bool
@@ -133,15 +139,15 @@ func NewMissionPanel(ctrl *app.Controller) *MissionPanel {
 func (p *MissionPanel) ID() dock.PanelID { return "mission_perf" }
 func (p *MissionPanel) Title() string    { return "Mission & Envelope" }
 
-// SetTab selects the active sub-tab (0=Mission, 1=Rocket, 2=V-n, 3=Alt-Mach).
+// SetTab selects the active sub-tab (0=Mission, 1=Rocket, 2=V-n, 3=Alt-Mach, 4=Multi-Stage, 5=Segments).
 func (p *MissionPanel) SetTab(tab int) {
 	if p == nil {
 		return
 	}
 	if tab < 0 {
 		tab = 0
-	} else if tab > 3 {
-		tab = 3
+	} else if tab > 5 {
+		tab = 5
 	}
 	p.tab = tab
 	if p.ctrl != nil {
@@ -157,10 +163,12 @@ func (p *MissionPanel) Snapshot() MissionPanelSnapshot {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	return MissionPanelSnapshot{
-		Computing:     p.computing,
-		Mission:       p.missionRes,
-		MissionValid:  p.missionValid,
-		Rocket:        p.rocketRes,
+		Computing:      p.computing,
+		Mission:        p.missionRes,
+		MissionValid:   p.missionValid,
+		TimeMarch:      p.timeMarchRes,
+		TimeMarchValid: p.timeMarchValid,
+		Rocket:         p.rocketRes,
 		RocketValid:   p.rocketValid,
 		Motor:         p.motor,
 		Envelope:      p.envRes,
@@ -213,6 +221,7 @@ func (p *MissionPanel) ensureInit() {
 	if p.motor != nil {
 		p.motorStatus = fmt.Sprintf("%s (%s, %.0f Ns)", p.motor.Name, p.motor.ImpulseClass, p.motor.TotalImpulseNs)
 	}
+	p.builder.segments = mission.DefaultMissionSegments(p.propMode, p.cruiseAltM, p.cruiseMach*320.0)
 	p.inited = true
 	p.mu.Unlock()
 
@@ -259,10 +268,39 @@ func (p *MissionPanel) syncFromControllerLocked(force bool) {
 			break
 		}
 	}
-	if _, massSnap := p.ctrl.LiveAeroMassSnapshot(); massSnap.MassKg > 1.0 {
-		total := massSnap.MassKg
-		p.maxPayloadKg = math.Max(1.0, math.Round(total*0.20))
-		p.maxFuelKg = math.Max(1.0, math.Round(total*0.22))
+	// Derive actual payload and fuel weights from model MassItems without
+	// clobbering small UAV weights with hardcoded 20%/22% floors.
+	var actualPay, actualFuel float64
+	for _, it := range m.MassItems {
+		if it.MassKg <= 0 {
+			continue
+		}
+		cat := strings.ToLower(strings.TrimSpace(it.Category))
+		switch cat {
+		case "payload", "store":
+			actualPay += it.MassKg
+		case "fuel", "propellant":
+			actualFuel += it.MassKg
+		}
+	}
+	if actualPay > 0 {
+		p.maxPayloadKg = actualPay
+	} else if _, massSnap := p.ctrl.LiveAeroMassSnapshot(); massSnap.MassKg > 0 && p.maxPayloadKg > massSnap.MassKg*0.8 {
+		p.maxPayloadKg = massSnap.MassKg * 0.15
+	}
+	if actualFuel > 0 {
+		p.maxFuelKg = actualFuel
+	} else if p.propMode == mission.PropElectric {
+		p.maxFuelKg = 0
+	} else if _, massSnap := p.ctrl.LiveAeroMassSnapshot(); massSnap.MassKg > 0 && p.maxFuelKg > massSnap.MassKg*0.8 {
+		p.maxFuelKg = massSnap.MassKg * 0.15
+	}
+	if len(p.builder.segments) == 0 {
+		spd := p.cruiseMach * 320.0
+		if p.propMode == mission.PropElectric {
+			spd = math.Min(math.Max(spd, 12.0), 28.0)
+		}
+		p.builder.segments = mission.DefaultMissionSegments(p.propMode, p.cruiseAltM, spd)
 	}
 }
 
@@ -405,24 +443,26 @@ func (p *MissionPanel) TriggerRecompute() {
 	envNNeg := p.envNLimitNeg
 	envMaxMach := p.envMaxMach
 	motor := p.motor
+	segs := make([]mission.MissionSegment, len(p.builder.segments))
+	copy(segs, p.builder.segments)
 	p.mu.Unlock()
 
 	if clMax > 0.5 && envCLMax <= 0 {
 		envCLMax = clMax
 	}
-	if totalMass <= 1.0 {
+	if totalMass <= 0.05 {
 		if mode == mission.PropElectric {
-			totalMass = 10.0
+			totalMass = 2.0
 		} else {
 			totalMass = 1200.0
 		}
 	}
-	oew := math.Max(1.0, totalMass-maxPay-maxFuel)
+	oew := math.Max(0.05, totalMass-maxPay-maxFuel)
 	if mode == mission.PropElectric {
-		battMass := math.Max(0.5, battWh/180.0)
-		oew = math.Max(1.0, totalMass-maxPay-battMass)
+		battMass := math.Min(totalMass*0.45, math.Max(0.05, battWh/180.0))
+		oew = math.Max(0.05, totalMass-maxPay-battMass)
 	}
-	mtow := math.Max(oew+maxPay+1.0, totalMass)
+	mtow := math.Max(oew+maxPay, totalMass)
 
 	go func() {
 		defer close(doneCh)
@@ -454,6 +494,48 @@ func (p *MissionPanel) TriggerRecompute() {
 		if mErr != nil {
 			errs = append(errs, mErr.Error())
 		}
+
+		tmOpts := mission.TimeMarchOptions{
+			Mode:            mode,
+			MinMassKg:       oew,
+			PeukertExponent: 1.05,
+			PeukertRefHours: 1.0,
+			MinSoC:          0.05,
+		}
+		if mode == mission.PropElectric {
+			if snapModel != nil {
+				for _, pr := range snapModel.Propulsion {
+					if strings.EqualFold(pr.Type, "electric") {
+						ep := prop.DefaultElectricPowertrain(pr, math.Max(10.0, cruiseMach*320.0), cruiseAlt, 0.75)
+						if battWh > 0 && ep.BatteryCellsS > 0 {
+							ep.BatteryCapAh = battWh / (3.7 * float64(ep.BatteryCellsS))
+						}
+						ep.BatterySoC = 1.0
+						batt := prop.NewBatteryPack2RC(ep, 288.15)
+						tmOpts.ElectricPowertrain = &ep
+						tmOpts.Battery = &batt
+						if pr.Count > 0 {
+							tmOpts.NumMotors = pr.Count
+						}
+						break
+					}
+				}
+			}
+			if tmOpts.Battery == nil {
+				cells := 6
+				capAh := math.Max(0.5, battWh/(3.7*float64(cells)))
+				tmOpts.Battery = &prop.BatteryPack2RC{
+					CapacityAh:  capAh,
+					CellsSeries: cells,
+					CellsPar:    1,
+					R0Ohm:       0.004 * float64(cells) * (5.0 / math.Max(capAh, 1.0)),
+					MaxCRate:    25.0,
+					SoC:         1.0,
+					TempK:       288.15,
+				}
+			}
+		}
+		tmRes := mission.RunTimeMarchingMissionWithOptions(pm, mtow, segs, tmOpts)
 
 		if ctx.Err() != nil {
 			return
@@ -528,6 +610,8 @@ func (p *MissionPanel) TriggerRecompute() {
 		if p.seq == mySeq {
 			p.missionRes = mRes
 			p.missionValid = mErr == nil
+			p.timeMarchRes = tmRes
+			p.timeMarchValid = true
 			p.rocketRes = rRes
 			p.rocketValid = rValid
 			p.envRes = eRes
@@ -548,7 +632,7 @@ func (p *MissionPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 	p.ensureInit()
 	p.syncFromControllerLocked(false)
 
-	tabs := [5]string{"Mission", "Rocket", "V-n", "Alt-Mach", "Multi-Stage"}
+	tabs := [6]string{"Mission", "Rocket", "V-n", "Alt-Mach", "Multi-Stage", "Segments"}
 	p.tabList.Axis = layout.Horizontal
 	snap := p.Snapshot()
 
@@ -591,6 +675,8 @@ func (p *MissionPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimens
 					p.stagingW8 = NewMissionStagingW8SubTab()
 				}
 				return p.stagingW8.Layout(gtx, th, p.ctrl)
+			case 5:
+				return p.layoutSegmentsTab(gtx, th, snap)
 			default:
 				return p.layoutMissionTab(gtx, th, snap)
 			}

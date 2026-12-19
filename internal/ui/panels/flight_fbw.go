@@ -217,7 +217,7 @@ func (p *FCSGraphPanel) ID() dock.PanelID { return "fcs_graph" }
 func (p *FCSGraphPanel) Title() string    { return "FBW FCS Block Diagram" }
 
 func (p *FCSGraphPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	lf := p.ctrl.LiveFlight
+	lf := p.ctrl.SnapshotLivePhysics().LiveFlight
 	mg := lf.Margins
 	lim := lf.EnvLimits
 

@@ -19,7 +19,7 @@ var promptsJSON []byte
 //go:embed data/resources.json
 var resourcesJSON []byte
 
-func expectedCatalogToolCount() int { return 112 }
+func expectedCatalogToolCount() int { return 119 }
 
 func handleResearchMCPTool(cur *model.AircraftModel, name string, args map[string]any) (*CallToolResult, bool) {
 	if name != "lidar_stealth_analyze" {

@@ -12,6 +12,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	geomio "github.com/NullPunktsystems/Aperture/pkg/geom/io"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/io/cpacs"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
@@ -28,12 +29,13 @@ type CADInteropStatus struct {
 }
 
 type cadInteropState struct {
-	mu        sync.RWMutex
-	busy      bool
-	lastOp    string
-	lastPath  string
-	lastError string
-	envelopes []*cadimport.ReferenceEnvelope
+	mu             sync.RWMutex
+	busy           bool
+	lastOp         string
+	lastPath       string
+	lastError      string
+	stepExportMode cad.STEPExportMode
+	envelopes      []*cadimport.ReferenceEnvelope
 }
 
 var cadInteropStore sync.Map // map[*Controller]*cadInteropState
@@ -195,6 +197,56 @@ func writeValidatedFile(path string, data []byte) error {
 	return os.WriteFile(clean, data, 0o600)
 }
 
+// STEPExportMode returns the currently selected STEP AP242 export mode
+// (SolidBRepDFM default vs NURBSPatches).
+func (c *Controller) STEPExportMode() cad.STEPExportMode {
+	st := c.interopState()
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.stepExportMode
+}
+
+// SetSTEPExportMode updates the active STEP AP242 export mode selector.
+func (c *Controller) SetSTEPExportMode(mode cad.STEPExportMode) {
+	st := c.interopState()
+	st.mu.Lock()
+	st.stepExportMode = mode
+	st.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+// ImportOpenVSP3File imports an OpenVSP v3 (.vsp3) XML file and replaces the active aircraft model.
+func (c *Controller) ImportOpenVSP3File(path string) (*model.AircraftModel, error) {
+	m, err := geomio.ImportOpenVSP3File(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := c.SetModel(m); err != nil {
+		return nil, err
+	}
+	c.LogConsole("CAD", "Imported OpenVSP .vsp3 aircraft %q from %s", m.Meta.Name, filepath.Base(path))
+	return m, nil
+}
+
+// ImportOpenVSP3Async imports an OpenVSP .vsp3 file off the UI thread with cancellation.
+func (c *Controller) ImportOpenVSP3Async(ctx context.Context, path string, onDone func(*model.AircraftModel, error)) {
+	c.setInteropStatus(true, "import_vsp3", path, nil)
+	go func() {
+		if ctx != nil && ctx.Err() != nil {
+			c.setInteropStatus(false, "import_vsp3", path, ctx.Err())
+			if onDone != nil {
+				onDone(nil, ctx.Err())
+			}
+			return
+		}
+		m, err := c.ImportOpenVSP3File(path)
+		c.setInteropStatus(false, "import_vsp3", path, err)
+		if onDone != nil {
+			onDone(m, err)
+		}
+	}()
+}
+
 // ExportOpenVSP3File exports the active aircraft model to an OpenVSP .vsp3 file.
 func (c *Controller) ExportOpenVSP3File(path string) error {
 	m, _ := c.ModelAndHardwareSnapshot()
@@ -307,6 +359,11 @@ func (c *Controller) ExportSTEPExtendedFile(path string, opts cad.STEPExportOpti
 	}
 	if includeLiveHardware && opts.Hardware == nil {
 		opts.Hardware = hw
+	}
+	if opts.Livery == nil {
+		c.mu.RLock()
+		opts.Livery = c.ActiveLivery
+		c.mu.RUnlock()
 	}
 	raw, err := cad.ExportSTEPAP242Extended(m, opts)
 	if err != nil {

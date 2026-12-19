@@ -17,6 +17,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/plot"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -174,10 +175,15 @@ func (s *aeroExportSection) triggerExport(ctrl *app.Controller, kind app.ExportD
 // polarOverlayState manages Baseline Polar A pinning and live Polar B
 // comparison inside AeroPolarPanel.
 type polarOverlayState struct {
-	mu         sync.RWMutex
-	baseline   *app.PolarSnapshot
-	pinClick   widget.Clickable
-	clearClick widget.Clickable
+	mu             sync.RWMutex
+	baseline       *app.PolarSnapshot
+	pinClick       widget.Clickable
+	clearClick     widget.Clickable
+	refPolar       *refdata.PolarDataset
+	refVisible     bool
+	refImportClick widget.Clickable
+	refToggleClick widget.Clickable
+	refClearClick  widget.Clickable
 }
 
 // PinBaseline captures the active LiveAero polar as Baseline Polar A.
@@ -248,6 +254,7 @@ func (o *polarOverlayState) layoutToolbarControls(gtx layout.Context, th *theme.
 			})
 		}))
 	}
+	children = append(children, o.layoutRefCSVControls(gtx, th, ctrl)...)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
@@ -291,40 +298,38 @@ func (o *polarOverlayState) layoutDeltaStrip(gtx layout.Context, th *theme.Theme
 // buildPolarOverlaySeries appends Baseline Polar A as a dashed comparison curve
 // to the active live Polar B series for the selected chart kind.
 func (o *polarOverlayState) mergeSeries(chartKind int, live []plot.SeriesData) []plot.SeriesData {
-	base, ok := o.Snapshot()
-	if !ok {
-		return live
-	}
-	out := make([]plot.SeriesData, 0, len(live)+1)
+	out := make([]plot.SeriesData, 0, len(live)+2)
 	out = append(out, live...)
-	switch chartKind {
-	case 0: // CL vs Alpha
-		out = append(out, plot.SeriesData{
-			Name:   base.Label + " CL(a)",
-			X:      base.AlphaDeg,
-			Y:      base.CL,
-			Dashed: true,
-		})
-	case 1: // Drag Polar
-		if len(base.CDTotal) >= 2 && len(base.CL) >= 2 {
+	if base, ok := o.Snapshot(); ok {
+		switch chartKind {
+		case 0: // CL vs Alpha
 			out = append(out, plot.SeriesData{
-				Name:   base.Label + " CD_total",
-				X:      base.CDTotal,
+				Name:   base.Label + " CL(a)",
+				X:      base.AlphaDeg,
 				Y:      base.CL,
 				Dashed: true,
 			})
-		}
-	case 2: // Spanload Cl(y)
-		if len(base.SpanY) >= 2 && len(base.SpanCl) >= 2 {
-			out = append(out, plot.SeriesData{
-				Name:   base.Label + " Cl(y)",
-				X:      base.SpanY,
-				Y:      base.SpanCl,
-				Dashed: true,
-			})
+		case 1: // Drag Polar
+			if len(base.CDTotal) >= 2 && len(base.CL) >= 2 {
+				out = append(out, plot.SeriesData{
+					Name:   base.Label + " CD_total",
+					X:      base.CDTotal,
+					Y:      base.CL,
+					Dashed: true,
+				})
+			}
+		case 2: // Spanload Cl(y)
+			if len(base.SpanY) >= 2 && len(base.SpanCl) >= 2 {
+				out = append(out, plot.SeriesData{
+					Name:   base.Label + " Cl(y)",
+					X:      base.SpanY,
+					Y:      base.SpanCl,
+					Dashed: true,
+				})
+			}
 		}
 	}
-	return out
+	return o.mergeReferenceSeries(chartKind, out)
 }
 
 // PinBaseline pins the active LiveAero polar as Baseline Polar A for overlay comparison.
@@ -365,7 +370,7 @@ func (p *AeroPolarPanel) MergePolarSeries(chartKind int) []plot.SeriesData {
 	if p == nil || p.ctrl == nil {
 		return nil
 	}
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	var live []plot.SeriesData
 	switch chartKind {
 	case 1:

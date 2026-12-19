@@ -22,8 +22,7 @@ import (
 )
 
 func (p *PropertyInspectorPanel) shapeTabRows(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) []layout.FlexChild {
-	massSt := p.ctrl.LiveMass
-	aero := p.ctrl.LiveAero
+	aero, massSt := p.ctrl.LiveAeroMassSnapshot()
 	sm := 8.0
 	if aero.CLAlpha > 0.2 {
 		sm = -aero.CmAlpha / aero.CLAlpha * 100.0

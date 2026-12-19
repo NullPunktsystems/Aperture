@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/flight/oei"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -195,8 +196,10 @@ func TestSafetyAcousticsPanel_LiveModelBindingAcrossFourTabs(t *testing.T) {
 		t.Fatal("expected non-nil OEI V_MC snapshots")
 	}
 	if windmillSnap.OEIVMC.VMCEASMPS <= featheredSnap.OEIVMC.VMCEASMPS {
-		t.Errorf("expected windmilling V_MC (%.2f) > feathered V_MC (%.2f)",
-			windmillSnap.OEIVMC.VMCEASMPS, featheredSnap.OEIVMC.VMCEASMPS)
+		t.Errorf("expected windmilling V_MC (%.2f, lim=%s) > feathered V_MC (%.2f, lim=%s); derivs=%+v",
+			windmillSnap.OEIVMC.VMCEASMPS, windmillSnap.OEIVMC.LimitingControl,
+			featheredSnap.OEIVMC.VMCEASMPS, featheredSnap.OEIVMC.LimitingControl,
+			featheredSnap.LiveOEIDeriv)
 	}
 
 	// 3. Tab 2 (#180 FOV & Occlusion): occluders + prop disks + 3D toggle + Wave6FOVConfig sync.
@@ -323,5 +326,39 @@ func TestSafetyAcousticsPanel_ConcurrentRace(t *testing.T) {
 	}
 	if snap := p.Snapshot(); snap.Busy {
 		t.Fatal("expected Busy=false after WaitIdle")
+	}
+}
+
+func TestSafetyAcousticsPanelHQAndLiveVLMOEI(t *testing.T) {
+	p := NewSafetyAcousticsPanel(nil)
+	p.SetHQParams(flight.ClassIV, flight.PhaseCatA)
+	snap := p.RecomputeSync(context.Background())
+	if snap.HQReport == nil {
+		t.Fatal("expected HQReport to be populated on RecomputeSync")
+	}
+	if snap.HQReport.Class != flight.ClassIV || snap.HQReport.Phase != flight.PhaseCatA {
+		t.Fatalf("unexpected HQ class/phase: %+v", snap.HQReport)
+	}
+	if snap.HQReport.CAP <= 0 || snap.HQReport.PB2V <= 0 || len(snap.HQReport.Modes) < 3 {
+		t.Fatalf("expected non-zero CAP, pb/2V, and dynamic modes, got %+v", snap.HQReport)
+	}
+	if snap.LiveOEIDeriv.CnDeltaR == 0 || snap.LiveOEIDeriv.ClDeltaA == 0 {
+		t.Fatalf("expected live VLM OEI control derivatives, got %+v", snap.LiveOEIDeriv)
+	}
+
+	// Render the HQ 1797A tab cleanly.
+	th := theme.New()
+	var ops op.Ops
+	var router input.Router
+	p.SetActiveTab(SafetyTabHQ1797A)
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(440, 820)),
+	}
+	dims := p.Layout(gtx, th)
+	if dims.Size.X <= 0 || dims.Size.Y <= 0 {
+		t.Fatalf("HQ tab layout returned empty dims %v", dims.Size)
 	}
 }

@@ -194,6 +194,8 @@ func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
 		ExternalWettedAreaM2: extWet,
 		ShellMesh:            shellOut,
 		InternalFlowMesh:     flowOut,
+		InnerRings:           innerRings,
+		OuterRings:           outerRings,
 	}, nil
 }
 

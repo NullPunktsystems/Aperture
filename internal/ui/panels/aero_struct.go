@@ -77,7 +77,7 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		p.perfOpen = true
 		p.inited = true
 	}
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	components.SetSliderNorm(&p.slAlt, a.AltM, 0.0, 25000.0)
 	components.SetSliderNorm(&p.slVel, a.VelocityMS, 5.0, 1500.0)
 	components.SetSliderNorm(&p.slMach, a.Mach, 0.02, 5.00)
@@ -256,7 +256,7 @@ func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
 func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	tabs := [8]string{
 		"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab",
 		"Cm vs Alpha", "Stall Cl_max(Re)", "Rocket CN/CD/Xcp", "Slipstream/Strip",
@@ -427,9 +427,10 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	if p.sizingSliders == nil {
 		p.sizingSliders = make(map[string]*widget.Float)
 	}
-	pr := p.ctrl.LiveProp
+	snap := p.ctrl.SnapshotLivePhysics()
+	pr := snap.LiveProp
 	pla := p.ctrl.PropPLA
-	alt := p.ctrl.PropAltM
+	alt := snap.PropAltM
 	m := p.ctrl.Store.Snapshot()
 
 	plaIdx := 1
@@ -513,7 +514,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			}
 			selSpec = m.Propulsion[idx]
 		}
-		up := p.uavCard.Params(selSpec, pr, p.ctrl.LiveAero.VelocityMS)
+		up := p.uavCard.Params(selSpec, pr, snap.LiveAero.VelocityMS)
 		uavParams = &up
 	}
 	chartBundle := BuildPropulsionCharts(pr, m, p.propList.Selected, uavParams)
@@ -571,8 +572,8 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 // SAWE Mass & CG Envelope (#77/#78/#110), and Model Health Checklist (#109).
 type StructVnPanel struct {
 	ctrl        *app.Controller
-	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health, 8=W5 Flutter
-	tabClicks   [9]widget.Clickable
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health, 8=W5 Flutter, 9=CG Potato
+	tabClicks   [10]widget.Clickable
 	tabList     widget.List
 	list        widget.List
 	chartVn     charts.State
@@ -580,6 +581,7 @@ type StructVnPanel struct {
 	materials   MaterialsLibrarySection
 	w7          structW7State
 	w8          *AeroStructW8SubTab
+	potato      *CGPotatoSubTab
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -605,7 +607,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		mosCol = th.Pal.StatusCritical
 	}
 
-	tabs := [9]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter"}
+	tabs := [10]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter", "CG Potato"}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -675,6 +677,8 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					p.w8.OnSceneDirty = func() { NotifyViewportWave56Dirty(p.ctrl) }
 				}
 				return p.w8.LayoutFlutter(gtx, th, p.ctrl)
+			case 9:
+				return p.layoutCGPotato(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {

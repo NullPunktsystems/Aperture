@@ -16,6 +16,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/charts"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/acoustics"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/groundeffect"
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
 	"github.com/NullPunktsystems/Aperture/pkg/flight/oei"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/fov"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -32,10 +33,11 @@ const (
 	SafetyTabOEIVMC       = 1
 	SafetyTabFOV          = 2
 	SafetyTabAcoustics    = 3
+	SafetyTabHQ1797A      = 4
 )
 
 var (
-	safetyTabLabels      = []string{"IGE/OGE", "OEI V_MC", "FOV Cones", "Acoustics"}
+	safetyTabLabels      = []string{"IGE/OGE", "OEI V_MC", "FOV", "Acoustics", "HQ 1797A"}
 	oeiFailureModeLabels = []string{"Feathered", "Windmilling", "Stopped Rotor"}
 	oeiBankModeLabels    = []string{"5 deg Into Live", "Zero Sideslip", "Wings Level"}
 	fovShapeLabels       = []string{"Rectangular", "Circular"}
@@ -65,6 +67,10 @@ type SafetyAcousticsParams struct {
 	RotorRPM       float64
 	NumBlades      int
 	FlightSpeedMPS float64
+
+	// MIL-STD-1797A / CS-23 Flying Qualities
+	HQClass flight.HQAircraftClass
+	HQPhase flight.HQFlightPhase
 }
 
 // SafetyAcousticsSnapshot provides a race-free view of the active F6 solver
@@ -88,6 +94,8 @@ type SafetyAcousticsSnapshot struct {
 	SensorFOV    *fov.FOVOcclusionResult
 	Observer     *acoustics.ObserverResult
 	NoiseGrid    *acoustics.NoiseContourGrid
+	HQReport     *flight.HQReport
+	LiveOEIDeriv oei.LateralDerivatives
 }
 
 // SafetyAcousticsPanel provides the dedicated Wave 6 Blob F6 workbench panel
@@ -114,10 +122,12 @@ type SafetyAcousticsPanel struct {
 	idleCh        chan struct{}
 
 	// Retained Gio widget state (UI thread only).
-	scrollList widget.List
-	tabClicks  [4]widget.Clickable
-	btnRefresh widget.Clickable
-	btnReset   widget.Clickable
+	scrollList    widget.List
+	tabClicks     [5]widget.Clickable
+	btnRefresh    widget.Clickable
+	btnReset      widget.Clickable
+	hqClassClicks [4]widget.Clickable
+	hqPhaseClicks [3]widget.Clickable
 
 	// #178 IGE/OGE controls & charts
 	slHeightAGL widget.Float
@@ -180,9 +190,9 @@ func (p *SafetyAcousticsPanel) ActiveTab() int {
 	return p.activeTab
 }
 
-// SetActiveTab selects one of SafetyTabGroundEffect..SafetyTabAcoustics.
+// SetActiveTab selects one of SafetyTabGroundEffect..SafetyTabHQ1797A.
 func (p *SafetyAcousticsPanel) SetActiveTab(tab int) {
-	if tab < SafetyTabGroundEffect || tab > SafetyTabAcoustics {
+	if tab < SafetyTabGroundEffect || tab > SafetyTabHQ1797A {
 		return
 	}
 	p.mu.Lock()
@@ -363,6 +373,8 @@ func (p *SafetyAcousticsPanel) resetDefaultsLocked(m *model.AircraftModel) {
 		RotorRPM:        defaultRPM,
 		NumBlades:       propBlades,
 		FlightSpeedMPS:  58.0,
+		HQClass:         flight.ClassI,
+		HQPhase:         flight.PhaseCatB,
 	}
 }
 
@@ -506,8 +518,9 @@ func (p *SafetyAcousticsPanel) evaluateAll(ctx context.Context, params SafetyAco
 	}
 	var errs []string
 
-	// 1. Mirror-VLM Ground Effect (#178)
-	if vlm, err := buildSafetyVLMMesh(m); err == nil && vlm != nil {
+	// 1. Mirror-VLM Ground Effect (#178) & live VLM derivatives
+	vlm, vlmErr := buildSafetyVLMMesh(m)
+	if vlmErr == nil && vlm != nil {
 		alphaRad := params.AlphaDeg * math.Pi / 180.0
 		hSafe := safeGroundHeightForVLM(vlm, alphaRad, params.HeightAGLM)
 		cfg := groundeffect.Config{
@@ -528,11 +541,13 @@ func (p *SafetyAcousticsPanel) evaluateAll(ctx context.Context, params SafetyAco
 		if sw, sErr := groundeffect.SweepHeight(ctx, vlm, cfg, heights); sErr == nil {
 			out.HeightSweep = sw
 		}
-	} else if err != nil {
-		errs = append(errs, "VLM: "+err.Error())
+	} else if vlmErr != nil {
+		errs = append(errs, "VLM: "+vlmErr.Error())
 	}
 
-	// 2. One-Engine-Inoperative V_MC (#179) bound to live m.Propulsion
+	// 2. One-Engine-Inoperative V_MC (#179) bound to live m.Propulsion & live VLM derivatives
+	liveDerivs, vlmSol := deriveLiveVLMLateralDerivs(ctx, m, vlm, p.ctrl, clampPanelFloat(params.Mach, 0.05, 0.75))
+	out.LiveOEIDeriv = liveDerivs
 	engines, synthNote := buildOEIEnginesFromModel(m, massKg, bRef, propDiam)
 	out.SyntheticTwinNote = synthNote
 	out.EngineIDs = make([]string, len(engines))
@@ -551,13 +566,14 @@ func (p *SafetyAcousticsPanel) evaluateAll(ctx context.Context, params SafetyAco
 		Engines:           engines,
 		FailedEngineIndex: failIdx,
 		FailureMode:       params.FailureMode,
-		Derivs:            deriveLateralDerivs(p.ctrl),
+		Derivs:            liveDerivs,
 		Polar:             oei.PolarParams{CD0: 0.032, OswaldE: 0.80, CLMax: 1.65},
 		MaxRudderRad:      clampPanelFloat(params.MaxRudderDeg, 12.0, 38.0) * math.Pi / 180.0,
 		MaxAileronRad:     24.0 * math.Pi / 180.0,
 		BankMode:          params.BankMode,
 		MaxBankRad:        5.0 * math.Pi / 180.0,
 	}
+	out.HQReport = evaluateLiveHQReport(m, vlmSol, massKg, sRef, bRef, params)
 	if params.BankMode == oei.BankFixed {
 		oeiCfg.FixedBankRad = 0.0
 	}
@@ -683,8 +699,10 @@ func (p *SafetyAcousticsPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 				rows = p.buildOEIRows(th, params, snap)
 			case SafetyTabFOV:
 				rows = p.buildFOVRows(th, params, snap)
-			default:
+			case SafetyTabAcoustics:
 				rows = p.buildAcousticsRows(th, params, snap)
+			default:
+				rows = p.buildHQRows(th, params, snap)
 			}
 			p.scrollList.Axis = layout.Vertical
 			return panelScrollList(gtx, th, &p.scrollList, len(rows), func(gtx layout.Context, i int) layout.Dimensions {

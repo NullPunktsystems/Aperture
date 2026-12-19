@@ -155,12 +155,14 @@ func formatPhysicsMassKg(kg float64) string {
 }
 
 func (p *IDEPropertyGridPanel) layoutPhysics(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
-	c, a, pr := p.ctrl, p.ctrl.LiveAero, p.ctrl.LiveProp
+	c := p.ctrl
+	snap := c.SnapshotLivePhysics()
+	a, pr := snap.LiveAero, snap.LiveProp
 	smReadout := formatStaticMarginReadout(a.CLAlpha, a.CmAlpha)
 	flutter, minMoS := "N/A", "N/A"
-	if c.LiveStruct != nil {
-		flutter = th.FormatSpeed(c.LiveStruct.Flutter.FlutterSpeedMS)
-		minMoS = fmt.Sprintf("%.2f", c.LiveStruct.Sizing.MinOverallMoS)
+	if st := c.LiveStructSnapshot(); st != nil {
+		flutter = th.FormatSpeed(st.Flutter.FlutterSpeedMS)
+		minMoS = fmt.Sprintf("%.2f", st.Sizing.MinOverallMoS)
 	}
 	rcsFront, bvrDelta := "N/A", "N/A"
 	if v, ok := c.RadarFrontalDBSM(); ok {

@@ -63,12 +63,13 @@ type WingboxStationSpec struct {
 // SparSizing, RibSizing, BulkheadSizing, SkinPanelSizing, StringerSizing, FastenerJoint,
 // and CompositeLaminate form StructuralSizingResult consumed directly by pkg/blueprint (#25).
 type SparSizing struct {
-	Location    string  `json:"location"` // "front_spar", "rear_spar"
-	StationY    float64 `json:"station_y_m"`
-	WebGaugeM   float64 `json:"web_gauge_m"`
-	CapAreaM2   float64 `json:"cap_area_m2"`
-	MaterialAMS string  `json:"material_ams"`
-	MoSShear    float64 `json:"mos_shear"`
+	Location       string  `json:"location"` // "front_spar", "rear_spar"
+	StationY       float64 `json:"station_y_m"`
+	WebGaugeM      float64 `json:"web_gauge_m"`
+	CapAreaM2      float64 `json:"cap_area_m2"`
+	MaterialAMS    string  `json:"material_ams"`
+	MoSShear       float64 `json:"mos_shear"`
+	MoSShearBuckle float64 `json:"mos_shear_buckle"`
 }
 
 type RibSizing struct {
@@ -261,24 +262,74 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		qTors := tUlt / (2.0 * aCell)
 		tauFront := (qShear + qTors) / twf
 		tauRear := (qShear + qTors) / twr
-		mosSparF := mat.TauUlt/math.Max(tauFront, 1.0) - 1.0
-		mosSparR := mat.TauUlt/math.Max(tauRear, 1.0) - 1.0
+
+		// Spar-web shear buckling (Bruhn C5.11 clamped spar-cap / rib-post panel):
+		// tau_cr = k_s * pi^2 * E / (12*(1-nu^2)) * (t_w/h_w)^2.
+		ribSpace := finiteOr(bx.RibSpacingM, 0)
+		if ribSpace <= 0 {
+			ribSpace = math.Max(0.12, math.Min(0.45, 1.5*h))
+		}
+		arWeb := ribSpace / h
+		var ks float64
+		if arWeb >= 1.0 {
+			ks = 8.98 + 5.6/(arWeb*arWeb)
+		} else {
+			ks = 5.6 + 8.98/(arWeb*arWeb)
+		}
+		plateFactor := math.Pi * math.Pi * mat.EModPa / (12.0 * (1.0 - mat.Nu*mat.Nu))
+		tauCrF := math.Min(mat.TauUlt, ks*plateFactor*(twf/h)*(twf/h))
+		tauCrR := math.Min(mat.TauUlt, ks*plateFactor*(twr/h)*(twr/h))
+		mosSparBuckleF := tauCrF/math.Max(tauFront, 1.0) - 1.0
+		mosSparBuckleR := tauCrR/math.Max(tauRear, 1.0) - 1.0
+		mosSparF := math.Min(mat.TauUlt/math.Max(tauFront, 1.0)-1.0, mosSparBuckleF)
+		mosSparR := math.Min(mat.TauUlt/math.Max(tauRear, 1.0)-1.0, mosSparBuckleR)
+
+		// Stringer local crippling (Gerard-Becker formed-section crippling stress):
+		// sigma_cc / sigma_cy = beta_g * ((g * t_s^2 / A_s) * sqrt(E / sigma_cy))^m_g
+		const betaG = 0.56
+		const mG = 0.85
+		const gElem = 3.0 // Z/hat stringer flanges + cuts
+		nStr := math.Max(1.0, math.Floor(w/bPanel))
+		aStrOne := stringerArea / nStr
+		tSkinComp := tu
+		sigComp := sigUpper
+		if mRaw < 0 {
+			tSkinComp = tl
+			sigComp = sigLower
+		}
+		tStr := math.Max(tSkinComp, math.Sqrt(math.Max(aStrOne, tSkinComp*tSkinComp*4.0)/12.0))
+		if aStrOne <= 0 {
+			aStrOne = 12.0 * tStr * tStr
+		}
+		sigCY := math.Max(mat.SigmaYield, 1e6)
+		crippleParam := (gElem * tStr * tStr / aStrOne) * math.Sqrt(mat.EModPa/sigCY)
+		sigCripple := math.Min(sigCY, sigCY*betaG*math.Pow(math.Max(crippleParam, 1e-6), mG))
+		mosCripple := sigCripple/math.Max(sigComp, 1.0) - 1.0
+
+		// Rib crushing (Brazier crushing load from wingbox bending curvature):
+		// P_crush = (M_ult^2 * a_rib) / (E * I_tot * h), checked against rib web buckling/yield.
+		tRib := math.Max(0.0002, 0.6*twf)
+		lightDia := 0.45 * h
+		effRibWidth := math.Max(0.25*w, w-lightDia)
+		pCrush := (mUlt * mUlt * ribSpace) / math.Max(mat.EModPa*iTot*h, 1e-9)
+		sigCrush := pCrush / math.Max(tRib*effRibWidth, 1e-9)
+		sigCrRib := math.Min(sigCY, 4.0*plateFactor*(tRib/h)*(tRib/h))
+		mosCrush := sigCrRib/math.Max(sigCrush, 1.0) - 1.0
 
 		res.Skins = append(res.Skins,
 			SkinPanelSizing{Side: "upper", StationY: yStation, GaugeM: tu, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigUpper, MoSBend: mosBendU, MoSBuckle: mosBuckleU},
 			SkinPanelSizing{Side: "lower", StationY: yStation, GaugeM: tl, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigLower, MoSBend: mosBendL, MoSBuckle: mosBuckleL},
 		)
 		res.Spars = append(res.Spars,
-			SparSizing{Location: "front_spar", StationY: yStation, WebGaugeM: twf, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparF},
-			SparSizing{Location: "rear_spar", StationY: yStation, WebGaugeM: twr, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparR},
+			SparSizing{Location: "front_spar", StationY: yStation, WebGaugeM: twf, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparF, MoSShearBuckle: mosSparBuckleF},
+			SparSizing{Location: "rear_spar", StationY: yStation, WebGaugeM: twr, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparR, MoSShearBuckle: mosSparBuckleR},
 		)
-		mosCripple := math.Min(mosBuckleU, mosBuckleL)
 		res.Stringers = append(res.Stringers, StringerSizing{
 			StationY: yStation, PitchM: bPanel, AreaM2: stringerArea, MaterialAMS: mat.AMSSpec, MoSCripple: mosCripple,
 		})
 		res.Ribs = append(res.Ribs, RibSizing{
-			Index: i, StationY: yStation, WebGaugeM: math.Max(0.0002, 0.6*twf),
-			FlangeWidthM: math.Min(0.025, math.Max(0.004, 0.25*h)), LighteningDiaM: 0.45 * h, MaterialAMS: mat.AMSSpec, MoSCrush: mosSparF,
+			Index: i, StationY: yStation, WebGaugeM: tRib,
+			FlangeWidthM: math.Min(0.025, math.Max(0.004, 0.25*h)), LighteningDiaM: lightDia, MaterialAMS: mat.AMSSpec, MoSCrush: mosCrush,
 		})
 
 		// Fastener sizing (scale-aware from UAV micro-fasteners/bonded joints to heavy transport Hi-Loks).
@@ -337,6 +388,8 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		updateMin(mosBuckleL)
 		updateMin(mosSparF)
 		updateMin(mosSparR)
+		updateMin(mosCripple)
+		updateMin(mosCrush)
 		updateMin(mosFastShear)
 		updateMin(mosFastBear)
 

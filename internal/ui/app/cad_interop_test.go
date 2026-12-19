@@ -127,4 +127,18 @@ func TestCADInterop_VSP3_CPACS_STEP_And_ReferenceEnvelopes(t *testing.T) {
 	if err := <-cancelDone; err != context.Canceled {
 		t.Fatalf("expected context.Canceled, got %v", err)
 	}
+
+	// 6. Verify OpenVSP .vsp3 import round-trip & STEPExportMode selector.
+	vspImpDone := make(chan error, 1)
+	ctrl.ImportOpenVSP3Async(context.Background(), vspPath, func(_ *model.AircraftModel, err error) { vspImpDone <- err })
+	if err := <-vspImpDone; err != nil {
+		t.Fatalf("ImportOpenVSP3Async: %v", err)
+	}
+	if ctrl.STEPExportMode() != cad.STEPModeSolidBRepDFM {
+		t.Fatalf("default STEPExportMode = %v, want SolidBRepDFM", ctrl.STEPExportMode())
+	}
+	ctrl.SetSTEPExportMode(cad.STEPModeNURBSPatches)
+	if ctrl.STEPExportMode() != cad.STEPModeNURBSPatches {
+		t.Fatalf("updated STEPExportMode = %v, want NURBSPatches", ctrl.STEPExportMode())
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/aero/db"
 	"github.com/NullPunktsystems/Aperture/pkg/aero/highspeed"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
+	"github.com/NullPunktsystems/Aperture/pkg/flight/fcs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -138,21 +139,57 @@ type ThrustSample struct {
 	ThrustN float64 `json:"thrust_n"`
 }
 
+// MaxEngines is the fixed zero-allocation engine mount capacity for multi-engine OEI simulation.
+const MaxEngines = 8
+
+// EngineMount describes one discrete propulsor mounted at PositionBody (relative
+// to aircraft CG in Body FRD coordinates) for asymmetric thrust & OEI windmilling drag.
+type EngineMount struct {
+	PositionBody   math3d.Vec3 `json:"position_body_m"`
+	ThrustAxisBody math3d.Vec3 `json:"thrust_axis_body"`
+	MaxThrustSLN   float64     `json:"max_thrust_sl_n"`
+	DiskAreaM2     float64     `json:"disk_area_m2"`
+	WindmillCD     float64     `json:"windmill_cd"`
+	FeatheredCD    float64     `json:"feathered_cd"`
+	ThrottleScale  float64     `json:"throttle_scale"`
+	Failed         bool        `json:"failed"`
+	Feathered      bool        `json:"feathered"`
+}
+
+// AeroCouplingConfig holds optional zero-allocation runtime aerodynamic coupling
+// parameters for high-lift flaps/spoilers, installation/gear drag, and propwash slipstream.
+type AeroCouplingConfig struct {
+	FlapDeltaCL             float64 `json:"flap_delta_cl"`
+	FlapDeltaCD0            float64 `json:"flap_delta_cd0"`
+	FlapDeltaCm             float64 `json:"flap_delta_cm"`
+	FlapDeltaAlphaStallRad  float64 `json:"flap_delta_alpha_stall_rad"`
+	SpoilerDeltaCL          float64 `json:"spoiler_delta_cl"`
+	SpoilerDeltaCD0         float64 `json:"spoiler_delta_cd0"`
+	SpoilerDeltaCm          float64 `json:"spoiler_delta_cm"`
+	GearDeltaCD0            float64 `json:"gear_delta_cd0"`
+	InstallationCD0         float64 `json:"installation_cd0"`
+	SlipstreamWingFrac      float64 `json:"slipstream_wing_frac"`
+	SlipstreamTailFrac      float64 `json:"slipstream_tail_frac"`
+	PropDiskAreaM2          float64 `json:"prop_disk_area_m2"`
+}
+
 // PropulsionConfig defines thrust sizing, altitude/Mach lapse, first-order spool/motor lag,
-// fuel/battery burn rates, and optional rocket motor thrust curve.
+// fuel/battery burn rates, optional rocket motor thrust curve, and per-engine OEI mounts.
 type PropulsionConfig struct {
-	MaxThrustSLN    float64        `json:"max_thrust_sl_n"`
-	BoostMultiplier float64        `json:"boost_multiplier"`
-	TauSpoolS       float64        `json:"tau_spool_s"`
-	DensityExponent  float64        `json:"density_exponent"`
-	MachThrustCoeff  float64        `json:"mach_thrust_coeff"`
-	TSFCKgPerNs      float64        `json:"tsfc_kg_per_n_s"`
-	ElecWattsPerN   float64        `json:"elec_watts_per_n"`
-	ThrustAxisBody  math3d.Vec3    `json:"thrust_axis_body"`
-	ThrustOffsetBody math3d.Vec3   `json:"thrust_offset_body"`
-	ThrustCurve     []ThrustSample `json:"thrust_curve,omitempty"`
-	AvailScale      float64        `json:"avail_scale"`
-	Flameout        bool           `json:"flameout"`
+	MaxThrustSLN     float64                 `json:"max_thrust_sl_n"`
+	BoostMultiplier  float64                 `json:"boost_multiplier"`
+	TauSpoolS        float64                 `json:"tau_spool_s"`
+	DensityExponent  float64                 `json:"density_exponent"`
+	MachThrustCoeff  float64                 `json:"mach_thrust_coeff"`
+	TSFCKgPerNs      float64                 `json:"tsfc_kg_per_n_s"`
+	ElecWattsPerN    float64                 `json:"elec_watts_per_n"`
+	ThrustAxisBody   math3d.Vec3             `json:"thrust_axis_body"`
+	ThrustOffsetBody math3d.Vec3             `json:"thrust_offset_body"`
+	ThrustCurve      []ThrustSample          `json:"thrust_curve,omitempty"`
+	AvailScale       float64                 `json:"avail_scale"`
+	Flameout         bool                    `json:"flameout"`
+	EngineCount      int                     `json:"engine_count,omitempty"`
+	Engines          [MaxEngines]EngineMount `json:"engines,omitempty"`
 }
 
 // Sanitize normalizes defaults and guards non-finite propulsion settings.
@@ -308,6 +345,13 @@ type Config struct {
 
 	// Trim pitch moment bias (e.g. horizontal stabilizer incidence decalage).
 	CmTrimBias float64 `json:"cm_trim_bias"`
+
+	// Optional nonlinear control mixer (aileron differential, flap-to-elevator
+	// interconnect, ARI, Q-Feel dynamic-pressure scaling) evaluated zero-alloc.
+	Mixer *fcs.MixerConfig `json:"mixer,omitempty"`
+
+	// Optional Wave-5/6 runtime aerodynamic coupling (highlift, installation drag, slipstream).
+	AeroCoupling AeroCouplingConfig `json:"aero_coupling,omitempty"`
 }
 
 // State is the integrated 6-DOF rigid-body + propulsion + pad-rail state vector.
