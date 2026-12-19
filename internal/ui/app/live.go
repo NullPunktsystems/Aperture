@@ -762,6 +762,7 @@ type LivePhysicsSnapshot struct {
 	LiveProp       LivePropState
 	LiveFlight     LiveFlightState
 	LatestTelem    TelemetryFrame
+	TelemHistory   []TelemetryFrame
 	PropAltM       float64
 	AeroMach       float64
 	DFMFindings    []DFMFinding
@@ -787,6 +788,9 @@ func (c *Controller) SnapshotLivePhysics() LivePhysicsSnapshot {
 		LatestTelem:    c.LatestTelem,
 		PropAltM:       c.PropAltM,
 		AeroMach:       c.AeroMach,
+	}
+	if len(c.TelemHistory) > 0 {
+		snap.TelemHistory = append([]TelemetryFrame(nil), c.TelemHistory...)
 	}
 	if len(c.DFMFindings) > 0 {
 		snap.DFMFindings = append([]DFMFinding(nil), c.DFMFindings...)
