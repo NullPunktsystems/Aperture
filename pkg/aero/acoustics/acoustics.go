@@ -172,8 +172,9 @@ func resolveAtmosphere(ac AtmosphereConfig) (resolvedAtmo, error) {
 }
 
 // AWeightingDB returns the IEC 61672-1 A-weighting filter gain [dB] at frequencyHz.
+//syubil:no_nan
 func AWeightingDB(frequencyHz float64) float64 {
-	if frequencyHz <= 0 {
+	if math.IsNaN(frequencyHz) || math.IsInf(frequencyHz, 0) || frequencyHz <= 0 {
 		return -200.0
 	}
 	f2 := frequencyHz * frequencyHz
@@ -184,18 +185,36 @@ func AWeightingDB(frequencyHz float64) float64 {
 		c4 = 12194.0 * 12194.0
 	)
 	num := c4 * f2 * f2
-	den := (f2 + c1) * math.Sqrt((f2+c2)*(f2+c3)) * (f2 + c4)
-	if den <= 0 || num <= 0 {
+	rad := (f2 + c2) * (f2 + c3)
+	if math.IsNaN(rad) || math.IsInf(rad, 0) || rad < 0 {
 		return -200.0
 	}
-	return 20.0*math.Log10(num/den) + 2.00
+	den := (f2 + c1) * math.Sqrt(rad) * (f2 + c4)
+	if math.IsNaN(den) || math.IsInf(den, 0) || den <= 0 || math.IsNaN(num) || math.IsInf(num, 0) || num <= 0 {
+		return -200.0
+	}
+	ratio := num / den
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio <= 0 {
+		return -200.0
+	}
+	return 20.0*math.Log10(ratio) + 2.00
 }
 
 // AtmosphericAbsorptionDBPerM computes the ISO 9613-1 pure-tone atmospheric attenuation
 // coefficient alpha [dB/m] at frequencyHz, ambient temperature tempK, pressurePa, and relHumidityPct.
+//syubil:no_nan
+//syubil:no_div_zero
 func AtmosphericAbsorptionDBPerM(frequencyHz, tempK, pressurePa, relHumidityPct float64) float64 {
-	if frequencyHz <= 0 || tempK <= 0 || pressurePa <= 0 {
+	if math.IsNaN(frequencyHz) || math.IsInf(frequencyHz, 0) || frequencyHz <= 0 ||
+		math.IsNaN(tempK) || math.IsInf(tempK, 0) || tempK <= 0 ||
+		math.IsNaN(pressurePa) || math.IsInf(pressurePa, 0) || pressurePa <= 0 ||
+		math.IsNaN(relHumidityPct) || math.IsInf(relHumidityPct, 0) {
 		return 0
+	}
+	if relHumidityPct < 0 {
+		relHumidityPct = 0
+	} else if relHumidityPct > 100 {
+		relHumidityPct = 100
 	}
 	const (
 		tRef   = 293.15   // 20 C reference [K]
@@ -204,21 +223,34 @@ func AtmosphericAbsorptionDBPerM(frequencyHz, tempK, pressurePa, relHumidityPct 
 	)
 	pr := pressurePa / pRefAt
 	tr := tempK / tRef
+	if pr <= 0 || tr <= 0 {
+		return 0
+	}
 
 	// Molar concentration of water vapor h [%].
 	psatOverPr := math.Pow(10.0, -6.8346*math.Pow(t01/tempK, 1.261)+4.6151)
 	h := relHumidityPct * psatOverPr / pr
+	if math.IsNaN(h) || math.IsInf(h, 0) || h < 0 {
+		h = 0
+	}
 
 	// Oxygen and nitrogen relaxation frequencies [Hz].
 	frO := pr * (24.0 + 4.04e4*h*(0.02+h)/(0.391+h))
 	frN := pr * math.Pow(tr, -0.5) * (9.0 + 280.0*h*math.Exp(-4.170*(math.Pow(tr, -1.0/3.0)-1.0)))
+	if frO <= 0 || frN <= 0 || math.IsNaN(frO) || math.IsNaN(frN) {
+		return 0
+	}
 
 	f2 := frequencyHz * frequencyHz
 	termClass := 1.84e-11 * (1.0 / pr) * math.Sqrt(tr)
 	termO := 0.01275 * math.Exp(-2239.1/tempK) / (frO + f2/frO)
 	termN := 0.1068 * math.Exp(-3352.0/tempK) / (frN + f2/frN)
 	alphaNpPerM := f2 * (termClass + math.Pow(tr, -2.5)*(termO+termN))
-	return 8.686 * alphaNpPerM
+	out := 8.686 * alphaNpPerM
+	if math.IsNaN(out) || math.IsInf(out, 0) || out < 0 {
+		return 0
+	}
+	return out
 }
 
 // HelicalTipMach computes (BPFHz, RotationalTipMach, HelicalTipMach) for cfg.

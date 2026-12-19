@@ -349,7 +349,11 @@ func isFiniteVec2(v math3d.Vec2) bool {
 	return isFinite(v.X) && isFinite(v.Y)
 }
 
+//syubil:no_nan
 func clampFloat(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

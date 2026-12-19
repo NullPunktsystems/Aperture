@@ -661,7 +661,11 @@ func sfAirfoilThicknessRatio(af model.AirfoilSpec) float64 {
 	return 0.12
 }
 
+//syubil:no_nan
 func clampFloat(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

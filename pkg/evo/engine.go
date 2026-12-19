@@ -17,7 +17,9 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
 	"math"
 	"math/rand"
+	"runtime"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -410,17 +412,59 @@ func runLocalNSGA2(
 	}
 	addArchive(pop[0])
 
-	for i := 1; i < cfg.PopSize; i++ {
-		if ctx != nil && ctx.Err() != nil {
-			return nil, ctx.Err()
+	evalGenomesBatch := func(genomes [][]float64, gen int, out []Candidate) error {
+		n := len(genomes)
+		workers := runtime.GOMAXPROCS(0)
+		if workers <= 1 || n < 4 {
+			for i, g := range genomes {
+				if ctx != nil && ctx.Err() != nil {
+					return ctx.Err()
+				}
+				out[i] = prob.eval(ctx, g, fmt.Sprintf("g%d-c%d", gen, i), gen)
+			}
+			return nil
 		}
-		pop[i] = prob.eval(ctx, initGenomes[i], fmt.Sprintf("g0-c%d", i), 0)
-		addArchive(pop[i])
+		if workers > n {
+			workers = n
+		}
+		jobs := make(chan int, n)
+		for i := 0; i < n; i++ {
+			jobs <- i
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					if ctx != nil && ctx.Err() != nil {
+						continue
+					}
+					out[i] = prob.eval(ctx, genomes[i], fmt.Sprintf("g%d-c%d", gen, i), gen)
+				}
+			}()
+		}
+		wg.Wait()
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+
+	if cfg.PopSize > 1 {
+		if err := evalGenomesBatch(initGenomes[1:], 0, pop[1:]); err != nil {
+			return nil, err
+		}
+		for i := 1; i < cfg.PopSize; i++ {
+			pop[i].ID = fmt.Sprintf("g0-c%d", i)
+			addArchive(pop[i])
+		}
 	}
 	assignNSGA2Ranks(pop)
 
 	// Optional online 5-MLP deep ensemble surrogate (+ automatic pretrained Colab L4 ResNet warm-start)
-	var ens *neural.Ensemble
+	var ens *fastMLPEnsemble
 	var pretrained *neural.ResNetEnsemble
 	oversample := cfg.SurrogateOversample
 	if oversample < 2 {
@@ -448,19 +492,14 @@ func runLocalNSGA2(
 				pretrained = p
 			}
 		}
-		ens = neural.NewEnsemble(neural.Config{
-			InputDim:     nVars,
-			OutputDim:    nObj,
-			HiddenDims:   []int{24, 24},
-			EnsembleSize: 5,
-			Activation:   "silu",
-			LearningRate: 0.012,
-			WeightDecay:  1e-4,
-			Seed:         cfg.Seed + 991,
-		})
+		ens = newFastMLPEnsemble(nVars, nObj, []int{24, 24}, 5, 0.012, 1e-4, cfg.Seed+991)
 	}
 
 	totalSaved := 0
+	combined := make([]Candidate, 0, cfg.PopSize*2)
+	offspring := make([]Candidate, cfg.PopSize)
+	var predScratch neural.ResNetPrediction
+	var featBuf [16]float64
 	for gen := 1; gen <= cfg.Generations; gen++ {
 		if ctx != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -476,14 +515,11 @@ func runLocalNSGA2(
 			surrR2 = pretrained.Checkpoint.ValR2
 			surrMAE = pretrained.Checkpoint.ValMAE
 		} else if ens != nil && len(archiveX) >= surrWarmup {
-			metrics, ferr := ens.Fit(archiveX, archiveY, 18)
+			r2, ferr := ens.Fit(archiveX, archiveY, 18)
 			if ferr == nil {
 				surrActive = true
-				if isFiniteF64(metrics.R2) {
-					surrR2 = metrics.R2
-				}
-				if isFiniteF64(metrics.MAE) {
-					surrMAE = metrics.MAE
+				if isFiniteF64(r2) {
+					surrR2 = r2
 				}
 			}
 		}
@@ -493,16 +529,24 @@ func runLocalNSGA2(
 		if surrActive {
 			poolSize = cfg.PopSize * oversample
 		}
-		childGenomes := make([][]float64, 0, poolSize)
-		for len(childGenomes) < poolSize {
+		genomeSlab := make([]float64, poolSize*nVars)
+		childGenomes := make([][]float64, poolSize)
+		for idx := 0; idx < poolSize; idx += 2 {
 			p1 := tournamentSelect(pop, rng)
 			p2 := tournamentSelect(pop, rng)
-			c1, c2 := sbxCrossover(p1.Genome, p2.Genome, prob.lo, prob.hi, cfg.CrossoverProb, cfg.EtaC, rng)
+			c1 := genomeSlab[idx*nVars : (idx+1)*nVars]
+			var c2 []float64
+			if idx+1 < poolSize {
+				c2 = genomeSlab[(idx+1)*nVars : (idx+2)*nVars]
+			} else {
+				c2 = make([]float64, nVars)
+			}
+			sbxCrossoverInto(p1.Genome, p2.Genome, prob.lo, prob.hi, cfg.CrossoverProb, cfg.EtaC, rng, c1, c2)
 			polyMutateScaled(c1, prob.lo, prob.hi, mutProb, cfg.EtaM, cfg.MutationSigma, rng)
-			polyMutateScaled(c2, prob.lo, prob.hi, mutProb, cfg.EtaM, cfg.MutationSigma, rng)
-			childGenomes = append(childGenomes, c1)
-			if len(childGenomes) < poolSize {
-				childGenomes = append(childGenomes, c2)
+			childGenomes[idx] = c1
+			if idx+1 < poolSize {
+				polyMutateScaled(c2, prob.lo, prob.hi, mutProb, cfg.EtaM, cfg.MutationSigma, rng)
+				childGenomes[idx+1] = c2
 			}
 		}
 
@@ -514,14 +558,15 @@ func runLocalNSGA2(
 				lcb float64
 			}
 			ranked := make([]scored, len(childGenomes))
+			usePretrained := pretrained != nil && len(archiveX) < surrWarmup
 			for i, g := range childGenomes {
 				var lcb float64
-				if pretrained != nil && len(archiveX) < surrWarmup {
-					xFeat := buildPretrainedInput(cfg, g)
-					pred := pretrained.Predict(xFeat)
-					lcb = pretrainedLCB(cfg.Part, pred, surrBeta)
+				if usePretrained {
+					xFeat := buildPretrainedInputInto(cfg, g, featBuf[:])
+					pretrained.PredictInto(xFeat, &predScratch)
+					lcb = pretrainedLCB(cfg.Part, predScratch, surrBeta)
 				} else {
-					lcb, _, _ = ens.AcquisitionLCB(g, surrBeta)
+					lcb = ens.AcquisitionLCB(g, surrBeta)
 				}
 				if !isFiniteF64(lcb) {
 					lcb = math.MaxFloat64
@@ -538,18 +583,18 @@ func runLocalNSGA2(
 		}
 
 		// Exact physics evaluation of all selected offspring (100% of population & Pareto winners are exact-verified!)
-		offspring := make([]Candidate, len(selectedGenomes))
-		for i, g := range selectedGenomes {
-			if ctx != nil && ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			offspring[i] = prob.eval(ctx, g, fmt.Sprintf("g%d-c%d", gen, i), gen)
+		if len(offspring) != len(selectedGenomes) {
+			offspring = make([]Candidate, len(selectedGenomes))
+		}
+		if err := evalGenomesBatch(selectedGenomes, gen, offspring); err != nil {
+			return nil, err
+		}
+		for i := range offspring {
 			addArchive(offspring[i])
 		}
 
 		// (mu + lambda) elitist NSGA-II environmental selection
-		combined := make([]Candidate, 0, len(pop)+len(offspring))
-		combined = append(combined, pop...)
+		combined = append(combined[:0], pop...)
 		combined = append(combined, offspring...)
 		assignNSGA2Ranks(combined)
 		sort.SliceStable(combined, func(i, j int) bool {
@@ -573,7 +618,7 @@ func runLocalNSGA2(
 			}
 			return combined[i].ScalarScore > combined[j].ScalarScore
 		})
-		pop = append([]Candidate(nil), combined[:cfg.PopSize]...)
+		copy(pop, combined[:cfg.PopSize])
 
 		best := bestCandidate(pop)
 		paretoCount := 0
