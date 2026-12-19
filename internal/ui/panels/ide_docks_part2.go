@@ -821,7 +821,9 @@ func layoutInspectorSelectionMetaBar(gtx layout.Context, th *theme.Theme, info a
 	return layout.Dimensions{Size: image.Pt(w, barH)}
 }
 
-// layoutInspectorTabStrip renders a sleek borderless pill segmented control for Inspector tabs.
+// layoutInspectorTabStrip renders a flush Industrial CAD sub-tab strip with
+// auto-fit compact padding and a 2px bottom AccentPrimary active indicator so
+// all Inspector tab labels stay crisp without ellipsis truncation.
 func layoutInspectorTabStrip(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -830,10 +832,7 @@ func layoutInspectorTabStrip(
 	clicks []widget.Clickable,
 	onSelect func(int),
 ) layout.Dimensions {
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.SegmentedControl(gtx, th, labels, active, clicks, components.SegmentedOpts{
-			FullWidth: true,
-			HeightDp:  unit.Dp(26),
-		}, onSelect)
+	return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return components.SubTabStrip(gtx, th, clicks, labels, active, onSelect)
 	})
 }

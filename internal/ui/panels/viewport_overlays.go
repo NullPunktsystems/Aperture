@@ -353,30 +353,55 @@ func (p *ViewportPanel) drawAdaptiveGridOverlay(
 	dark bool,
 	physW, physH int,
 ) {
-	// At normal 5..50 m distances with geometry present, Vulkan/swrast already
-	// renders the Z-buffered 1 m ground grid. Overlay the Core adaptive decade grid
-	// for fine (<5 m), wide (>=50 m), or empty-canvas views.
+	// Hardware Vulkan (gpuvk) already renders the 3D Z-buffered ground grid
+	// across all scenes (including empty canvases). Skip the 2D Gio overlay to
+	// avoid doubled grid lines and 100+ per-frame stroke overhead.
+	if p.ActiveBackendID() == ViewportBackendVulkan {
+		return
+	}
+	// On CPU swrast at normal 5..50 m distances with geometry present, swrast
+	// already renders the Z-buffered 1 m ground grid.
 	if !p.isSceneEmpty() && cam.Distance >= 5.0 && cam.Distance < 50.0 {
 		return
 	}
-	segs, _ := BuildViewportAdaptiveGrid(cam, dark)
+	segs, cfg := BuildViewportAdaptiveGrid(cam, dark)
+	if len(segs) == 0 {
+		return
+	}
+
+	// Batch all minor segments into 1 clip.Path and all major segments into 1
+	// clip.Path (2 clip.Stroke calls total instead of 100+ per frame).
+	var minorPath, majorPath clip.Path
+	minorStarted, majorStarted := false, false
 	for _, seg := range segs {
 		aPt, okA := projectWorldToScreen(cam, seg.A, physW, physH)
 		bPt, okB := projectWorldToScreen(cam, seg.B, physW, physH)
 		if !okA || !okB {
 			continue
 		}
-		col := color.NRGBA{R: seg.Color.R, G: seg.Color.G, B: seg.Color.B, A: 0x24}
-		width := float32(1.0)
 		if seg.Major {
-			col.A = 0x42
-			width = 1.25
+			if !majorStarted {
+				majorPath.Begin(gtx.Ops)
+				majorStarted = true
+			}
+			majorPath.MoveTo(aPt)
+			majorPath.LineTo(bPt)
+		} else {
+			if !minorStarted {
+				minorPath.Begin(gtx.Ops)
+				minorStarted = true
+			}
+			minorPath.MoveTo(aPt)
+			minorPath.LineTo(bPt)
 		}
-		var path clip.Path
-		path.Begin(gtx.Ops)
-		path.MoveTo(aPt)
-		path.LineTo(bPt)
-		paint.FillShape(gtx.Ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
+	}
+	if minorStarted {
+		minorCol := color.NRGBA{R: cfg.MinorColor.R, G: cfg.MinorColor.G, B: cfg.MinorColor.B, A: 0x24}
+		paint.FillShape(gtx.Ops, minorCol, clip.Stroke{Path: minorPath.End(), Width: 1.0}.Op())
+	}
+	if majorStarted {
+		majorCol := color.NRGBA{R: cfg.MajorColor.R, G: cfg.MajorColor.G, B: cfg.MajorColor.B, A: 0x42}
+		paint.FillShape(gtx.Ops, majorCol, clip.Stroke{Path: majorPath.End(), Width: 1.25}.Op())
 	}
 }
 
