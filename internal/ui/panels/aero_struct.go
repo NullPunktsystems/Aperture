@@ -571,8 +571,8 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 // SAWE Mass & CG Envelope (#77/#78/#110), and Model Health Checklist (#109).
 type StructVnPanel struct {
 	ctrl        *app.Controller
-	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health, 8=W5 Flutter
-	tabClicks   [9]widget.Clickable
+	tab         int // 0=V-n, 1=Wingbox, 2=FSI, 3=Thermal, 4=Sizing, 5=Materials, 6=Mass&CG, 7=Health, 8=W5 Flutter, 9=CG Potato
+	tabClicks   [10]widget.Clickable
 	tabList     widget.List
 	list        widget.List
 	chartVn     charts.State
@@ -580,6 +580,7 @@ type StructVnPanel struct {
 	materials   MaterialsLibrarySection
 	w7          structW7State
 	w8          *AeroStructW8SubTab
+	potato      *CGPotatoSubTab
 }
 
 func (p *StructVnPanel) ID() dock.PanelID { return "struct_vn" }
@@ -605,7 +606,7 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		mosCol = th.Pal.StatusCritical
 	}
 
-	tabs := [9]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter"}
+	tabs := [10]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter", "CG Potato"}
 	p.tabList.Axis = layout.Horizontal
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -675,6 +676,8 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 					p.w8.OnSceneDirty = func() { NotifyViewportWave56Dirty(p.ctrl) }
 				}
 				return p.w8.LayoutFlutter(gtx, th, p.ctrl)
+			case 9:
+				return p.layoutCGPotato(gtx, th)
 			default:
 				var xPos, yPos, xNeg, yNeg []float64
 				for _, pt := range vn.ManeuverPos {

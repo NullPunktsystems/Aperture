@@ -6,9 +6,9 @@
 package mission
 
 import (
-	"fmt"
 	"math"
 
+	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 )
 
@@ -26,81 +26,176 @@ type AircraftPerfModel struct {
 	ThrustTSFC func(mach, altM, pla float64) (thrustN, tsfcKgNS float64)
 }
 
+// FieldPerfOptions configures non-ISA atmosphere, wind, runway slope, lift
+// unloading during braking, and obstacle screen height for field performance.
+type FieldPerfOptions struct {
+	DeltaISAK         float64 `json:"delta_isa_k,omitempty"`         // Temperature deviation from ISA [K] (+ = hot day)
+	HeadwindMPS       float64 `json:"headwind_m_s,omitempty"`        // Positive = headwind, negative = tailwind [m/s]
+	RunwaySlope       float64 `json:"runway_slope,omitempty"`        // Fractional grade sin(theta): + = uphill, - = downhill
+	SpoilerLiftDump   float64 `json:"spoiler_lift_dump,omitempty"`   // Fraction of ground-roll lift dumped by spoilers [0..1]
+	ObstacleHeightM   float64 `json:"obstacle_height_m,omitempty"`   // Takeoff screen height: 15.0 m (CS-23 50 ft) or 10.7 m (FAR 25 35 ft)
+	LandingObstacleM  float64 `json:"landing_obstacle_m,omitempty"`  // Landing screen height (default 15.24 m / 50 ft)
+	GroundRollCL      float64 `json:"ground_roll_cl,omitempty"`      // Ground-attitude CL (default 0.35)
+}
+
 // FieldPerfResult holds takeoff, Balanced Field Length (BFL), OEI climb, and landing metrics.
 type FieldPerfResult struct {
-	VStallTO     float64 `json:"v_stall_to_m_s"`
-	V1MS         float64 `json:"v1_m_s"`
-	VRMS         float64 `json:"vr_m_s"`
-	V2MS         float64 `json:"v2_m_s"`
-	GroundRollM  float64 `json:"ground_roll_m"`
-	TakeoffDistM float64 `json:"takeoff_dist_m"`
-	BFLM         float64 `json:"balanced_field_length_m"`
-	OEIClimbGrad float64 `json:"oei_climb_gradient"`
-	LandingDistM float64 `json:"landing_dist_m"`
+	VStallTO        float64 `json:"v_stall_to_m_s"`
+	V1MS            float64 `json:"v1_m_s"`
+	VRMS            float64 `json:"vr_m_s"`
+	V2MS            float64 `json:"v2_m_s"`
+	GroundRollM     float64 `json:"ground_roll_m"`
+	TakeoffDistM    float64 `json:"takeoff_dist_m"`
+	BFLM            float64 `json:"balanced_field_length_m"`
+	OEIClimbGrad    float64 `json:"oei_climb_gradient"`
+	LandingDistM    float64 `json:"landing_dist_m"`
+	DensityAltM     float64 `json:"density_alt_m"`
+	ObstacleHeightM float64 `json:"obstacle_height_m"`
 }
 
 // ComputeFieldPerformance simulates takeoff, Balanced Field Length (V1 bisection),
-// FAR 25.121 OEI climb gradient, and landing rollout.
+// FAR 25.121 OEI climb gradient, and landing rollout under standard ISA conditions.
 func ComputeFieldPerformance(pm AircraftPerfModel, massKg, altM, muRoll, muBrake float64) FieldPerfResult {
-	const g0 = 9.80665
-	_, _, rho := prop.ISAQuick(altM)
-	t0, _, _ := prop.ISAQuick(altM)
-	a0 := math.Sqrt(1.4 * 287.05287 * t0)
+	return ComputeFieldPerformanceWithOptions(pm, massKg, altM, muRoll, muBrake, FieldPerfOptions{})
+}
+
+// ComputeFieldPerformanceWithOptions simulates non-ISA CS-23 / FAR-25 field
+// performance including density-altitude lapse (DeltaISAK), headwind, runway
+// slope, aerodynamic lift unloading during braking (N = W - L), selectable
+// 15 m vs 10.7 m screen height, and realistic aircraft CLMaxTO / CLMaxLand.
+func ComputeFieldPerformanceWithOptions(pm AircraftPerfModel, massKg, altM, muRoll, muBrake float64, opts FieldPerfOptions) FieldPerfResult {
+	const g0 = atmo.G0
+	if !isFinite(altM) || altM < 0 {
+		altM = 0
+	}
+	deltaISA := opts.DeltaISAK
+	if !isFinite(deltaISA) {
+		deltaISA = 0
+	}
+	atmISA := atmo.DefaultISA().Sample(altM)
+	atm := atmo.ISA1976{DeltaT: deltaISA}.Sample(altM)
+	rho := atm.Rho
+	a0 := atm.SpeedOfSound
+	// Density-altitude thrust scaling when non-ISA temperature alters air density
+	// relative to ISA at the same pressure altitude.
+	densRatio := rho / math.Max(atmISA.Rho, 1e-6)
+	densAltM := atmo.DensityAltitude(rho)
 	w := massKg * g0
 
-	clTO := math.Max(pm.CLMaxTO, 1.4)
-	clLnd := math.Max(pm.CLMaxLand, 1.8)
-	vStallTO := math.Sqrt(2.0 * w / (rho * pm.WingAreaM2 * clTO))
+	// Use actual aircraft CLMaxTO / CLMaxLand without artificial 1.4 / 1.8 minimum floors.
+	clTO := pm.CLMaxTO
+	if !isFinite(clTO) || clTO <= 0.1 {
+		if pm.CLMaxClean != nil {
+			clTO = pm.CLMaxClean(0.15)
+		}
+		if !isFinite(clTO) || clTO <= 0.1 {
+			clTO = 1.2
+		}
+	}
+	clLnd := pm.CLMaxLand
+	if !isFinite(clLnd) || clLnd <= 0.1 {
+		clLnd = clTO
+	}
+
+	headwind := opts.HeadwindMPS
+	if !isFinite(headwind) {
+		headwind = 0
+	}
+	slope := opts.RunwaySlope
+	if !isFinite(slope) {
+		slope = 0
+	}
+	slope = clampMission(slope, -0.15, 0.15)
+
+	clG := opts.GroundRollCL
+	if !isFinite(clG) || clG <= 0 {
+		clG = 0.35
+	}
+	liftDump := opts.SpoilerLiftDump
+	if !isFinite(liftDump) || liftDump < 0 {
+		liftDump = 0
+	} else if liftDump > 1.0 {
+		liftDump = 1.0
+	}
+	clBrake := clG * (1.0 - liftDump)
+
+	obsTO := opts.ObstacleHeightM
+	if !isFinite(obsTO) || obsTO <= 0 {
+		obsTO = 10.7 // Default FAR 25 35 ft; pass 15.0 for CS-23 50 ft
+	}
+	obsLand := opts.LandingObstacleM
+	if !isFinite(obsLand) || obsLand <= 0 {
+		obsLand = 15.24 // 50 ft standard landing screen height
+	}
+
+	vStallTO := math.Sqrt(2.0 * w / math.Max(rho*pm.WingAreaM2*clTO, 1e-6))
 	vR := 1.10 * vStallTO
 	v2 := 1.20 * vStallTO
 
-	// Time-march all-engine ground roll to VR.
-	simAccel := func(vStart, vEnd float64, engScale float64) float64 {
-		v, dist := vStart, 0.0
+	thrustNonISA := func(mach, pla float64) float64 {
+		tISA, _ := pm.ThrustTSFC(mach, altM, pla)
+		// Scale thrust for non-ISA density ratio (sigma_actual / sigma_ISA)^0.7.
+		return tISA * math.Pow(math.Max(densRatio, 0.2), 0.70)
+	}
+
+	// Time-march ground roll from ground speed vGSStart to TAS vEndTAS.
+	simAccel := func(vGSStart, vEndTAS float64, engScale float64) float64 {
+		vGS, dist := math.Max(0, vGSStart), 0.0
+		vEndGS := math.Max(0, vEndTAS-headwind)
 		const dt = 0.05
-		for v < vEnd && dist < 15000.0 {
-			m := v / a0
-			tAll, _ := pm.ThrustTSFC(m, altM, 1.0)
-			tAvail := tAll * engScale
-			q := 0.5 * rho * v * v
-			clG := 0.35
+		for vGS < vEndGS && dist < 15000.0 {
+			vTAS := math.Max(0, vGS+headwind)
+			m := vTAS / math.Max(a0, 1.0)
+			tAvail := thrustNonISA(m, 1.0) * engScale
+			q := 0.5 * rho * vTAS * vTAS
 			cd := pm.CD0(m) + pm.KInduced(m)*clG*clG + 0.025 // gear + flap drag
 			lift := q * pm.WingAreaM2 * clG
 			drag := q * pm.WingAreaM2 * cd
 			fric := muRoll * math.Max(0, w-lift)
-			acc := (tAvail - drag - fric) / massKg
+			slopeForce := w * slope
+			acc := (tAvail - drag - fric - slopeForce) / massKg
 			if acc < 0.05 {
 				return 15000.0
 			}
-			v += acc * dt
-			dist += v * dt
+			vGS += acc * dt
+			dist += vGS * dt
 		}
 		return dist
 	}
 
-	// Simulate abort braking from vDecision to 0 (with 2s pilot recognition delay).
-	simStop := func(vDec float64) float64 {
-		dist := vDec * 2.0
-		v := vDec
+	// Simulate abort/landing braking from TAS vDecTAS to 0 ground speed with lift
+	// unloading N = max(0, W - L_brake) and runway slope effect.
+	simStop := func(vDecTAS float64, recogDelayS float64) float64 {
+		vGS := math.Max(0, vDecTAS-headwind)
+		dist := vGS * recogDelayS
 		const dt = 0.05
-		for v > 0.1 && dist < 15000.0 {
-			m := v / a0
-			q := 0.5 * rho * v * v
-			drag := q * pm.WingAreaM2 * (pm.CD0(m) + 0.08) // spoilers + gear
-			fric := muBrake * w
-			dec := (drag + fric) / massKg
-			v = math.Max(0, v-dec*dt)
-			dist += v * dt
+		for vGS > 0.1 && dist < 15000.0 {
+			vTAS := math.Max(0, vGS+headwind)
+			m := vTAS / math.Max(a0, 1.0)
+			q := 0.5 * rho * vTAS * vTAS
+			lift := q * pm.WingAreaM2 * clBrake
+			drag := q * pm.WingAreaM2 * (pm.CD0(m) + 0.06 + 0.04*liftDump) // gear + optional spoilers
+			normalForce := math.Max(0, w-lift)
+			fric := muBrake * normalForce
+			slopeForce := w * slope // uphill (+) helps deceleration, downhill (-) hurts
+			dec := (drag + fric + slopeForce) / massKg
+			if dec < 0.05 {
+				return 15000.0
+			}
+			vGS = math.Max(0, vGS-dec*dt)
+			dist += vGS * dt
 		}
 		return dist
 	}
 
 	groundRoll := simAccel(0, vR, 1.0)
-	// Airborne transition + climb to 10.7 m screen height.
-	tV2, _ := pm.ThrustTSFC(v2/a0, altM, 1.0)
+	// Airborne transition + climb to selectable screen height obsTO (15.0 m CS-23 or 10.7 m FAR 25).
+	tV2 := thrustNonISA(v2/math.Max(a0, 1.0), 1.0)
 	dV2 := 0.5 * rho * v2 * v2 * pm.WingAreaM2 * (pm.CD0(v2/a0) + pm.KInduced(v2/a0)*math.Pow(clTO/1.44, 2) + 0.015)
 	climbGradAEO := math.Max(0.03, (tV2-dV2)/w)
-	airDist := v2*2.5 + 10.7/climbGradAEO
+	v2GS := math.Max(1.0, v2-headwind)
+	// Ground distance to clear obstacle scales with V_gs / V_tas.
+	airDist := v2GS*2.5 + (obsTO/climbGradAEO)*(v2GS/math.Max(v2, 1.0))
 
 	// OEI second-segment climb gradient at V2 (1 engine failed out of NumEngines).
 	nEng := pm.NumEngines
@@ -116,8 +211,8 @@ func ComputeFieldPerformance(pm AircraftPerfModel, massKg, altM, muRoll, muBrake
 	for i := 0; i < 25; i++ {
 		mid := 0.5 * (lo + hi)
 		dToV1 := simAccel(0, mid, 1.0)
-		asd := dToV1 + simStop(mid)
-		agd := dToV1 + simAccel(mid, vR, math.Max(oeiScale, 0.3)) + airDist*1.35
+		asd := dToV1 + simStop(mid, 2.0)
+		agd := dToV1 + simAccel(math.Max(0, mid-headwind), vR, math.Max(oeiScale, 0.3)) + airDist*1.35
 		v1 = mid
 		bfl = 0.5 * (asd + agd)
 		if asd < agd {
@@ -127,100 +222,64 @@ func ComputeFieldPerformance(pm AircraftPerfModel, massKg, altM, muRoll, muBrake
 		}
 	}
 
-	// Landing distance: 15.24 m screen height at 3 deg glide + braking rollout from Vref = 1.23*Vs0.
-	vStallLnd := math.Sqrt(2.0 * w / (rho * pm.WingAreaM2 * clLnd))
+	// Landing distance: obsLand screen height at 3 deg glide (adjusted for headwind) + braking rollout from Vref = 1.23*Vs0.
+	vStallLnd := math.Sqrt(2.0 * w / math.Max(rho*pm.WingAreaM2*clLnd, 1e-6))
 	vRef := 1.23 * vStallLnd
-	landAir := 15.24 / math.Tan(3.0*math.Pi/180.0)
-	landDist := landAir + simStop(vRef)
+	vRefGS := math.Max(1.0, vRef-headwind)
+	landAir := (obsLand / math.Tan(3.0*math.Pi/180.0)) * (vRefGS / math.Max(vRef, 1.0))
+	landDist := landAir + simStop(vRef, 1.5)
 
 	return FieldPerfResult{
 		VStallTO: vStallTO, V1MS: v1, VRMS: vR, V2MS: v2,
 		GroundRollM: groundRoll, TakeoffDistM: groundRoll + airDist,
 		BFLM: bfl, OEIClimbGrad: oeiGrad, LandingDistM: landDist,
+		DensityAltM: densAltM, ObstacleHeightM: obsTO,
 	}
 }
 
 // MissionSegment defines one leg of a multi-segment mission profile.
 type MissionSegment struct {
-	Name      string  `json:"name"` // "climb", "cruise", "loiter", "dash", "descent"
-	AltM      float64 `json:"alt_m"`
-	Mach      float64 `json:"mach"`
-	RangeM    float64 `json:"range_m,omitempty"`
-	DurationS float64 `json:"duration_s,omitempty"`
-	PLA       float64 `json:"pla,omitempty"`
+	Name          string      `json:"name"` // "taxi", "takeoff", "climb", "cruise", "loiter", "payload_drop", "descent", "landing", "reserve"
+	Type          SegmentType `json:"type,omitempty"`
+	AltM          float64     `json:"alt_m"`
+	EndAltM       float64     `json:"end_alt_m,omitempty"`
+	Mach          float64     `json:"mach,omitempty"`
+	SpeedMS       float64     `json:"speed_m_s,omitempty"`
+	RangeM        float64     `json:"range_m,omitempty"`
+	DurationS     float64     `json:"duration_s,omitempty"`
+	ClimbRateMS   float64     `json:"climb_rate_m_s,omitempty"`
+	PLA           float64     `json:"pla,omitempty"`
+	HeadwindMPS   float64     `json:"headwind_m_s,omitempty"`
+	PayloadDropKg float64     `json:"payload_drop_kg,omitempty"`
+	DeltaISAK     float64     `json:"delta_isa_k,omitempty"`
 }
 
-// MissionResult summarizes fuel burn, range, endurance, and segment breakdown.
+// MissionResult summarizes fuel burn, electric energy, range, endurance, and segment breakdown.
 type MissionResult struct {
-	InitialMassKg    float64  `json:"initial_mass_kg"`
-	FinalMassKg      float64  `json:"final_mass_kg"`
-	FuelBurnedKg     float64  `json:"fuel_burned_kg"`
-	TotalRangeM      float64  `json:"total_range_m"`
-	TotalTimeS       float64  `json:"total_time_s"`
-	CruiseLD         float64  `json:"cruise_ld"`
-	Infeasible       bool     `json:"infeasible,omitempty"`
-	InfeasibleReason string   `json:"infeasible_reason,omitempty"`
-	InfeasibleSegs   []string `json:"infeasible_segments,omitempty"`
+	Mode                  PropulsionMode         `json:"mode,omitempty"`
+	InitialMassKg         float64                `json:"initial_mass_kg"`
+	FinalMassKg           float64                `json:"final_mass_kg"`
+	FuelBurnedKg          float64                `json:"fuel_burned_kg"`
+	PayloadDroppedKg      float64                `json:"payload_dropped_kg,omitempty"`
+	TotalRangeM           float64                `json:"total_range_m"`
+	TotalTimeS            float64                `json:"total_time_s"`
+	CruiseLD              float64                `json:"cruise_ld"`
+	InitialSoC            float64                `json:"initial_soc,omitempty"`
+	FinalSoC              float64                `json:"final_soc,omitempty"`
+	TotalDragWorkJ        float64                `json:"total_drag_work_j,omitempty"`
+	TotalPotentialEnergyJ float64                `json:"total_potential_energy_j,omitempty"`
+	TotalPropulsiveWorkJ  float64                `json:"total_propulsive_work_j,omitempty"`
+	TotalElecEnergyJ      float64                `json:"total_elec_energy_j,omitempty"`
+	TotalElecEnergyWh     float64                `json:"total_elec_energy_wh,omitempty"`
+	Segments              []MissionSegmentResult `json:"segments,omitempty"`
+	Infeasible            bool                   `json:"infeasible,omitempty"`
+	InfeasibleReason      string                 `json:"infeasible_reason,omitempty"`
+	InfeasibleSegs        []string               `json:"infeasible_segments,omitempty"`
 }
 
 // RunTimeMarchingMission integrates trimmed fuel burn and range across all MissionSegments.
 func RunTimeMarchingMission(pm AircraftPerfModel, initMassKg float64, segs []MissionSegment) MissionResult {
-	const g0 = 9.80665
-	mass := initMassKg
-	var totRange, totTime, lastLD float64
-	var infeasible bool
-	var infeasibleReason string
-	var infeasibleSegs []string
-
-	for _, seg := range segs {
-		t0, _, rho := prop.ISAQuick(seg.AltM)
-		a0 := math.Sqrt(1.4 * 287.05287 * t0)
-		v := math.Max(seg.Mach*a0, 30.0)
-		q := 0.5 * rho * v * v
-
-		steps := 20
-		dur := seg.DurationS
-		if dur <= 0 && seg.RangeM > 0 {
-			dur = seg.RangeM / v
-		}
-		if dur <= 0 {
-			continue
-		}
-		dt := dur / float64(steps)
-		for s := 0; s < steps; s++ {
-			cl := (mass * g0) / math.Max(q*pm.WingAreaM2, 1.0)
-			cd := pm.CD0(seg.Mach) + pm.KInduced(seg.Mach)*cl*cl
-			drag := q * pm.WingAreaM2 * cd
-			lastLD = cl / math.Max(cd, 1e-6)
-			pla := seg.PLA
-			if pla <= 0 {
-				pla = 0.85
-			}
-			thrustAvail, tsfc := pm.ThrustTSFC(seg.Mach, seg.AltM, pla)
-			if seg.Name != "descent" && thrustAvail < drag {
-				infeasible = true
-				infeasibleSegs = append(infeasibleSegs, seg.Name)
-				if infeasibleReason == "" {
-					infeasibleReason = fmt.Sprintf("segment %q: available thrust %.1f N < drag %.1f N", seg.Name, thrustAvail, drag)
-				}
-				break
-			}
-			if thrustAvail <= 0 || tsfc <= 0 {
-				totRange += v * dt
-				totTime += dt
-				continue
-			}
-			fuelBurn := drag * tsfc * dt
-			mass = math.Max(initMassKg*0.35, mass-fuelBurn)
-			totRange += v * dt
-			totTime += dt
-		}
-	}
-	return MissionResult{
-		InitialMassKg: initMassKg, FinalMassKg: mass, FuelBurnedKg: initMassKg - mass,
-		TotalRangeM: totRange, TotalTimeS: totTime, CruiseLD: lastLD,
-		Infeasible: infeasible, InfeasibleReason: infeasibleReason, InfeasibleSegs: infeasibleSegs,
-	}
+	return RunTimeMarchingMissionWithOptions(pm, initMassKg, segs, TimeMarchOptions{Mode: PropFuel})
 }
 
 // PayloadRangePoint is one corner of the classic 3-corner Payload-Range diagram.
