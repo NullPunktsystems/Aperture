@@ -28,20 +28,20 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 		w := baseModel.Geometry.Wings[idx]
 		if len(w.Sections) >= 2 {
 			last := w.Sections[len(w.Sections)-1]
-			if last.SpanY > 0.5 {
+			if last.SpanY > 0.05 {
 				halfSpan0 = last.SpanY
 			}
 			sweep0 = last.SweepRad
 			if w.Sections[0].Chord > 0 {
-				taper0 = math.Max(0.15, math.Min(0.85, last.Chord/w.Sections[0].Chord))
+				taper0 = math.Max(0.15, math.Min(1.0, last.Chord/w.Sections[0].Chord))
 			}
 			twist0 = last.TwistRad
 			dihed0 = last.Dihedral
 		}
 	}
 
-	lo := []float64{halfSpan0 * 0.78, 10.0 * math.Pi / 180.0, 0.18, -5.0 * math.Pi / 180.0, -4.0 * math.Pi / 180.0}
-	hi := []float64{halfSpan0 * 1.28, 52.0 * math.Pi / 180.0, 0.65, 2.0 * math.Pi / 180.0, 6.0 * math.Pi / 180.0}
+	lo := []float64{halfSpan0 * 0.78, -10.0 * math.Pi / 180.0, 0.18, -5.0 * math.Pi / 180.0, -4.0 * math.Pi / 180.0}
+	hi := []float64{halfSpan0 * 1.28, 52.0 * math.Pi / 180.0, 1.0, 2.0 * math.Pi / 180.0, 8.0 * math.Pi / 180.0}
 	base := clampGenome([]float64{halfSpan0, sweep0, taper0, twist0, dihed0}, lo, hi)
 
 	alphaRad := cfg.AlphaDeg * math.Pi / 180.0
@@ -87,13 +87,19 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				return invalidCandidate(id, PartWingPlanform, gen, g, 4)
 			}
 
-			// High-speed transonic/supersonic wave drag
+			// High-speed transonic/supersonic wave drag (only in transonic/supersonic Mach regime)
 			tc := 0.06
 			if len(ew.Stations) > 0 && ew.Stations[0].Airfoil != nil && ew.Stations[0].Airfoil.ThicknessRatio > 0 {
 				tc = ew.Stations[0].Airfoil.ThicknessRatio
 			}
-			tr := highspeed.EvaluateTransonic(math.Max(0.85, cfg.FlightMach), l2Sol.CL, tc, g[1], false)
-			cdTot := math.Max(0.008, l0Res.CD0Total+math.Max(0, l2Sol.CDiTrefftz)+tr.CDWave)
+			cdWave := 0.0
+			if cfg.FlightMach >= 0.70 {
+				tr := highspeed.EvaluateTransonic(cfg.FlightMach, l2Sol.CL, tc, math.Abs(g[1]), false)
+				if isFiniteF64(tr.CDWave) && tr.CDWave > 0 {
+					cdWave = tr.CDWave
+				}
+			}
+			cdTot := math.Max(0.008, l0Res.CD0Total+math.Max(0, l2Sol.CDiTrefftz)+cdWave)
 			ld := l2Sol.CL / cdTot
 
 			// Mirrored full-wing multi-angle frontal sector RCS {-30, -15, 0, +15, +30} deg
@@ -118,15 +124,15 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 			cosSweep := math.Max(0.45, math.Cos(g[1]))
 			wingMassKg := 12.5 * math.Pow(cp.Ref.SRef, 0.65) * math.Pow(cp.Ref.BRef, 0.75) / (cosSweep * math.Sqrt(math.Max(0.04, tc)))
 
-			obj := []float64{-ld + viol, tr.CDWave + viol*0.01, frontalDBSM + viol, wingMassKg + viol*10.0}
-			score := ld*1.5 - tr.CDWave*200.0 - frontalDBSM*0.35 - wingMassKg*0.008 - viol
+			obj := []float64{-ld + viol, cdWave + viol*0.01, frontalDBSM + viol, wingMassKg + viol*10.0}
+			score := ld*1.5 - cdWave*200.0 - frontalDBSM*0.35 - wingMassKg*0.008 - viol
 			switch cfg.Objective {
 			case ObjectiveMaxRange:
-				score = ld*2.6 - tr.CDWave*180.0 - frontalDBSM*0.12 - wingMassKg*0.005 - viol
+				score = ld*2.6 - cdWave*180.0 - frontalDBSM*0.12 - wingMassKg*0.005 - viol
 			case ObjectiveMinRCS:
-				score = ld*0.8 - tr.CDWave*150.0 - frontalDBSM*0.90 - wingMassKg*0.005 - viol
+				score = ld*0.8 - cdWave*150.0 - frontalDBSM*0.90 - wingMassKg*0.005 - viol
 			case ObjectiveLightWeight:
-				score = ld*1.0 - tr.CDWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025 - viol
+				score = ld*1.0 - cdWave*150.0 - frontalDBSM*0.20 - wingMassKg*0.025 - viol
 			}
 			return sanitizeCandidate(Candidate{
 				ID:             id,
@@ -138,7 +144,7 @@ func buildWingPlanformProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 				Metrics: map[string]float64{
 					"L_D":              ld,
 					"CL":               l2Sol.CL,
-					"CD_wave":          tr.CDWave,
+					"CD_wave":          cdWave,
 					"frontal_rcs_dbsm": frontalDBSM,
 					"wing_mass_kg":     wingMassKg,
 					"sweep_deg":        g[1] * 180.0 / math.Pi,
@@ -312,15 +318,15 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 		w := baseModel.Geometry.Wings[idx]
 		if len(w.Sections) >= 2 {
 			last := w.Sections[len(w.Sections)-1]
-			if last.SpanY > 0.5 {
+			if last.SpanY > 0.05 {
 				halfSpan0 = last.SpanY
 			}
 			sweep0Deg = last.SweepRad * 180.0 / math.Pi
 			if w.Sections[0].Chord > 0 {
-				taper0 = clamp(last.Chord/w.Sections[0].Chord, 0.18, 0.65)
+				taper0 = clamp(last.Chord/w.Sections[0].Chord, 0.18, 1.0)
 			}
 			if w.Sections[0].Airfoil.ThickMax > 0.02 {
-				tc0 = clamp(w.Sections[0].Airfoil.ThickMax, 0.035, 0.12)
+				tc0 = clamp(w.Sections[0].Airfoil.ThickMax, 0.035, 0.18)
 			}
 		}
 	}
@@ -380,10 +386,14 @@ func buildFullAircraftProblem(baseModel *model.AircraftModel, cfg EvolutionConfi
 
 			sweepRad := g[0] * math.Pi / 180.0
 			tc := g[3]
-			tr := highspeed.EvaluateTransonic(math.Max(0.85, cfg.FlightMach), l2Sol.CL, tc, math.Abs(sweepRad), false)
-			// Slender-body fineness wave-drag modulation
-			finenessMod := math.Pow(9.5/math.Max(5.0, g[7]), 1.35)
-			cdWave := tr.CDWave * clamp(finenessMod, 0.55, 1.8)
+			cdWave := 0.0
+			if cfg.FlightMach >= 0.70 {
+				tr := highspeed.EvaluateTransonic(cfg.FlightMach, l2Sol.CL, tc, math.Abs(sweepRad), false)
+				finenessMod := math.Pow(9.5/math.Max(5.0, g[7]), 1.35)
+				if isFiniteF64(tr.CDWave) && tr.CDWave > 0 {
+					cdWave = tr.CDWave * clamp(finenessMod, 0.55, 1.8)
+				}
+			}
 			cdTot := math.Max(0.008, l0Res.CD0Total+math.Max(0, l2Sol.CDiTrefftz)+cdWave)
 			ld := l2Sol.CL / cdTot
 

@@ -625,6 +625,7 @@ type PropulsionListState struct {
 	cntPlus   widget.Clickable
 	posMinus  [3]widget.Clickable
 	posPlus   [3]widget.Clickable
+	polarImp  PropPolarImportState
 }
 
 // LayoutRows returns the collapsible Propulsion[0..N] list + ThrustPointCAD
@@ -785,6 +786,7 @@ func (s *PropulsionListState) LayoutRows(th *theme.Theme, ctrl *app.Controller, 
 				)
 			})
 		}
+		rows = append(rows, s.polarImp.LayoutRows(th, ctrl, selIdx, sel)...)
 	}
 	return rows
 }

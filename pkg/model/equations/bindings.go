@@ -47,7 +47,9 @@ func ValidateBindingTarget(targetPath string) error {
 func validateWingTarget(rest []string, full string) error {
 	if len(rest) == 1 {
 		switch rest[0] {
-		case "incidence_rad", "incidence_deg", "skin_thickness_mm", "span", "area":
+		case "incidence_rad", "incidence_deg", "skin_thickness_mm",
+			"span", "span_m", "area", "area_m2",
+			"sweep_deg", "sweep_rad", "taper":
 			return nil
 		}
 	}
@@ -73,7 +75,7 @@ func validateWingTarget(rest []string, full string) error {
 func validateFuselageTarget(rest []string, full string) error {
 	if len(rest) == 1 {
 		switch rest[0] {
-		case "skin_thickness_mm", "nosecone_length_m", "nosecone_base_dia_m":
+		case "skin_thickness_mm", "nosecone_length_m", "nosecone_base_dia_m", "length_m":
 			return nil
 		}
 	}
@@ -262,6 +264,9 @@ func applySingleBinding(m *model.AircraftModel, target string, val float64) erro
 }
 
 func lookupWing(wings []model.WingSpec, key string) (*model.WingSpec, error) {
+	if len(wings) == 0 {
+		return nil, fmt.Errorf("%w: wing %q not found (model has no wings)", ErrInvalidBinding, key)
+	}
 	for i := range wings {
 		if wings[i].ID == key || wings[i].Role == key {
 			return &wings[i], nil
@@ -270,10 +275,43 @@ func lookupWing(wings []model.WingSpec, key string) (*model.WingSpec, error) {
 	if idx, err := strconv.Atoi(key); err == nil && idx >= 0 && idx < len(wings) {
 		return &wings[idx], nil
 	}
+	low := strings.ToLower(strings.TrimSpace(key))
+	switch low {
+	case "main", "main_wing", "wing", "primary":
+		for i := range wings {
+			if wings[i].Role == "main_wing" || wings[i].Role == "wing" {
+				return &wings[i], nil
+			}
+		}
+		return &wings[0], nil
+	case "hstab", "htail", "tail", "horizontal_tail":
+		for i := range wings {
+			r := strings.ToLower(wings[i].Role)
+			if r == "hstab" || r == "htail" || r == "horizontal_tail" {
+				return &wings[i], nil
+			}
+		}
+	case "vstab", "vtail", "vertical_tail":
+		for i := range wings {
+			r := strings.ToLower(wings[i].Role)
+			if r == "vstab" || r == "vtail" || r == "vertical_tail" {
+				return &wings[i], nil
+			}
+		}
+	case "canard":
+		for i := range wings {
+			if strings.EqualFold(wings[i].Role, "canard") {
+				return &wings[i], nil
+			}
+		}
+	}
 	return nil, fmt.Errorf("%w: wing %q not found", ErrInvalidBinding, key)
 }
 
 func lookupFuselage(fuselages []model.FuselageSpec, key string) (*model.FuselageSpec, error) {
+	if len(fuselages) == 0 {
+		return nil, fmt.Errorf("%w: fuselage %q not found (model has no fuselages)", ErrInvalidBinding, key)
+	}
 	for i := range fuselages {
 		if fuselages[i].ID == key || fuselages[i].Role == key {
 			return &fuselages[i], nil
@@ -281,6 +319,10 @@ func lookupFuselage(fuselages []model.FuselageSpec, key string) (*model.Fuselage
 	}
 	if idx, err := strconv.Atoi(key); err == nil && idx >= 0 && idx < len(fuselages) {
 		return &fuselages[idx], nil
+	}
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "main", "fuselage", "primary", "body":
+		return &fuselages[0], nil
 	}
 	return nil, fmt.Errorf("%w: fuselage %q not found", ErrInvalidBinding, key)
 }
@@ -321,10 +363,33 @@ func applyWingField(w *model.WingSpec, rest []string, val float64, full string) 
 		case "skin_thickness_mm":
 			w.SetSkinThicknessMM(val)
 			return nil
-		case "span":
+		case "span", "span_m":
 			return scaleWingSpan(w, val, full)
-		case "area":
+		case "area", "area_m2":
 			return scaleWingArea(w, val, full)
+		case "sweep_rad":
+			for i := range w.Sections {
+				w.Sections[i].SweepRad = val
+			}
+			return nil
+		case "sweep_deg":
+			rad := val * (math.Pi / 180.0)
+			for i := range w.Sections {
+				w.Sections[i].SweepRad = rad
+			}
+			return nil
+		case "taper":
+			if val <= 0 || len(w.Sections) < 2 {
+				return fmt.Errorf("%w: invalid wing taper %g for %q", ErrInvalidBinding, val, full)
+			}
+			rootC := w.Sections[0].Chord
+			tipC := rootC * val
+			last := len(w.Sections) - 1
+			for i := 1; i <= last; i++ {
+				eta := float64(i) / float64(last)
+				w.Sections[i].Chord = rootC + (tipC-rootC)*eta
+			}
+			return nil
 		}
 	}
 	if len(rest) == 2 && rest[0] == "origin_cad" {
@@ -434,6 +499,8 @@ func applyFuselageField(f *model.FuselageSpec, rest []string, val float64, full 
 		case "nosecone_base_dia_m":
 			f.NoseconeBaseDiaM = val
 			return nil
+		case "length_m":
+			return scaleFuselageLength(f, val, full)
 		}
 	}
 	if len(rest) == 2 && rest[0] == "origin_cad" {

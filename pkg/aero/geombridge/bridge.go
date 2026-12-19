@@ -658,6 +658,7 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 	var ctrls db.ControlDerivTable
 	for s := 0; s < model.NumControlSlots; s++ {
 		ctrls.CLDelta[s] = make([]float64, nM)
+		ctrls.CDDelta[s] = make([]float64, nM)
 		ctrls.CmDelta[s] = make([]float64, nM)
 		ctrls.CYDelta[s] = make([]float64, nM)
 		ctrls.ClDelta[s] = make([]float64, nM)
@@ -692,27 +693,57 @@ func BuildAircraftAeroDB(ctx context.Context, m *model.AircraftModel, altitudeM 
 		}
 
 		mainTC := mainWingThickRatio(wings)
+		w56 := computeWave56AeroCoupling(ctx, m, aeroVLM, mach, d.CLAlpha, l0Cfg.AspectRatio, l0Res.CD0Total, mainTC, st)
+		// Couple high-lift flap/spoiler increments and landing-gear drag into AeroDB control slots.
+		if math.Abs(ctrls.CLDelta[model.SlotFlap][iM]) < 1e-6 && w56.flapCLPerRad != 0 {
+			ctrls.CLDelta[model.SlotFlap][iM] = w56.flapCLPerRad
+			ctrls.CmDelta[model.SlotFlap][iM] = w56.flapCmPerRad
+		}
+		ctrls.CDDelta[model.SlotFlap][iM] = math.Max(ctrls.CDDelta[model.SlotFlap][iM], w56.flapCDPerRad)
+		if math.Abs(ctrls.CLDelta[model.SlotSpeedbrake][iM]) < 1e-6 && w56.spoilerCLPerRad != 0 {
+			ctrls.CLDelta[model.SlotSpeedbrake][iM] = w56.spoilerCLPerRad
+			ctrls.CmDelta[model.SlotSpeedbrake][iM] = w56.spoilerCmPerRad
+		}
+		ctrls.CDDelta[model.SlotSpeedbrake][iM] = math.Max(ctrls.CDDelta[model.SlotSpeedbrake][iM], w56.spoilerCDPerRad)
+		ctrls.CDDelta[model.SlotGear][iM] = w56.gearCD0
+
+		cd0Eff := l0Res.CD0Total + w56.propInstallCD0
 		clScale := 1.0
 		if mach > 1.02 {
 			clScale = supersonicCLScale(mach, l0Cfg.AspectRatio, d.CLAlpha)
 		}
 		isAirliner := m.Meta.Classification == "airliner"
-		const aStall = 15.0 * math.Pi / 180.0
+		aStall := w56.aStallRad
+		if aStall < 0.14 || aStall > 0.45 {
+			aStall = 15.0 * math.Pi / 180.0
+		}
 		clPosStall := (baseSol.CL + d.CLAlpha*aStall) * clScale
 		trPosStall := highspeed.EvaluateTransonic(mach, clPosStall, mainTC, l0Cfg.SweepQuarterC, isAirliner)
-		cdPosStall := l0Res.CD0Total + clPosStall*clPosStall*l0Res.KInduced + trPosStall.CDWave
+		cdPosStall := cd0Eff + clPosStall*clPosStall*l0Res.KInduced + trPosStall.CDWave
 
 		clNegStall := (baseSol.CL - d.CLAlpha*aStall) * clScale
 		trNegStall := highspeed.EvaluateTransonic(mach, clNegStall, mainTC, l0Cfg.SweepQuarterC, isAirliner)
-		cdNegStall := l0Res.CD0Total + clNegStall*clNegStall*l0Res.KInduced + trNegStall.CDWave
+		cdNegStall := cd0Eff + clNegStall*clNegStall*l0Res.KInduced + trNegStall.CDWave
 
 		for iA, a := range alphas {
-			cl := (baseSol.CL + d.CLAlpha*a) * clScale
+			cl := (baseSol.CL+d.CLAlpha*a)*clScale + w56.slipDeltaCL
 			cdi := cl * cl * l0Res.KInduced
 			tr := highspeed.EvaluateTransonic(mach, cl, mainTC, l0Cfg.SweepQuarterC, isAirliner)
-			cd := l0Res.CD0Total + cdi + tr.CDWave
-			cm := baseSol.Cm + d.CmAlpha*a + tr.DeltaCmTuck
-			if a > aStall {
+			cd := cd0Eff + cdi + tr.CDWave + w56.slipDeltaCD
+			cm := baseSol.Cm + d.CmAlpha*a + tr.DeltaCmTuck + w56.slipDeltaCm
+			if mach <= 0.85 && w56.stripPolar != nil && math.Abs(a) > 0.72*aStall {
+				smp := w56.stripPolar.Eval(a, 2.0e6)
+				if math.Abs(a) > aStall {
+					cl = smp.Cl + w56.slipDeltaCL*math.Max(0, 1.0-smp.SeparationFrac)
+					cd = math.Max(cd, cd0Eff+smp.Cd+cl*cl*l0Res.KInduced)
+					cm += smp.Cm
+				} else {
+					// Smooth C1 transition shoulder from linear VLM into strip stall peak.
+					blend := math.Max(0, math.Min(1, (math.Abs(a)-0.72*aStall)/(0.28*aStall)))
+					cl = (1.0-blend)*cl + blend*(smp.Cl+w56.slipDeltaCL)
+					cd = math.Max(cd, (1.0-blend)*cd+blend*(cd0Eff+smp.Cd+cl*cl*l0Res.KInduced))
+				}
+			} else if a > aStall {
 				cl, cd = highspeed.ViternaPostStall(a, aStall, clPosStall, cdPosStall, l0Cfg.AspectRatio)
 			} else if a < -aStall {
 				// ViternaPostStall returns sign(a)*clStall at a = -aStall, so pass -clNegStall for exact C0 continuity.

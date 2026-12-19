@@ -14,13 +14,20 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/optim"
 )
 
-// Named aircraft archetype champions surfaced from the 2D MAP-Elites behavioral archive.
+// Named commercial aerospace archetype champions surfaced from the 2D MAP-Elites behavioral archive.
 const (
-	ArchetypeStealthInterceptor = "Stealth Interceptor"
-	ArchetypeSupercruiser       = "Supercruiser"
-	ArchetypeHighGDogfighter    = "High-G Dogfighter"
-	ArchetypeLongRangeStrike    = "Long-Range Strike"
-	ArchetypeMultiRoleBalanced  = "Multi-Role Balanced"
+	ArchetypeUAV             = "UAV"
+	ArchetypeGlider          = "Glider"
+	ArchetypeGeneralAviation = "General Aviation"
+	ArchetypeRegional        = "Regional"
+	ArchetypeSoundingRocket  = "Sounding Rocket"
+
+	// Commercial-safe compatibility aliases for existing callers.
+	ArchetypeStealthInterceptor = ArchetypeUAV
+	ArchetypeSupercruiser       = ArchetypeGlider
+	ArchetypeHighGDogfighter    = ArchetypeSoundingRocket
+	ArchetypeLongRangeStrike    = ArchetypeRegional
+	ArchetypeMultiRoleBalanced  = ArchetypeGeneralAviation
 )
 
 // MAPElitesConfig configures Hybrid Differentiable MAP-Elites + Active Learning.
@@ -437,16 +444,16 @@ func classifyArchetype(row, col, rows, cols int) string {
 	highY := col >= cols/2
 	switch {
 	case highX && highY:
-		return ArchetypeStealthInterceptor
+		return ArchetypeUAV
 	case highX && !highY:
 		if row >= (rows*2)/3 {
-			return ArchetypeSupercruiser
+			return ArchetypeGlider
 		}
-		return ArchetypeLongRangeStrike
+		return ArchetypeRegional
 	case !highX && highY:
-		return ArchetypeHighGDogfighter
+		return ArchetypeSoundingRocket
 	default:
-		return ArchetypeMultiRoleBalanced
+		return ArchetypeGeneralAviation
 	}
 }
 

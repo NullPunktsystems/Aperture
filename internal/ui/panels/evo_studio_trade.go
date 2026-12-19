@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -16,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/charts"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
@@ -24,14 +24,12 @@ import (
 var tradeAxisOptions = []struct {
 	param evo.TradeAxisParam
 	label string
-	minV  float64
-	maxV  float64
 }{
-	{evo.TradeParamSpan, "Half-Span (m)", 4.0, 7.0},
-	{evo.TradeParamSweepDeg, "Sweep (deg)", 0.0, 25.0},
-	{evo.TradeParamTaper, "Taper Ratio", 0.35, 0.85},
-	{evo.TradeParamThickness, "Thickness t/c", 0.08, 0.16},
-	{evo.TradeParamCGFrac, "CG (% MAC)", 0.18, 0.36},
+	{evo.TradeParamSpan, "Half-Span (m)"},
+	{evo.TradeParamSweepDeg, "Sweep (deg)"},
+	{evo.TradeParamTaper, "Taper Ratio"},
+	{evo.TradeParamThickness, "Thickness t/c"},
+	{evo.TradeParamCGFrac, "CG (% MAC)"},
 }
 
 var tradeStepPresets = [3]int{3, 4, 5}
@@ -50,19 +48,25 @@ type TradeStudyPanel struct {
 	minSMPct   float64
 	running    bool
 	errMsg     string
+	statusMsg  string
+	exportFmt  string
+	lastModel  *model.AircraftModel
 	result     *evo.TradeStudyResult
 	cancelRun  context.CancelFunc
 
-	modeClicks  [2]widget.Clickable
-	axisXClicks [5]widget.Clickable
-	axisYClicks [5]widget.Clickable
-	stepClicks  [3]widget.Clickable
-	slMaxStall  widget.Float
-	slMinSM     widget.Float
-	btnRun      widget.Clickable
-	btnCancel   widget.Clickable
-	list        widget.List
-	matrixList  widget.List
+	modeClicks     [2]widget.Clickable
+	axisXClicks    [5]widget.Clickable
+	axisYClicks    [5]widget.Clickable
+	stepClicks     [3]widget.Clickable
+	slMaxStall     widget.Float
+	slMinSM        widget.Float
+	btnRun         widget.Clickable
+	btnCancel      widget.Clickable
+	btnExport      widget.Clickable
+	exportFmtEnum  components.PropEnumState
+	carpetState    charts.CarpetPlotState
+	lineChartState charts.State
+	list           widget.List
 }
 
 // NewTradeStudyPanel creates a TradeStudyPanel configured for a 2D Span x Sweep carpet study.
@@ -75,9 +79,9 @@ func NewTradeStudyPanel(ctrl *app.Controller) *TradeStudyPanel {
 		stepIdx:    0,
 		maxStallMS: 32.0,
 		minSMPct:   5.0,
+		exportFmt:  "CSV",
 	}
 	p.list.Axis = layout.Vertical
-	p.matrixList.Axis = layout.Vertical
 	return p
 }
 
@@ -101,17 +105,33 @@ func (p *TradeStudyPanel) Result() *evo.TradeStudyResult {
 	return p.result
 }
 
-// BuildConfig constructs an evo.TradeStudyConfig from the current panel controls.
+// BuildConfig constructs an evo.TradeStudyConfig from the current panel controls,
+// deriving UAV-safe axis bounds from the active aircraft model when available.
 func (p *TradeStudyPanel) BuildConfig() evo.TradeStudyConfig {
+	var activeModel *model.AircraftModel
+	if p.ctrl != nil {
+		activeModel, _ = p.ctrl.ModelAndHardwareSnapshot()
+	}
+	p.mu.Lock()
+	if activeModel == nil {
+		activeModel = p.lastModel
+	}
+	p.mu.Unlock()
+	return p.BuildConfigForModel(activeModel)
+}
+
+// BuildConfigForModel constructs an evo.TradeStudyConfig scaled to baseModel.
+func (p *TradeStudyPanel) BuildConfigForModel(baseModel *model.AircraftModel) evo.TradeStudyConfig {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	ax := tradeAxisOptions[p.axisXIdx]
 	steps := tradeStepPresets[p.stepIdx]
+	xMin, xMax := evo.DefaultTradeAxisBounds(baseModel, "", ax.param)
 	cfg := evo.TradeStudyConfig{
 		AxisX: evo.TradeAxisSpec{
 			Param: ax.param,
-			Min:   ax.minV,
-			Max:   ax.maxV,
+			Min:   xMin,
+			Max:   xMax,
 			Steps: steps,
 		},
 		FlightMach:         0.20,
@@ -126,10 +146,11 @@ func (p *TradeStudyPanel) BuildConfig() evo.TradeStudyConfig {
 			yIdx = (p.axisXIdx + 1) % len(tradeAxisOptions)
 		}
 		ay := tradeAxisOptions[yIdx]
+		yMin, yMax := evo.DefaultTradeAxisBounds(baseModel, "", ay.param)
 		cfg.AxisY = &evo.TradeAxisSpec{
 			Param: ay.param,
-			Min:   ay.minV,
-			Max:   ay.maxV,
+			Min:   yMin,
+			Max:   yMax,
 			Steps: steps,
 		}
 	}
@@ -141,7 +162,10 @@ func (p *TradeStudyPanel) RunAsync(baseModel *model.AircraftModel) {
 	if baseModel == nil {
 		return
 	}
-	cfg := p.BuildConfig()
+	p.mu.Lock()
+	p.lastModel = baseModel
+	p.mu.Unlock()
+	cfg := p.BuildConfigForModel(baseModel)
 	p.mu.Lock()
 	if p.cancelRun != nil {
 		p.cancelRun()
@@ -300,7 +324,7 @@ func (p *TradeStudyPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 					children = append(children,
 						layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layoutTradeMatrixResults(gtx, th, &p.matrixList, res)
+							return p.layoutTradeVisualResults(gtx, th, res)
 						}),
 					)
 				}
@@ -312,54 +336,6 @@ func (p *TradeStudyPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	return p.list.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx, items[i])
 	})
-}
-
-func layoutTradeMatrixResults(gtx layout.Context, th *theme.Theme, list *widget.List, res *evo.TradeStudyResult) layout.Dimensions {
-	header := fmt.Sprintf("Matrix %dx%d  |  d(L/D)/dX = %+.2f  |  %d ms", res.Rows, res.Cols, res.SensitivityLDPerX, res.ElapsedMS)
-	maxRows := len(res.Points)
-	if maxRows > 16 {
-		maxRows = 16
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lbl := panelLabel(th, header)
-			lbl.Font.Weight = font.Medium
-			lbl.TextSize = unit.Sp(12)
-			lbl.Color = th.Pal.TextPrimary
-			return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return list.Layout(gtx, maxRows, func(gtx layout.Context, i int) layout.Dimensions {
-				ptCopy := res.Points[i]
-				status := "OK"
-				tone := components.ToneNeutral
-				if !ptCopy.Feasible {
-					status = "LIMIT"
-					tone = components.ToneCaution
-				}
-				line := fmt.Sprintf("X=%.2f", ptCopy.XVal)
-				if res.Is2D {
-					line += fmt.Sprintf(" Y=%.2f", ptCopy.YVal)
-				}
-				line += fmt.Sprintf("  |  L/D %.1f  |  Vs %.1f m/s  |  SM %+.1f%%", ptCopy.LD, ptCopy.StallSpeedMS, ptCopy.StaticMarginPct)
-				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							lbl := panelLabel(th, line)
-							lbl.Font.Typeface = "monospace"
-							lbl.TextSize = unit.Sp(12)
-							lbl.MaxLines = 1
-							lbl.Color = th.Pal.TextSecondary
-							return lbl.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return components.Badge(gtx, th, status, tone)
-						}),
-					)
-				})
-			})
-		}),
-	)
 }
 
 // ConstraintStudioState manages per-variable locks, [min, max] bounds, TargetWingID,

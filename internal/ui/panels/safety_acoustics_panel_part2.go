@@ -642,6 +642,7 @@ func buildSafetyVLMMesh(m *model.AircraftModel) (*aero.VLMMesh, error) {
 		NChord:      4,
 		NSpanPerSeg: 8,
 		CosineChord: true,
+		Controls:    geombridge.EffectiveControls(m),
 	})
 	vlm := geombridge.ConvertVLMMesh(m, gm)
 	if vlm == nil || len(vlm.Panels) == 0 {

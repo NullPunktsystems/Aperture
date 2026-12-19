@@ -294,6 +294,7 @@ type LinearModel struct {
 	B          *math3d.DenseMat `json:"-"` // 12x4 [de, da, dr, PLA]
 	ALon       *math3d.DenseMat `json:"-"` // 4x4 [u, w, q, theta]
 	ALat       *math3d.DenseMat `json:"-"` // 4x4 [v, p, r, phi]
+	BLat       *math3d.DenseMat `json:"-"` // Optional 4x2 [da, dr] lateral control matrix
 }
 
 // Linearize12 computes the central-difference 12-state (A, B) Jacobian at (s0, u0).
@@ -393,13 +394,79 @@ type EigenMode struct {
 	Level       int     `json:"mil1797_level"` // 1, 2, or 3
 }
 
-// HQReport summarizes MIL-STD-1797A / FAR 25 / Cooper-Harper flying qualities compliance.
+// HQAircraftClass identifies the MIL-STD-1797A / CS-23 aircraft class.
+type HQAircraftClass int
+
+const (
+	ClassI   HQAircraftClass = 1 // Small, light aircraft / UAVs
+	ClassII  HQAircraftClass = 2 // Medium weight, low-to-medium maneuverability
+	ClassIII HQAircraftClass = 3 // Large, heavy, low-to-medium maneuverability
+	ClassIV  HQAircraftClass = 4 // High-maneuverability aircraft
+)
+
+// String returns the Roman-numeral class label.
+func (c HQAircraftClass) String() string {
+	switch c {
+	case ClassI:
+		return "Class I"
+	case ClassII:
+		return "Class II"
+	case ClassIII:
+		return "Class III"
+	case ClassIV:
+		return "Class IV"
+	default:
+		return "Class I"
+	}
+}
+
+// HQFlightPhase identifies the MIL-STD-1797A flight phase category.
+type HQFlightPhase int
+
+const (
+	PhaseCatA HQFlightPhase = 1 // Nonterminal rapid maneuvering / precision tracking
+	PhaseCatB HQFlightPhase = 2 // Nonterminal gradual maneuvers (climb, cruise, descent)
+	PhaseCatC HQFlightPhase = 3 // Terminal flight phases (takeoff, approach, landing)
+)
+
+// String returns the flight phase category label.
+func (p HQFlightPhase) String() string {
+	switch p {
+	case PhaseCatA:
+		return "Cat A"
+	case PhaseCatB:
+		return "Cat B"
+	case PhaseCatC:
+		return "Cat C"
+	default:
+		return "Cat B"
+	}
+}
+
+// HQEvalOptions parameterizes MIL-STD-1797A / CS-23 flying qualities grading.
+type HQEvalOptions struct {
+	Class         HQAircraftClass `json:"class"`
+	Phase         HQFlightPhase   `json:"phase"`
+	PB2V          float64         `json:"pb_2v,omitempty"`           // Optional precomputed roll helix angle pb/(2V) [rad]
+	AirspeedMS    float64         `json:"airspeed_m_s,omitempty"`    // Optional trim airspeed V [m/s] for pb/2V derivation
+	SpanB         float64         `json:"span_b_m,omitempty"`        // Optional wingspan b [m] for pb/2V derivation
+	MaxAileronRad float64         `json:"max_aileron_rad,omitempty"` // Optional max aileron deflection [rad] (default 20 deg)
+}
+
+// HQReport summarizes MIL-STD-1797A / CS-23 / Cooper-Harper flying qualities compliance.
 type HQReport struct {
-	Modes             []EigenMode `json:"modes"`
-	CAP               float64     `json:"cap"` // Control Anticipation Parameter
-	OverallLevel      int         `json:"overall_level"`
-	CooperHarperEst   int         `json:"cooper_harper_est"`
-	PassedLevel1      bool        `json:"passed_level1"`
+	Class              HQAircraftClass `json:"class"`
+	Phase              HQFlightPhase   `json:"phase"`
+	Modes              []EigenMode     `json:"modes"`
+	CAP                float64         `json:"cap"` // Control Anticipation Parameter omega_sp^2 / (n/alpha)
+	CAPLevel           int             `json:"cap_level"`
+	DutchRollZetaOmega float64         `json:"dutch_roll_zeta_omega"` // zeta_d * omega_nd [rad/s]
+	DutchRollLevel     int             `json:"dutch_roll_level"`
+	PB2V               float64         `json:"pb_2v"` // Steady-state roll helix angle pb/(2V) [rad]
+	RollPowerLevel     int             `json:"roll_power_level"`
+	OverallLevel       int             `json:"overall_level"`
+	CooperHarperEst    int             `json:"cooper_harper_est"`
+	PassedLevel1       bool            `json:"passed_level1"`
 }
 
 func makeMode(name string, eig complex128) EigenMode {
@@ -425,11 +492,29 @@ func makeMode(name string, eig complex128) EigenMode {
 	}
 }
 
-// EvaluateFlyingQualities decomposes ALon & ALat into canonical modes and scores MIL-STD-1797A Level 1/2/3.
+// EvaluateFlyingQualities decomposes ALon & ALat into canonical modes and scores
+// MIL-STD-1797A Level 1/2/3 using default Class I, Category B (cruise) criteria.
 func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, error) {
+	return EvaluateFlyingQualitiesWithOptions(lm, nOverAlpha, HQEvalOptions{
+		Class: ClassI,
+		Phase: PhaseCatB,
+	})
+}
+
+// EvaluateFlyingQualitiesWithOptions evaluates full MIL-STD-1797A / CS-23 flying
+// qualities including CAP boundaries, Dutch Roll zeta_d*omega_nd product, and
+// pb/2V roll control power grading for the selected Aircraft Class and Flight Phase.
+func EvaluateFlyingQualitiesWithOptions(lm *LinearModel, nOverAlpha float64, opts HQEvalOptions) (*HQReport, error) {
 	if lm == nil || lm.ALon == nil || lm.ALat == nil {
 		return nil, errors.New("flight: linear model is nil")
 	}
+	if opts.Class < ClassI || opts.Class > ClassIV {
+		opts.Class = ClassI
+	}
+	if opts.Phase < PhaseCatA || opts.Phase > PhaseCatC {
+		opts.Phase = PhaseCatB
+	}
+
 	eLon, err := math3d.EigenvaluesReal(lm.ALon)
 	if err != nil {
 		return nil, err
@@ -457,6 +542,7 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 	modes := make([]EigenMode, 0, 5)
 	hasSP := false
 	spOmegaN := 0.0
+	spZeta := 0.0
 	// Classify longitudinal: highest |lambda| = Short Period, lowest = Phugoid.
 	if len(lonRoots) >= 2 {
 		bestSP, bestPh := 0, 0
@@ -469,14 +555,11 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 			}
 		}
 		mSP := makeMode("ShortPeriod", lonRoots[bestSP])
-		if mSP.Zeta < 0.15 || mSP.Real > 0 {
-			mSP.Level = 3
-		} else if mSP.Zeta < 0.35 || mSP.Zeta > 1.3 {
-			mSP.Level = 2
-		}
+		mSP.Level = gradeShortPeriodDamping(mSP.Zeta, mSP.Real, opts.Phase)
 		modes = append(modes, mSP)
 		hasSP = true
 		spOmegaN = mSP.OmegaN
+		spZeta = mSP.Zeta
 
 		if bestPh != bestSP {
 			mPh := makeMode("Phugoid", lonRoots[bestPh])
@@ -491,14 +574,14 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 
 	// Classify lateral-directional: complex pair = Dutch Roll; faster real = Roll Subsidence; slower real = Spiral.
 	var realLat []complex128
+	drZetaOmega := 0.0
+	drLevel := 1
 	for _, e := range latRoots {
 		if math.Abs(imag(e)) > 1e-4 {
 			mDR := makeMode("DutchRoll", e)
-			if mDR.Zeta < 0.02 || mDR.Real > 0 {
-				mDR.Level = 3
-			} else if mDR.Zeta < 0.08 || mDR.OmegaN < 0.4 {
-				mDR.Level = 2
-			}
+			drZetaOmega = mDR.Zeta * mDR.OmegaN
+			mDR.Level = gradeDutchRoll(mDR.Zeta, mDR.OmegaN, mDR.Real, opts.Class, opts.Phase)
+			drLevel = mDR.Level
 			modes = append(modes, mDR)
 		} else {
 			realLat = append(realLat, e)
@@ -510,30 +593,56 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 		}
 		mRoll := makeMode("RollSubsidence", realLat[0])
 		tauR := 1.0 / math.Max(-mRoll.Real, 1e-6)
-		if tauR > 3.0 || mRoll.Real >= 0 {
-			mRoll.Level = 3
-		} else if tauR > 1.4 {
-			mRoll.Level = 2
-		}
+		mRoll.Level = gradeRollModeTau(tauR, mRoll.Real, opts.Class, opts.Phase)
+
 		mSpiral := makeMode("Spiral", realLat[1])
-		if mSpiral.TimeDoubleS > 0 && mSpiral.TimeDoubleS < 4.0 {
-			mSpiral.Level = 3
-		} else if mSpiral.TimeDoubleS > 0 && mSpiral.TimeDoubleS < 12.0 {
-			mSpiral.Level = 2
-		}
+		mSpiral.Level = gradeSpiralMode(mSpiral.TimeDoubleS, opts.Phase)
 		modes = append(modes, mRoll, mSpiral)
 	}
 
+	// CAP = omega_sp^2 / (n/alpha) grading per MIL-STD-1797A.
 	capVal := 0.0
+	capLevel := 1
 	if hasSP && isFinite(nOverAlpha) && nOverAlpha > 0.1 {
 		capVal = (spOmegaN * spOmegaN) / nOverAlpha
+		capLevel = gradeCAP(capVal, spZeta, opts.Phase)
 	}
+
+	// pb/2V steady-state roll control power grading per MIL-STD-1797A / CS-23.157.
+	pb2v := opts.PB2V
+	rollPowerLevel := 1
+	if pb2v <= 0 && lm.BLat != nil && lm.ALat.Rows >= 2 && lm.ALat.Cols >= 2 && lm.BLat.Rows >= 2 && lm.BLat.Cols >= 1 {
+		lp := lm.ALat.At(1, 1) // roll damping derivative L_p (< 0)
+		lda := lm.BLat.At(1, 0)
+		maxAil := opts.MaxAileronRad
+		if maxAil <= 0 {
+			maxAil = 20.0 * math.Pi / 180.0
+		}
+		if lp < -1e-4 && math.Abs(lda) > 1e-5 && opts.AirspeedMS > 1.0 && opts.SpanB > 0.1 {
+			pSteady := math.Abs(lda*maxAil) / (-lp)
+			pb2v = (pSteady * opts.SpanB) / (2.0 * opts.AirspeedMS)
+		}
+	}
+	if pb2v > 0 {
+		rollPowerLevel = gradeRollPowerPB2V(pb2v, opts.Class, opts.Phase)
+	}
+
 	overall := 1
 	for _, m := range modes {
 		if m.Level > overall {
 			overall = m.Level
 		}
 	}
+	if capLevel > overall {
+		overall = capLevel
+	}
+	if drLevel > overall {
+		overall = drLevel
+	}
+	if rollPowerLevel > overall {
+		overall = rollPowerLevel
+	}
+
 	chr := 2
 	if overall == 2 {
 		chr = 5
@@ -541,7 +650,178 @@ func EvaluateFlyingQualities(lm *LinearModel, nOverAlpha float64) (*HQReport, er
 		chr = 8
 	}
 	return &HQReport{
-		Modes: modes, CAP: capVal, OverallLevel: overall,
-		CooperHarperEst: chr, PassedLevel1: overall == 1,
+		Class:              opts.Class,
+		Phase:              opts.Phase,
+		Modes:              modes,
+		CAP:                capVal,
+		CAPLevel:           capLevel,
+		DutchRollZetaOmega: drZetaOmega,
+		DutchRollLevel:     drLevel,
+		PB2V:               pb2v,
+		RollPowerLevel:     rollPowerLevel,
+		OverallLevel:       overall,
+		CooperHarperEst:    chr,
+		PassedLevel1:       overall == 1,
 	}, nil
+}
+
+func gradeShortPeriodDamping(zeta, realPart float64, phase HQFlightPhase) int {
+	if realPart > 0 || zeta < 0.15 {
+		return 3
+	}
+	switch phase {
+	case PhaseCatA, PhaseCatC:
+		if zeta >= 0.35 && zeta <= 1.30 {
+			return 1
+		}
+		if zeta >= 0.25 && zeta <= 2.00 {
+			return 2
+		}
+		return 3
+	default: // PhaseCatB
+		if zeta >= 0.30 && zeta <= 2.00 {
+			return 1
+		}
+		if zeta >= 0.20 && zeta <= 2.00 {
+			return 2
+		}
+		return 3
+	}
+}
+
+func gradeCAP(capVal, spZeta float64, phase HQFlightPhase) int {
+	if !isFinite(capVal) || capVal <= 0 {
+		return 3
+	}
+	var l1Min, l1Max, l2Min, l2Max float64
+	switch phase {
+	case PhaseCatA:
+		l1Min, l1Max = 0.28, 3.60
+		l2Min, l2Max = 0.16, 10.0
+	case PhaseCatC:
+		l1Min, l1Max = 0.16, 3.60
+		l2Min, l2Max = 0.096, 10.0
+	default: // PhaseCatB
+		l1Min, l1Max = 0.085, 3.60
+		l2Min, l2Max = 0.038, 10.0
+	}
+	if capVal >= l1Min && capVal <= l1Max && spZeta >= 0.30 {
+		return 1
+	}
+	if capVal >= l2Min && capVal <= l2Max {
+		return 2
+	}
+	return 3
+}
+
+func gradeDutchRoll(zeta, omegaN, realPart float64, class HQAircraftClass, phase HQFlightPhase) int {
+	if realPart > 0 || zeta < 0 {
+		return 3
+	}
+	prod := zeta * omegaN
+	var minZ1, minProd1, minWn1 float64
+	switch phase {
+	case PhaseCatA:
+		minZ1, minProd1 = 0.19, 0.35
+		if class == ClassI || class == ClassIV {
+			minWn1 = 1.0
+		} else {
+			minWn1 = 0.4
+		}
+	case PhaseCatC:
+		minZ1, minProd1 = 0.08, 0.15
+		if class == ClassI || class == ClassIV {
+			minWn1 = 1.0
+		} else {
+			minWn1 = 0.4
+		}
+	default: // PhaseCatB
+		minZ1, minProd1, minWn1 = 0.08, 0.15, 0.4
+	}
+	if zeta >= minZ1 && prod >= minProd1 && omegaN >= minWn1 {
+		return 1
+	}
+	if zeta >= 0.02 && prod >= 0.05 && omegaN >= 0.4 {
+		return 2
+	}
+	return 3
+}
+
+func gradeRollModeTau(tauR, realPart float64, class HQAircraftClass, phase HQFlightPhase) int {
+	if realPart >= 0 {
+		return 3
+	}
+	l1Max := 1.4
+	if phase == PhaseCatA && (class == ClassI || class == ClassIV) {
+		l1Max = 1.0
+	} else if class == ClassIII && phase == PhaseCatB {
+		l1Max = 3.0
+	}
+	if tauR <= l1Max {
+		return 1
+	}
+	if tauR <= math.Max(3.0, 2.0*l1Max) {
+		return 2
+	}
+	return 3
+}
+
+func gradeSpiralMode(timeDoubleS float64, phase HQFlightPhase) int {
+	if timeDoubleS <= 0 {
+		return 1 // neutrally or asymptotically stable
+	}
+	l1Min := 20.0
+	if phase == PhaseCatA {
+		l1Min = 12.0
+	}
+	if timeDoubleS >= l1Min {
+		return 1
+	}
+	if timeDoubleS >= 8.0 {
+		return 2
+	}
+	return 3
+}
+
+// gradeRollPowerPB2V grades steady-state roll helix angle pb/(2V) [rad] per
+// MIL-STD-1797A / CS-23.157 roll control power requirements.
+func gradeRollPowerPB2V(pb2v float64, class HQAircraftClass, phase HQFlightPhase) int {
+	var l1Min float64
+	switch class {
+	case ClassIV:
+		if phase == PhaseCatA {
+			l1Min = 0.12
+		} else if phase == PhaseCatB {
+			l1Min = 0.09
+		} else {
+			l1Min = 0.07
+		}
+	case ClassII:
+		if phase == PhaseCatA {
+			l1Min = 0.07
+		} else if phase == PhaseCatB {
+			l1Min = 0.06
+		} else {
+			l1Min = 0.05
+		}
+	case ClassIII:
+		if phase == PhaseCatA {
+			l1Min = 0.05
+		} else {
+			l1Min = 0.04
+		}
+	default: // ClassI
+		if phase == PhaseCatA {
+			l1Min = 0.09
+		} else {
+			l1Min = 0.07
+		}
+	}
+	if pb2v >= l1Min {
+		return 1
+	}
+	if pb2v >= 0.60*l1Min {
+		return 2
+	}
+	return 3
 }

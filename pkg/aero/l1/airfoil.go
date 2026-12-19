@@ -42,6 +42,8 @@ type AirfoilPointResult struct {
 	CmC4               float64
 	XtrUpper, XtrLow   float64
 	XsepUpper, XsepLow float64
+	LSBBurstUpper      bool
+	LSBBurstLow        bool
 	X, Y, Cp, Cf       []float64
 	DeltaStar, Theta   []float64
 	Diag               model.SolverDiagnostics
@@ -61,16 +63,21 @@ type PolarResult struct {
 }
 
 // precomputedPanel caches the geometry-only LU factorization of the linear-vorticity
-// streamfunction influence matrix so an entire alpha polar reuses one factorization.
+// streamfunction influence matrix so an entire alpha polar and all viscous-inviscid
+// transpiration iterations reuse one factorization.
 type precomputedPanel struct {
-	n     int
-	x, y  []float64 // Node coordinates (0 = TE-upper -> LE -> n-1 = TE-lower)
-	s     []float64 // Arc length from node 0
-	leIdx int       // Leading edge index (min x)
-	tc    float64   // Estimated max thickness-to-chord ratio
-	gam0  []float64 // Unit inviscid vorticity solution at alpha = 0
-	gam90 []float64 // Unit inviscid vorticity solution at alpha = 90 deg
-	cond  float64
+	n        int
+	x, y     []float64 // Node coordinates (0 = TE-upper -> LE -> n-1 = TE-lower)
+	s        []float64 // Arc length from node 0
+	leIdx    int       // Leading edge index (min x)
+	tc       float64   // Estimated max thickness-to-chord ratio
+	closedTE bool
+	lu       *linalg.DenseLU
+	srcVn    []float64 // n x (n-1) precomputed source-panel normal velocity matrix
+	srcUt    []float64 // n x (n-1) precomputed source-panel tangential velocity matrix
+	gam0     []float64 // Unit inviscid vorticity solution at alpha = 0
+	gam90    []float64 // Unit inviscid vorticity solution at alpha = 90 deg
+	cond     float64
 }
 
 func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
@@ -231,16 +238,22 @@ func buildInviscidPanel(sec *aero.AirfoilSection) (*precomputedPanel, error) {
 	}
 	tc := math.Max(0.02, math.Min(0.30, yMax-yMin))
 
+	closedTE := math.Hypot(x[0]-x[n-1], y[0]-y[n-1]) < 1e-10
+	srcVn, srcUt := buildSourceInfluenceMatrices(x, y)
 	return &precomputedPanel{
-		n:     n,
-		x:     x,
-		y:     y,
-		s:     s,
-		leIdx: leIdx,
-		tc:    tc,
-		gam0:  sol0[:n],
-		gam90: sol90[:n],
-		cond:  lu.CondEst,
+		n:        n,
+		x:        x,
+		y:        y,
+		s:        s,
+		leIdx:    leIdx,
+		tc:       tc,
+		closedTE: closedTE,
+		lu:       lu,
+		srcVn:    srcVn,
+		srcUt:    srcUt,
+		gam0:     sol0[:n],
+		gam90:    sol90[:n],
+		cond:     lu.CondEst,
 	}, nil
 }
 
@@ -349,7 +362,6 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 	n := p.n
 	ca, sa := math.Cos(alpha), math.Sin(alpha)
 
-	// Inviscid surface tangential speed u_e = gamma_i (exact for streamfunction vortex sheet!)
 	ue := make([]float64, n)
 	cp := make([]float64, n)
 	cf := make([]float64, n)
@@ -367,126 +379,263 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 		cpMax = (math.Pow(1.0+0.2*mach*mach, 3.5) - 1.0) / (0.7 * mach * mach)
 	}
 
-	for i := 0; i < n; i++ {
-		qInc := p.gam0[i]*ca + p.gam90[i]*sa
-		ue[i] = qInc
-		cpInc := 1.0 - qInc*qInc
-		if mach > 1e-3 {
-			denom := beta + 0.5*ktFac*cpInc
-			if denom < 0.15 {
-				denom = 0.15
+	computeCp := func(q []float64) {
+		for i := 0; i < n; i++ {
+			cpInc := 1.0 - q[i]*q[i]
+			if mach > 1e-3 {
+				denom := beta + 0.5*ktFac*cpInc
+				if denom < 0.15 {
+					denom = 0.15
+				}
+				cpi := cpInc / denom
+				if cpi < cpMin {
+					cpi = cpMin
+				} else if cpi > cpMax {
+					cpi = cpMax
+				}
+				cp[i] = cpi
+			} else {
+				cp[i] = cpInc
 			}
-			cpi := cpInc / denom
-			if cpi < cpMin {
-				cpi = cpMin
-			} else if cpi > cpMax {
-				cpi = cpMax
-			}
-			cp[i] = cpi
-		} else {
-			cp[i] = cpInc
 		}
 	}
 
-	// Integrate inviscid Cp for Cl and Cm_c4
+	for i := 0; i < n; i++ {
+		ue[i] = p.gam0[i]*ca + p.gam90[i]*sa
+	}
+	computeCp(ue)
+
+	// Integrate inviscid Cp for Cl and Cm_c4.
 	cl, cmC4 := integrateCp(p.x, p.y, cp, alpha)
 
 	xtrUp, xtrLow := 1.0, 1.0
 	xsepUp, xsepLow := 1.0, 1.0
+	lsbBurstUp, lsbBurstLow := false, false
 	var cd, cdf, cdp float64
+	iters := 1
+	converged := true
 
 	if cfg.Viscous {
-		// Locate stagnation point where ue changes sign near LE
-		stagIdx := p.leIdx
-		bestAbs := math.Abs(ue[stagIdx])
-		lo := max(2, p.leIdx-n/6)
-		hi := min(n-3, p.leIdx+n/6)
-		for i := lo; i <= hi; i++ {
-			if math.Abs(ue[i]) < bestAbs {
-				bestAbs = math.Abs(ue[i])
-				stagIdx = i
+		const (
+			maxViscIters = 10
+			relaxOmega   = 0.45
+			convTol      = 1.5e-4
+		)
+		m := n + 1
+		rhs := make([]float64, m)
+		sigma := make([]float64, n-1)
+		sigmaNew := make([]float64, n-1)
+		mNode := make([]float64, n)
+		mSmooth := make([]float64, n)
+		vnNeed := make([]float64, n)
+		psiVisc := make([]float64, n)
+		psiPrev := make([]float64, n)
+		vnPV := make([]float64, n)
+		utPV := make([]float64, n)
+		sBuf := make([]float64, n)
+		xBuf := make([]float64, n)
+		uBuf := make([]float64, n)
+
+		var blUp, blLow surfaceBLResult
+
+		for iter := 0; iter < maxViscIters; iter++ {
+			iters = iter + 1
+			// Symmetric stagnation-point search outward from LE so alpha=0 on
+			// symmetric airfoils always selects the exact LE index.
+			stagIdx := findStagnationIndex(ue, p.leIdx, n)
+
+			// Upper surface marches from stagIdx -> 0 (TE upper).
+			nUp := stagIdx + 1
+			sUp := sBuf[:nUp]
+			xUp := xBuf[:nUp]
+			uUp := uBuf[:nUp]
+			sUp[0] = 0
+			for k := 0; k < nUp; k++ {
+				idx := stagIdx - k
+				xUp[k] = p.x[idx]
+				uUp[k] = math.Abs(ue[idx])
+				if k > 0 {
+					sUp[k] = sUp[k-1] + math.Hypot(p.x[idx]-p.x[idx+1], p.y[idx]-p.y[idx+1])
+				}
+			}
+			blUp = marchSurfaceBL(sUp, xUp, uUp, re, cfg.NCrit, cfg.ForcedTripUp)
+
+			// Lower surface marches from stagIdx -> n-1 (TE lower).
+			nLow := n - stagIdx
+			sLow := sBuf[:nLow]
+			xLow := xBuf[:nLow]
+			uLow := uBuf[:nLow]
+			sLow[0] = 0
+			for k := 0; k < nLow; k++ {
+				idx := stagIdx + k
+				xLow[k] = p.x[idx]
+				uLow[k] = math.Abs(ue[idx])
+				if k > 0 {
+					sLow[k] = sLow[k-1] + math.Hypot(p.x[idx]-p.x[idx-1], p.y[idx]-p.y[idx-1])
+				}
+			}
+			blLow = marchSurfaceBL(sLow, xLow, uLow, re, cfg.NCrit, cfg.ForcedTripLow)
+
+			// Copy BL distributions onto full contour.
+			for k := 0; k < nUp; k++ {
+				idx := stagIdx - k
+				cf[idx] = blUp.cf[k]
+				dstar[idx] = blUp.dstar[k]
+				theta[idx] = blUp.theta[k]
+				mNode[idx] = math.Min(0.05, math.Abs(ue[idx])*blUp.dstar[k])
+			}
+			for k := 0; k < nLow; k++ {
+				idx := stagIdx + k
+				cf[idx] = blLow.cf[k]
+				dstar[idx] = blLow.dstar[k]
+				theta[idx] = blLow.theta[k]
+				mNode[idx] = math.Min(0.05, math.Abs(ue[idx])*blLow.dstar[k])
+			}
+
+			// Symmetric 3-point smoothing of mass defect m = |u_e|*delta* along each
+			// surface prevents discrete differentiation spikes at laminar->turbulent transition.
+			copy(mSmooth, mNode)
+			for pass := 0; pass < 2; pass++ {
+				for i := 1; i < n-1; i++ {
+					if i == stagIdx {
+						continue
+					}
+					mSmooth[i] = 0.25*mNode[i-1] + 0.50*mNode[i] + 0.25*mNode[i+1]
+				}
+				copy(mNode, mSmooth)
+			}
+
+			// Source-panel transpiration blowing velocity sigma_j = d(|u_e|*delta*)/ds.
+			for j := 0; j < n-1; j++ {
+				dsj := math.Max(1e-5, p.s[j+1]-p.s[j])
+				var sig float64
+				if j < stagIdx {
+					sig = (mNode[j] - mNode[j+1]) / dsj
+				} else {
+					sig = (mNode[j+1] - mNode[j]) / dsj
+				}
+				sigmaNew[j] = math.Max(-0.08, math.Min(0.08, sig))
+			}
+
+			maxDiff := 0.0
+			for j := 0; j < n-1; j++ {
+				sigma[j] += relaxOmega * (sigmaNew[j] - sigma[j])
+			}
+
+			// Evaluate consistent normal and tangential velocities from relaxed sigma.
+			applySourceInfluenceInto(p.n, p.srcVn, p.srcUt, sigma, vnPV, utPV)
+			for i := 0; i < n; i++ {
+				var sigNode float64
+				switch i {
+				case 0:
+					sigNode = sigma[0]
+				case n - 1:
+					sigNode = sigma[n-2]
+				default:
+					sigNode = 0.5 * (sigma[i-1] + sigma[i])
+				}
+				vnNeed[i] = 0.5*sigNode - vnPV[i]
+			}
+			// Remove tiny discrete quadrature drift so oint vnNeed ds == 0 identically.
+			var netFlux float64
+			for j := 0; j < n-1; j++ {
+				dsj := p.s[j+1] - p.s[j]
+				netFlux += 0.5 * (vnNeed[j] + vnNeed[j+1]) * dsj
+			}
+			if totalS := p.s[n-1]; totalS > 1e-9 {
+				drift := netFlux / totalS
+				for i := range vnNeed {
+					vnNeed[i] -= drift
+				}
+			}
+
+			// Integrate psiVisc symmetrically outward from leIdx (dPsi/ds_contour = vnNeed).
+			copy(psiPrev, psiVisc)
+			for i := range psiVisc {
+				psiVisc[i] = 0
+			}
+			for i := p.leIdx + 1; i < n; i++ {
+				dsj := p.s[i] - p.s[i-1]
+				psiVisc[i] = psiVisc[i-1] + 0.5*(vnNeed[i-1]+vnNeed[i])*dsj
+			}
+			for i := p.leIdx - 1; i >= 0; i-- {
+				dsj := p.s[i+1] - p.s[i]
+				psiVisc[i] = psiVisc[i+1] - 0.5*(vnNeed[i]+vnNeed[i+1])*dsj
+			}
+			if p.closedTE {
+				// Symmetrize closed-TE streamfunction value between upper and lower approaches.
+				psiVisc[0] = 0.5 * (psiVisc[0] + psiVisc[n-1])
+				psiVisc[n-1] = 0
+			}
+			for i := 0; i < n; i++ {
+				if d := math.Abs(psiVisc[i] - psiPrev[i]); d > maxDiff {
+					maxDiff = d
+				}
+			}
+
+			// Re-solve inviscid panel system with updated transpiration RHS using cached LU.
+			for i := 0; i < n; i++ {
+				if p.closedTE && i == n-1 {
+					rhs[i] = 0
+					continue
+				}
+				rhs[i] = -(p.y[i]*ca - p.x[i]*sa) + psiVisc[i]
+			}
+			rhs[n] = 0 // Kutta condition gamma_0 + gamma_{n-1} = 0
+			sol, err := p.lu.Solve(rhs)
+			if err != nil {
+				converged = false
+				break
+			}
+			for i := 0; i < n; i++ {
+				ue[i] = sol[i] + utPV[i]
+			}
+			if maxDiff < convTol && iter >= 2 {
+				break
 			}
 		}
 
-		// Upper surface marches from stagIdx -> 0 (TE upper)
-		nUp := stagIdx + 1
-		sUp := make([]float64, nUp)
-		xUp := make([]float64, nUp)
-		uUp := make([]float64, nUp)
-		for k := 0; k < nUp; k++ {
-			idx := stagIdx - k
-			xUp[k] = p.x[idx]
-			uUp[k] = math.Abs(ue[idx])
-			if k > 0 {
-				sUp[k] = sUp[k-1] + math.Hypot(p.x[idx]-p.x[idx+1], p.y[idx]-p.y[idx+1])
-			}
-		}
-		blUp := marchSurfaceBL(sUp, xUp, uUp, re, cfg.NCrit, cfg.ForcedTripUp)
+		// Recompute surface Cp, Cl, and Cm_c4 from converged viscous-inviscid velocity field.
+		computeCp(ue)
+		cl, cmC4 = integrateCp(p.x, p.y, cp, alpha)
+
 		xtrUp = blUp.xTr
 		xsepUp = blUp.xSep
-		for k := 0; k < nUp; k++ {
-			idx := stagIdx - k
-			cf[idx] = blUp.cf[k]
-			dstar[idx] = blUp.dstar[k]
-			theta[idx] = blUp.theta[k]
-		}
-
-		// Lower surface marches from stagIdx -> n-1 (TE lower)
-		nLow := n - stagIdx
-		sLow := make([]float64, nLow)
-		xLow := make([]float64, nLow)
-		uLow := make([]float64, nLow)
-		for k := 0; k < nLow; k++ {
-			idx := stagIdx + k
-			xLow[k] = p.x[idx]
-			uLow[k] = math.Abs(ue[idx])
-			if k > 0 {
-				sLow[k] = sLow[k-1] + math.Hypot(p.x[idx]-p.x[idx-1], p.y[idx]-p.y[idx-1])
-			}
-		}
-		blLow := marchSurfaceBL(sLow, xLow, uLow, re, cfg.NCrit, cfg.ForcedTripLow)
+		lsbBurstUp = blUp.lsbBurst
 		xtrLow = blLow.xTr
 		xsepLow = blLow.xSep
-		for k := 0; k < nLow; k++ {
-			idx := stagIdx + k
-			cf[idx] = blLow.cf[k]
-			dstar[idx] = blLow.dstar[k]
-			theta[idx] = blLow.theta[k]
-		}
+		lsbBurstLow = blLow.lsbBurst
 
 		// Squire-Young total drag at TE from upper + lower wakes:
-		// Cd = 2 * theta_TE * (ue_TE / U_inf)^((H_TE + 5)/2)
-		ueTEUp := math.Max(0.75, math.Min(1.05, blUp.ueTE))
-		ueTELow := math.Max(0.75, math.Min(1.05, blLow.ueTE))
+		// Cd = 2 * theta_TE * (ue_TE / U_inf)^((H_TE + 5)/2).
+		// Use the actual edge velocity at the TE station so Squire-Young invariance
+		// cancels inviscid TE deceleration consistently.
+		ueTEUp := math.Max(0.25, math.Min(1.15, blUp.ueTE))
+		ueTELow := math.Max(0.25, math.Min(1.15, blLow.ueTE))
 		cdUp := 2.0 * blUp.thetaTE * math.Pow(ueTEUp, 0.5*(blUp.hTE+5.0))
 		cdLow := 2.0 * blLow.thetaTE * math.Pow(ueTELow, 0.5*(blLow.hTE+5.0))
 		cd = cdUp + cdLow
 
-		// Skin friction drag Cdf = integral(Cf * (u_e/U_inf)^2 * cos(theta_panel - alpha) ds)
+		// Skin friction drag Cdf.
 		cdf = blUp.cdf + blLow.cdf
-		// Total profile drag cannot fall below integrated skin friction (plus minimum form factor).
 		if cd < cdf*1.05 {
 			cd = cdf * 1.05
 		}
 
-		// Viscous decambering & trailing-edge separation lift reduction
-		dStarDiff := blUp.dstarTE - blLow.dstarTE
-		cl *= math.Max(0.35, 1.0-math.Min(0.45, math.Abs(dStarDiff)*4.0))
-		if xsepUp < 0.98 {
-			// Kirchhoff separated-flow lift attenuation: ((1 + sqrt(xsep))/2)^2
-			fSep := 0.5 * (1.0 + math.Sqrt(math.Max(0.05, xsepUp)))
+		// Sign-preserving Kirchhoff separated-flow attenuation when either surface separates.
+		xsepMin := math.Min(xsepUp, xsepLow)
+		if xsepMin < 0.98 {
+			fSep := 0.5 * (1.0 + math.Sqrt(math.Max(0.05, xsepMin)))
 			cl *= fSep * fSep
-			// Additional separated pressure drag
-			cd += 0.12 * (1.0 - xsepUp) * (1.0 - xsepUp) * math.Sin(math.Abs(alpha))
+			cd += 0.12 * (1.0 - xsepMin) * (1.0 - xsepMin) * math.Sin(math.Abs(alpha))
 		}
-		// Korn transonic wave drag rise above critical Mach M_cr
+		// Korn transonic wave drag rise above critical Mach M_cr.
 		if mach > 0.45 {
 			mdd := 0.87 - p.tc - math.Abs(cl)/10.0
 			mcr := mdd - math.Cbrt(0.1/80.0)
 			if mach > mcr {
 				dm := math.Min(mach-mcr, 0.18)
 				cd += 20.0 * dm * dm * dm * dm
-				// Shock-induced boundary-layer thickening attenuates transonic Cl_max.
 				shockFactor := 1.0 / (1.0 + 3.0*dm)
 				cl *= shockFactor
 			}
@@ -500,197 +649,166 @@ func solveSingleAlpha(p *precomputedPanel, alpha, mach, re float64, cfg AirfoilS
 	copy(yOut, p.y)
 
 	return AirfoilPointResult{
-		Alpha:     alpha,
-		Mach:      mach,
-		Re:        re,
-		Cl:        cl,
-		Cd:        cd,
-		Cdp:       cdp,
-		Cdf:       cdf,
-		CmC4:      cmC4,
-		XtrUpper:  xtrUp,
-		XtrLow:    xtrLow,
-		XsepUpper: xsepUp,
-		XsepLow:   xsepLow,
-		X:         xOut,
-		Y:         yOut,
-		Cp:        cp,
-		Cf:        cf,
-		DeltaStar: dstar,
-		Theta:     theta,
+		Alpha:         alpha,
+		Mach:          mach,
+		Re:            re,
+		Cl:            cl,
+		Cd:            cd,
+		Cdp:           cdp,
+		Cdf:           cdf,
+		CmC4:          cmC4,
+		XtrUpper:      xtrUp,
+		XtrLow:        xtrLow,
+		XsepUpper:     xsepUp,
+		XsepLow:       xsepLow,
+		LSBBurstUpper: lsbBurstUp,
+		LSBBurstLow:   lsbBurstLow,
+		X:             xOut,
+		Y:             yOut,
+		Cp:            cp,
+		Cf:            cf,
+		DeltaStar:     dstar,
+		Theta:         theta,
 		Diag: model.SolverDiagnostics{
-			Converged:  true,
-			Iterations: 1,
+			Converged:  converged,
+			Iterations: iters,
 			CondEst:    p.cond,
 			ElapsedNs:  time.Since(t0).Nanoseconds(),
 		},
 	}
 }
 
-type surfaceBLResult struct {
-	cf      []float64
-	dstar   []float64
-	theta   []float64
-	xTr     float64
-	xSep    float64
-	thetaTE float64
-	dstarTE float64
-	hTE     float64
-	ueTE    float64
-	cdf     float64
-}
+// buildSourceInfluenceMatrices precomputes the geometry-only n x (n-1)
+// principal-value normal and tangential velocity influence matrices for
+// constant-strength transpiration source panels.
+func buildSourceInfluenceMatrices(x, y []float64) (srcVn, srcUt []float64) {
+	n := len(x)
+	m := n - 1
+	srcVn = make([]float64, n*m)
+	srcUt = make([]float64, n*m)
+	const inv2Pi = 1.0 / (2.0 * math.Pi)
+	const inv4Pi = 1.0 / (4.0 * math.Pi)
 
-// marchSurfaceBL integrates the 2D integral boundary layer from stagnation to TE:
-// Thwaites laminar method + e^N amplification transition + Head turbulent entrainment
-// + Ludwieg-Tillmann Cf.
-func marchSurfaceBL(s, x, ue []float64, re, nCrit, forcedTrip float64) surfaceBLResult {
-	n := len(s)
-	cf := make([]float64, n)
-	dstar := make([]float64, n)
-	theta := make([]float64, n)
-	res := surfaceBLResult{
-		cf:   cf,
-		dstar: dstar,
-		theta: theta,
-		xTr:  1.0,
-		xSep: 1.0,
-	}
-	if n < 3 {
-		return res
-	}
-
-	nu := 1.0 / re
-	// Thwaites stagnation initialization
-	ds0 := math.Max(1e-5, s[1]-s[0])
-	duds0 := math.Max(0.5, (ue[1]-ue[0])/ds0)
-	th := math.Sqrt(0.075 * nu / duds0)
-	H := 2.2
-	H1 := 3.3 // Head's entrainment shape parameter for turbulent start
-	nAmp := 0.0
-	turbulent := false
-	separated := false
-
-	theta[0] = th
-	dstar[0] = H * th
-
-	var integralU5 float64
-	var cdf float64
-
-	for i := 1; i < n; i++ {
-		ds := s[i] - s[i-1]
-		if ds < 1e-9 {
-			theta[i] = th
-			dstar[i] = H * th
-			cf[i] = cf[i-1]
-			continue
+	sx := make([]float64, m)
+	sy := make([]float64, m)
+	ds := make([]float64, m)
+	for j := 0; j < m; j++ {
+		dx := x[j+1] - x[j]
+		dy := y[j+1] - y[j]
+		d := math.Hypot(dx, dy)
+		ds[j] = d
+		if d > 1e-14 {
+			sx[j] = dx / d
+			sy[j] = dy / d
 		}
-		u0 := math.Max(0.02, ue[i-1])
-		u1 := math.Max(0.02, ue[i])
-		uMid := 0.5 * (u0 + u1)
-		duds := (u1 - u0) / ds
+	}
 
-		if !turbulent {
-			// Thwaites quadrature: theta^2 * u^6 = 0.45 * nu * int_0^s u^5 ds
-			integralU5 += 0.5 * (math.Pow(u0, 5) + math.Pow(u1, 5)) * ds
-			th2 := (0.45 * nu / math.Pow(u1, 6)) * integralU5
-			if th2 > 1e-14 {
-				th = math.Sqrt(th2)
-			}
-			lambda := th * th * duds / nu
-			if lambda < -0.09 {
-				// Laminar separation bubble -> trigger transition!
-				turbulent = true
-				res.xTr = x[i]
-				H = 1.45
-				H1 = headH1FromH(H)
+	tx := make([]float64, n)
+	ty := make([]float64, n)
+	for i := 0; i < n; i++ {
+		switch i {
+		case 0:
+			tx[i], ty[i] = sx[0], sy[0]
+		case n - 1:
+			tx[i], ty[i] = sx[m-1], sy[m-1]
+		default:
+			ax := sx[i-1] + sx[i]
+			ay := sy[i-1] + sy[i]
+			am := math.Hypot(ax, ay)
+			if am > 1e-12 {
+				tx[i], ty[i] = ax/am, ay/am
 			} else {
-				// Thwaites correlations for H(lambda) and l(lambda)
-				if lambda >= 0 {
-					H = 2.61 - 3.75*lambda + 5.24*lambda*lambda
-					lLam := 0.22 + 1.57*lambda - 1.8*lambda*lambda
-					cf[i] = 2.0 * lLam * nu / (u1 * th)
-				} else {
-					z := 0.09 + lambda
-					H = 2.088 + 0.0731/(z+0.14)
-					lLam := 0.22 + 1.402*lambda + 0.018*lambda/(lambda+0.107)
-					cf[i] = math.Max(0, 2.0*lLam*nu/(u1*th))
-				}
-				// Drela e^N spatial amplification envelope
-				reTh := u1 * th / nu
-				logReCrit := 1.415/(math.Max(1.8, H)-1.0) - 0.489
-				logReCrit = 2.492*math.Pow(1.0/(math.Max(1.8, H)-1.0), 0.43) + 0.7*(math.Tanh(14.0/(math.Max(1.8, H)-1.0)-9.24)+1.0)
-				if math.Log10(math.Max(10, reTh)) > logReCrit {
-					dnDre := 0.01 * math.Sqrt(math.Pow(2.4*H-3.7+2.5*math.Tanh(1.5*H-4.65), 2)+0.25)
-					dReTh := math.Max(0, (u1*th-u0*theta[i-1])/nu)
-					nAmp += dnDre * dReTh
-				}
-				if nAmp >= nCrit || x[i] >= forcedTrip {
-					turbulent = true
-					res.xTr = x[i]
-					H = math.Max(1.35, math.Min(1.65, H-0.9))
-					H1 = headH1FromH(H)
-				}
+				tx[i], ty[i] = sx[i], sy[i]
 			}
 		}
+	}
 
-		if turbulent {
-			reTh := math.Max(200.0, uMid*th/nu)
-			// Ludwieg-Tillmann turbulent skin friction
-			cfLoc := 0.246 * math.Pow(10.0, -0.678*H) * math.Pow(reTh, -0.268)
-			if separated {
-				cfLoc = 0.0
+	for i := 0; i < n; i++ {
+		xi, yi := x[i], y[i]
+		txi, tyi := tx[i], ty[i]
+		rowOff := i * m
+		for j := 0; j < m; j++ {
+			if j == i || j+1 == i || ds[j] < 1e-14 {
+				continue
 			}
-			cf[i] = cfLoc
+			rx := xi - x[j]
+			ry := yi - y[j]
+			xp := rx*sx[j] + ry*sy[j]
+			yp := -rx*sy[j] + ry*sx[j]
 
-			// Momentum integral: d(theta)/ds = Cf/2 - (H + 2) * (theta/u) * du/ds
-			// Clamp blunt-TE numerical acceleration spikes so momentum thickness cannot collapse.
-			dudsEff := duds
-			if x[i] > 0.96 && dudsEff > 0 {
-				dudsEff = 0
+			x1 := xp
+			x2 := xp - ds[j]
+			r1sq := x1*x1 + yp*yp
+			r2sq := x2*x2 + yp*yp
+			if r1sq < 1e-22 || r2sq < 1e-22 {
+				continue
 			}
-			dth := (0.5*cfLoc - (H+2.0)*(th/uMid)*dudsEff) * ds
-			if dth < -0.25*th {
-				dth = -0.25 * th
-			}
-			th = math.Max(1e-6, th+dth)
 
-			// Head's entrainment equation: d(u*theta*H1)/ds = u * F(H1)
-			fEnt := 0.0306 * math.Pow(math.Max(0.1, H1-3.0), -0.6169)
-			qEnt := u0*theta[i-1]*H1 + uMid*fEnt*ds
-			H1 = math.Max(3.05, math.Min(12.0, qEnt/(u1*th)))
-			H = headHFromH1(H1)
-
-			if H > 2.65 && !separated {
-				separated = true
-				res.xSep = x[i]
+			uLoc := inv4Pi * math.Log(r1sq/r2sq)
+			var vLoc float64
+			if math.Abs(yp) > 1e-14 {
+				vLoc = inv2Pi * (math.Atan2(x1, yp) - math.Atan2(x2, yp))
 			}
+			vx := uLoc*sx[j] - vLoc*sy[j]
+			vy := uLoc*sy[j] + vLoc*sx[j]
+			srcVn[rowOff+j] = vx*tyi - vy*txi
+			srcUt[rowOff+j] = vx*txi + vy*tyi
 		}
-
-		theta[i] = th
-		dstar[i] = H * th
-		cdf += cf[i] * uMid * uMid * ds
 	}
-
-	res.thetaTE = th
-	res.dstarTE = H * th
-	res.hTE = math.Min(2.8, H)
-	res.ueTE = ue[n-1]
-	res.cdf = cdf
-	return res
+	return srcVn, srcUt
 }
 
-func headH1FromH(H float64) float64 {
-	if H <= 1.6 {
-		return 3.3 + 0.8234*math.Pow(math.Max(0.05, H-1.1), -1.287)
+func applySourceInfluenceInto(n int, srcVn, srcUt, sigma, vnPV, utPV []float64) {
+	m := n - 1
+	for i := 0; i < n; i++ {
+		rowVn := srcVn[i*m : (i+1)*m]
+		rowUt := srcUt[i*m : (i+1)*m]
+		var vn, ut float64
+		for j := 0; j < m; j++ {
+			s := sigma[j]
+			vn += rowVn[j] * s
+			ut += rowUt[j] * s
+		}
+		vnPV[i] = vn
+		utPV[i] = ut
 	}
-	return 3.3 + 1.5501*math.Pow(math.Max(0.05, H-0.6778), -3.064)
 }
 
-func headHFromH1(H1 float64) float64 {
-	if H1 >= 5.3 {
-		return 1.1 + 0.86*math.Pow(math.Max(0.1, H1-3.3), -0.777)
+// findStagnationIndex searches symmetrically outward from leIdx so symmetric
+// airfoils at alpha = 0 select leIdx identically without directional bias.
+func findStagnationIndex(ue []float64, leIdx, n int) int {
+	stagIdx := leIdx
+	bestAbs := math.Abs(ue[leIdx])
+	maxOff := n / 6
+	for d := 1; d <= maxOff; d++ {
+		iL := leIdx - d
+		iR := leIdx + d
+		var aL, aR float64
+		hasL := iL >= 2
+		hasR := iR <= n-3
+		if hasL {
+			aL = math.Abs(ue[iL])
+		}
+		if hasR {
+			aR = math.Abs(ue[iR])
+		}
+		if hasL && hasR {
+			if aL < bestAbs && aL <= aR {
+				bestAbs = aL
+				stagIdx = iL
+			} else if aR < bestAbs && aR < aL {
+				bestAbs = aR
+				stagIdx = iR
+			}
+		} else if hasL && aL < bestAbs {
+			bestAbs = aL
+			stagIdx = iL
+		} else if hasR && aR < bestAbs {
+			bestAbs = aR
+			stagIdx = iR
+		}
 	}
-	return 0.6778 + 1.1536*math.Pow(math.Max(0.05, H1-3.3), -0.326)
+	return stagIdx
 }
 
 func integrateCp(x, y, cp []float64, alpha float64) (cl, cmC4 float64) {

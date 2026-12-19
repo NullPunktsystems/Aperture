@@ -1168,6 +1168,23 @@
     }
   },
   {
+    "name": "check_assembly_clash",
+    "category": "geometry",
+    "risk": "compute",
+    "description": "Run deterministic 3D aircraft assembly interference and minimum-clearance checking across fuselages, wings, tails, nacelles, stores, and internal systems/fuel bays.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "min_clearance_mm": {
+          "description": "Minimum required clearance between non-intersecting components in millimeters (default 5.0)",
+          "type": "number",
+          "x-unit": "mm"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "combat_em_diagram",
     "category": "flight",
     "risk": "compute",
@@ -1880,6 +1897,69 @@
     }
   },
   {
+    "name": "equations_eval",
+    "category": "modeling",
+    "risk": "write",
+    "description": "Evaluate the parametric Equations DAG in topological order and optionally apply bound parameters to the active aircraft model.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "apply": {
+          "type": "boolean",
+          "description": "Apply bound parameter values to the active AircraftModel"
+        },
+        "seed_from_model": {
+          "type": "boolean",
+          "description": "Seed baseline reference variables from the active model before evaluating"
+        }
+      }
+    }
+  },
+  {
+    "name": "equations_list",
+    "category": "modeling",
+    "risk": "read",
+    "description": "List all parametric variables, derived equations, bindings, topological order, and dynamic default model targets in the Equations DAG.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "equations_set",
+    "category": "modeling",
+    "risk": "write",
+    "description": "Define or update a numeric variable or derived formula in the Equations DAG and optionally bind it to a canonical model parameter path.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Variable or equation symbol name"
+        },
+        "value": {
+          "type": "number",
+          "description": "Numeric value for an independent variable",
+          "x-unit": "1"
+        },
+        "expr": {
+          "type": "string",
+          "description": "Formula expression for a derived equation"
+        },
+        "bind_target": {
+          "type": "string",
+          "description": "Optional canonical model parameter path (e.g. wings.main.span_m, fuselages.main.length_m)"
+        }
+      }
+    }
+  },
+  {
     "name": "evo_apply_candidate",
     "category": "evo",
     "risk": "mutate",
@@ -2058,6 +2138,27 @@
           "description": "Target solid volume fraction in (0.15, 0.85) (default 0.45)",
           "type": "number",
           "x-unit": "1"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "export_airframe_bom",
+    "category": "blueprint",
+    "risk": "read",
+    "description": "Generate a deterministic airframe Bill of Materials (BOM) with mass/cost rollups, mass-weighted center of gravity, AS9100 compliance tags, and SHA-256 digest in JSON, RFC 4180 formula-safe CSV, or Markdown.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "format": {
+          "description": "Output format (json, csv, or md; default json)",
+          "enum": [
+            "json",
+            "csv",
+            "md"
+          ],
+          "type": "string"
         }
       },
       "type": "object"
@@ -3336,6 +3437,26 @@
     }
   },
   {
+    "name": "import_step_inspect",
+    "category": "geometry",
+    "risk": "read",
+    "description": "Parse and inspect an ISO-10303-21 STEP AP214/AP242 CAD file or inline STEP payload, returning schema, units, entity/solid/triangle counts, and SI meter bounding box dimensions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "path": {
+          "description": "Local path to a .step, .stp, or .p21 CAD file (<= 16 MiB)",
+          "type": "string"
+        },
+        "step_text": {
+          "description": "Inline ISO-10303-21 STEP AP214/AP242 ASCII payload",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "job_cancel",
     "category": "jobs",
     "risk": "mutate",
@@ -3999,6 +4120,41 @@
         "segments"
       ],
       "type": "object"
+    }
+  },
+  {
+    "name": "montecarlo_run",
+    "category": "flight",
+    "risk": "compute",
+    "description": "Run seeded parallel Monte Carlo flight dispersion trials over mass, CG, and wind uncertainty distributions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "num_samples": {
+          "type": "integer",
+          "description": "Number of Monte Carlo samples (4..512)"
+        },
+        "seed": {
+          "type": "integer",
+          "description": "Deterministic PRNG seed"
+        },
+        "cruise_alt_m": {
+          "type": "number",
+          "description": "Cruise altitude (m)",
+          "x-unit": "m"
+        },
+        "cruise_tas_ms": {
+          "type": "number",
+          "description": "Cruise true airspeed (m/s)",
+          "x-unit": "m/s"
+        },
+        "flight_time_s": {
+          "type": "number",
+          "description": "Simulated flight duration (s)",
+          "x-unit": "s"
+        }
+      }
     }
   },
   {
@@ -4720,6 +4876,46 @@
     }
   },
   {
+    "name": "report_export",
+    "category": "blueprint",
+    "risk": "write",
+    "description": "Generate and optionally write a real computed aerospace engineering report (Markdown, JSON, or CSV) honoring license gates.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": [
+            "markdown",
+            "json",
+            "csv"
+          ],
+          "description": "Report output format"
+        },
+        "output_path": {
+          "type": "string",
+          "description": "Optional output file path"
+        },
+        "mach": {
+          "type": "number",
+          "description": "Evaluation Mach number",
+          "x-unit": "1"
+        },
+        "altitude_m": {
+          "type": "number",
+          "description": "Evaluation altitude (m)",
+          "x-unit": "m"
+        },
+        "alpha_deg": {
+          "type": "number",
+          "description": "Evaluation angle of attack (deg)",
+          "x-unit": "deg"
+        }
+      }
+    }
+  },
+  {
     "name": "safety_fta_evaluate",
     "category": "plm",
     "risk": "compute",
@@ -4740,6 +4936,33 @@
         }
       },
       "type": "object"
+    }
+  },
+  {
+    "name": "script_execute",
+    "category": "modeling",
+    "risk": "compute",
+    "description": "Execute a sandboxed Aperture parametric sweep script against the active aircraft model and return evaluated rows and assertions.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "required": [
+        "source"
+      ],
+      "properties": {
+        "source": {
+          "type": "string",
+          "description": "Aperture parametric script source"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "csv"
+          ],
+          "description": "Optional table serialization format"
+        }
+      }
     }
   },
   {
@@ -5128,6 +5351,91 @@
     }
   },
   {
+    "name": "trade_study_run",
+    "category": "evo",
+    "risk": "compute",
+    "description": "Run a 1D sensitivity or 2D parametric carpet-plot trade study (L/D, stall speed, static margin, feasibility) over the active aircraft.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "axis_x_param": {
+          "type": "string",
+          "description": "X sweep parameter (half_span_m|sweep_deg|taper_ratio|thickness_ratio|tip_twist_deg|cg_frac_mac|flight_mach)"
+        },
+        "axis_x_min": {
+          "type": "number",
+          "description": "X sweep minimum (defaults to active aircraft scale)",
+          "x-unit": "1"
+        },
+        "axis_x_max": {
+          "type": "number",
+          "description": "X sweep maximum (defaults to active aircraft scale)",
+          "x-unit": "1"
+        },
+        "axis_x_steps": {
+          "type": "integer",
+          "description": "X sweep grid steps (2..15)"
+        },
+        "axis_y_param": {
+          "type": "string",
+          "description": "Optional Y sweep parameter for 2D carpet plot"
+        },
+        "axis_y_min": {
+          "type": "number",
+          "description": "Y sweep minimum",
+          "x-unit": "1"
+        },
+        "axis_y_max": {
+          "type": "number",
+          "description": "Y sweep maximum",
+          "x-unit": "1"
+        },
+        "axis_y_steps": {
+          "type": "integer",
+          "description": "Y sweep grid steps (2..15)"
+        },
+        "target_wing_id": {
+          "type": "string",
+          "description": "Optional target wing ID"
+        },
+        "flight_mach": {
+          "type": "number",
+          "description": "Freestream Mach number",
+          "x-unit": "1"
+        },
+        "altitude_m": {
+          "type": "number",
+          "description": "Altitude (m)",
+          "x-unit": "m"
+        },
+        "alpha_deg": {
+          "type": "number",
+          "description": "Angle of attack (deg)",
+          "x-unit": "deg"
+        },
+        "max_stall_speed_ms": {
+          "type": "number",
+          "description": "Feasibility max stall speed (m/s)",
+          "x-unit": "m/s"
+        },
+        "min_static_margin_pct": {
+          "type": "number",
+          "description": "Feasibility min static margin (% MAC)",
+          "x-unit": "%"
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "json",
+            "csv"
+          ],
+          "description": "Optional export format"
+        }
+      }
+    }
+  },
+  {
     "name": "vehicle_systems_control",
     "category": "flight",
     "risk": "mutate",
@@ -5312,64 +5620,6 @@
         "origin_cad_m",
         "sections"
       ],
-      "type": "object"
-    }
-  },
-  {
-    "name": "import_step_inspect",
-    "category": "geometry",
-    "risk": "read",
-    "description": "Parse and inspect an ISO-10303-21 STEP AP214/AP242 CAD file or inline STEP payload, returning schema, units, entity/solid/triangle counts, and SI meter bounding box dimensions.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "path": {
-          "description": "Local path to a .step, .stp, or .p21 CAD file (<= 16 MiB)",
-          "type": "string"
-        },
-        "step_text": {
-          "description": "Inline ISO-10303-21 STEP AP214/AP242 ASCII payload",
-          "type": "string"
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
-    "name": "check_assembly_clash",
-    "category": "geometry",
-    "risk": "compute",
-    "description": "Run deterministic 3D aircraft assembly interference and minimum-clearance checking across fuselages, wings, tails, nacelles, stores, and internal systems/fuel bays.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "min_clearance_mm": {
-          "description": "Minimum required clearance between non-intersecting components in millimeters (default 5.0)",
-          "type": "number",
-          "x-unit": "mm"
-        }
-      },
-      "type": "object"
-    }
-  },
-  {
-    "name": "export_airframe_bom",
-    "category": "blueprint",
-    "risk": "read",
-    "description": "Generate a deterministic airframe Bill of Materials (BOM) with mass/cost rollups, mass-weighted center of gravity, AS9100 compliance tags, and SHA-256 digest in JSON, RFC 4180 formula-safe CSV, or Markdown.",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "format": {
-          "description": "Output format (json, csv, or md; default json)",
-          "enum": [
-            "json",
-            "csv",
-            "md"
-          ],
-          "type": "string"
-        }
-      },
       "type": "object"
     }
   }

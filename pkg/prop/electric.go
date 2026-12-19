@@ -21,9 +21,10 @@ type ElectricPowertrainSpec struct {
 	PropDiamM        float64 `json:"prop_diam_m"`         // Propeller diameter D [m]
 	PropPitchM       float64 `json:"prop_pitch_m"`        // Propeller geometric pitch P [m]
 	PropBlades       int     `json:"prop_blades"`         // Propeller blade count
-	Throttle         float64 `json:"throttle"`            // ESC throttle duty [0..1]
-	CruiseMS         float64 `json:"cruise_m_s"`          // Reference cruise airspeed [m/s]
-	AltM             float64 `json:"alt_m"`               // Operating altitude [m]
+	Throttle         float64            `json:"throttle"`            // ESC throttle duty [0..1]
+	CruiseMS         float64            `json:"cruise_m_s"`          // Reference cruise airspeed [m/s]
+	AltM             float64            `json:"alt_m"`               // Operating altitude [m]
+	PropTable        *MeasuredPropTable `json:"-"`                   // Optional measured APC/UIUC table; nil falls back to BEMT
 }
 
 // ElectricPointResult holds the solved BLDC + ESC + Battery + BEMT operating
@@ -107,6 +108,10 @@ func DefaultElectricPowertrain(spec model.PropulsionSpec, cruiseMS, altM, thrott
 	if math.IsNaN(altM) || math.IsInf(altM, 0) {
 		altM = 0
 	}
+	tbl := LookupMeasuredProp(spec.ID)
+	if tbl == nil && spec.Name != "" {
+		tbl = LookupMeasuredProp(spec.Name)
+	}
 	return ElectricPowertrainSpec{
 		MotorKV:          clampFloat(kv, 80.0, 5000.0),
 		MotorRmOhm:       clampFloat(rm, 0.002, 2.0),
@@ -122,6 +127,7 @@ func DefaultElectricPowertrain(spec model.PropulsionSpec, cruiseMS, altM, thrott
 		Throttle:         clampFloat(throttle, 0.0, 1.0),
 		CruiseMS:         clampFloat(cruiseMS, 0.0, 120.0),
 		AltM:             clampFloat(altM, 0.0, 20000.0),
+		PropTable:        tbl,
 	}
 }
 
@@ -255,6 +261,12 @@ func SolveElectricPoint(p ElectricPowertrainSpec, v0, rho float64, batt *Battery
 	rTotal := s.MotorRmOhm + s.ESCResistanceOhm + rPack
 	vBus := s.Throttle * vEff
 	bemt := BuildPitchedBEMTProp(s.PropDiamM, s.PropPitchM, s.PropBlades)
+	evalProp := func(om float64) BEMTResult {
+		if s.PropTable != nil {
+			return SolveMeasuredProp(s.PropTable, s.PropDiamM, v0, rho, om)
+		}
+		return SolveBEMT(bemt, v0, rho, om, 0.0)
+	}
 
 	omegaMax := vBus / math.Max(ke, 1e-6)
 	if omegaMax <= 1.0 {
@@ -269,7 +281,7 @@ func SolveElectricPoint(p ElectricPowertrainSpec, v0, rho float64, batt *Battery
 			iMid = s.MotorI0A
 		}
 		qMotor := kt * math.Max(0, iMid-s.MotorI0A)
-		res := SolveBEMT(bemt, v0, rho, mid, 0.0)
+		res := evalProp(mid)
 		if qMotor > res.TorqueNm {
 			lo = mid
 		} else {
@@ -294,7 +306,7 @@ func SolveElectricPoint(p ElectricPowertrainSpec, v0, rho float64, batt *Battery
 		vTerm = vStep
 		currentA = iStep
 	}
-	res := SolveBEMT(bemt, v0, rho, omega, 0.0)
+	res := evalProp(omega)
 	shaftW := math.Max(0, res.PowerW)
 	thrustN := math.Max(0, res.ThrustN)
 	motorEff := 0.0
@@ -421,6 +433,7 @@ func sanitizeElectricSpec(p ElectricPowertrainSpec) ElectricPowertrainSpec {
 		Throttle:         thr,
 		CruiseMS:         vCr,
 		AltM:             alt,
+		PropTable:        p.PropTable,
 	}
 }
 
