@@ -67,6 +67,7 @@ type EquationsPanel struct {
 	snap      EquationsEvalSnapshot
 	statusMsg string
 	statusTn  components.Tone
+	lastRev   model.RevisionID
 
 	// UI widgets
 	scrollList widget.List
@@ -106,9 +107,9 @@ type eqBindingPreset struct {
 }
 
 var eqTargetPresets = [4]eqBindingPreset{
-	{label: "Wing Span", target: "wings.main_wing.span"},
-	{label: "Wing Area", target: "wings.main_wing.area"},
-	{label: "Incidence", target: "wings.main_wing.incidence_deg"},
+	{label: "Wing Span", target: "wings.main.span_m"},
+	{label: "Wing Area", target: "wings.main.area_m2"},
+	{label: "Fuselage Len", target: "fuselages.main.length_m"},
 	{label: "Safety Factor", target: "structure.safety_factor"},
 }
 
@@ -166,7 +167,14 @@ func (p *EquationsPanel) ensureInit() {
 	p.edEqName.SetText("tail_arm")
 	p.edEqExpr.SetText("0.45 * wing_span")
 	p.edBindVar.SetText("wing_span")
-	p.edBindTarget.SetText("wings.main_wing.span")
+	defaultTarget := "wings.main.span_m"
+	if p.ctrl != nil {
+		if m, _ := p.ctrl.ModelAndHardwareSnapshot(); m != nil {
+			defaultTarget = equations.DefaultBindingTargets(m)[0].Target
+			p.lastRev = m.Revision
+		}
+	}
+	p.edBindTarget.SetText(defaultTarget)
 
 	p.evaluateLocked()
 	p.inited = true
@@ -497,9 +505,45 @@ func (p *EquationsPanel) rowDelClick(name string) *widget.Clickable {
 	return clk
 }
 
+func (p *EquationsPanel) syncAutoEvalOnModelEdit() {
+	if p.ctrl == nil {
+		return
+	}
+	cur, _ := p.ctrl.ModelAndHardwareSnapshot()
+	if cur == nil {
+		return
+	}
+	p.mu.RLock()
+	changed := p.lastRev != cur.Revision
+	p.mu.RUnlock()
+	if !changed {
+		return
+	}
+	_, applied, err := p.ctrl.AutoEvaluateEquationsOnEdit()
+	p.mu.Lock()
+	if after, _ := p.ctrl.ModelAndHardwareSnapshot(); after != nil {
+		p.lastRev = after.Revision
+	} else {
+		p.lastRev = cur.Revision
+	}
+	if err != nil {
+		p.setStatusLocked(err.Error(), components.ToneCritical)
+	} else if applied {
+		p.evaluateLocked()
+		p.setStatusLocked("Auto-evaluated equations DAG on CAD edit", components.ToneNominal)
+	} else {
+		p.evaluateLocked()
+	}
+	p.mu.Unlock()
+	if applied && p.OnSceneDirty != nil {
+		p.OnSceneDirty()
+	}
+}
+
 // Layout renders the Parametric Equations DAG Editor panel.
 func (p *EquationsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	p.ensureInit()
+	p.syncAutoEvalOnModelEdit()
 	snap := p.Snapshot()
 
 	var rows []layout.Widget
@@ -623,11 +667,16 @@ func (p *EquationsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				})
 			},
 			func(gtx layout.Context) layout.Dimensions {
+				var activeM *model.AircraftModel
+				if p.ctrl != nil {
+					activeM, _ = p.ctrl.ModelAndHardwareSnapshot()
+				}
+				dynPresets := equations.DefaultBindingTargets(activeM)
 				presetCell := func(idx int) layout.FlexChild {
-					pr := eqTargetPresets[idx]
+					pr := dynPresets[idx]
 					return layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.presetClicks[idx], pr.label, components.ButtonSecondary, components.ButtonCompact, false, func() {
-							p.edBindTarget.SetText(pr.target)
+						return components.Button(gtx, th, &p.presetClicks[idx], pr.Label, components.ButtonSecondary, components.ButtonCompact, false, func() {
+							p.edBindTarget.SetText(pr.Target)
 						})
 					})
 				}

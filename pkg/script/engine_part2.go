@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/model/equations"
 )
 
 func (vm *engineState) evalExpr(e expr, line int) (float64, error) {
@@ -247,6 +248,14 @@ func readModelParam(ac *model.AircraftModel, name string) (float64, bool) {
 			}
 		}
 	}
+	if len(parts) >= 2 {
+		switch parts[0] {
+		case "wings", "fuselages", "mass_items", "propulsion", "fcs", "ref", "structure":
+			if v, err := equations.ResolveTarget(ac, name); err == nil {
+				return v, true
+			}
+		}
+	}
 	return 0, false
 }
 
@@ -344,6 +353,15 @@ func writeModelParam(ac *model.AircraftModel, name string, val float64) (bool, e
 	}
 
 	parts := strings.Split(name, ".")
+	if len(parts) >= 3 {
+		switch parts[0] {
+		case "wings", "fuselages", "mass_items", "propulsion", "fcs":
+			if err := equations.ApplyTarget(ac, name, val); err != nil {
+				return true, err
+			}
+			return true, nil
+		}
+	}
 	if len(parts) >= 2 && parts[0] == "wing" {
 		if len(parts) == 2 && len(ac.Geometry.Wings) > 0 {
 			return writeWingField(ac, &ac.Geometry.Wings[0], parts[1], val)

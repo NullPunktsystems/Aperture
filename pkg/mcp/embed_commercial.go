@@ -17,7 +17,7 @@ var promptsJSON []byte
 //go:embed data/commercial/resources.json
 var resourcesJSON []byte
 
-func expectedCatalogToolCount() int { return 104 }
+func expectedCatalogToolCount() int { return 111 }
 
 func handleResearchMCPTool(_ *model.AircraftModel, _ string, _ map[string]any) (*CallToolResult, bool) {
 	return nil, false

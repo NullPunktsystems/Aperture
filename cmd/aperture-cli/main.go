@@ -59,7 +59,9 @@ func isBatchCLISubcommand(sub string) bool {
 		"mechatronics", "hwapi", "controller",
 		"blueprint", "tdp", "optimize", "export", "evo",
 		"materials", "self-check", "vv",
-		"ci-sweep", "verify-signoff":
+		"ci-sweep", "verify-signoff",
+		"trade_study_run", "equations_list", "equations_set", "equations_eval",
+		"script_execute", "montecarlo_run", "report_export":
 		return true
 	default:
 		return isResearchSubcommand(sub)
@@ -472,6 +474,9 @@ func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *l
 		return runVerifySignOffCLI(ctx, args, tokenPubs, unlockedByLicense, nowFn, stdout, stderr)
 
 	default:
+		if code, ok := dispatchWave14StudioCLI(ctx, sub, args, stdout, stderr); ok {
+			return code
+		}
 		if handled, code := handleResearchSubcommand(ctx, sub, args, stdout, stderr); handled {
 			return code
 		}

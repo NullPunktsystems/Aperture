@@ -1,10 +1,14 @@
 package evo
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
@@ -257,8 +261,8 @@ func applyTradeParam(m *model.AircraftModel, targetWingID string, param TradeAxi
 
 	switch param {
 	case TradeParamSpan:
-		if val <= 0.1 {
-			return errors.New("half_span_m must be > 0.1")
+		if val <= 0.05 {
+			return errors.New("half_span_m must be > 0.05")
 		}
 		for i := 1; i <= last; i++ {
 			eta := float64(i) / float64(last)
@@ -311,6 +315,7 @@ func evaluateTradePoint(
 	}
 	mach := cfg.FlightMach
 	cgFrac := 0.25
+	cgSwept := cfg.AxisX.Param == TradeParamCGFrac || (is2D && cfg.AxisY != nil && cfg.AxisY.Param == TradeParamCGFrac)
 	if err := applyTradeParam(cp, cfg.TargetWingID, cfg.AxisX.Param, xv, &mach, &cgFrac); err != nil {
 		return pt
 	}
@@ -332,10 +337,12 @@ func evaluateTradePoint(
 		cp.Ref.SRef = ew.Metrics.PlanformArea
 		cp.Ref.BRef = ew.Metrics.Span
 		cp.Ref.CRef = ew.Metrics.MAC
-		cp.Ref.MRCCAD = math3d.Vec3{
-			X: ew.Metrics.MACLE.X + cgFrac*ew.Metrics.MAC,
-			Y: ew.Metrics.MACLE.Y,
-			Z: ew.Metrics.MACLE.Z,
+		if cgSwept {
+			cp.Ref.MRCCAD = math3d.Vec3{
+				X: ew.Metrics.MACLE.X + cgFrac*ew.Metrics.MAC,
+				Y: ew.Metrics.MACLE.Y,
+				Z: ew.Metrics.MACLE.Z,
+			}
 		}
 	}
 
@@ -417,4 +424,138 @@ func evaluateTradePoint(
 	pt.Feasible = feasible
 	pt.Valid = true
 	return pt
+}
+
+// DefaultTradeAxisBounds derives sensible sweep bounds from the active aircraft's scale
+// so small UAVs, gliders, GA aircraft, and large transports all get physically valid ranges.
+func DefaultTradeAxisBounds(m *model.AircraftModel, targetWingID string, param TradeAxisParam) (float64, float64) {
+	switch param {
+	case TradeParamSpan:
+		halfSpan := 1.0
+		if m != nil {
+			if idx := findTargetWingIndex(m, targetWingID, "main_wing", "wing"); idx >= 0 {
+				secs := m.Geometry.Wings[idx].Sections
+				if len(secs) >= 2 && secs[len(secs)-1].SpanY > 0.05 {
+					halfSpan = secs[len(secs)-1].SpanY
+				}
+			} else if m.Ref.BRef > 0.1 {
+				halfSpan = m.Ref.BRef * 0.5
+			}
+		}
+		lo := math.Max(0.10, halfSpan*0.5)
+		hi := math.Max(lo+0.10, halfSpan*2.0)
+		return lo, hi
+	case TradeParamSweepDeg:
+		return 0.0, 25.0
+	case TradeParamTaper:
+		return 0.35, 1.0
+	case TradeParamThickness:
+		return 0.08, 0.16
+	case TradeParamTwistDeg:
+		return -4.0, 2.0
+	case TradeParamCGFrac:
+		return 0.18, 0.36
+	case TradeParamMach:
+		return 0.08, 0.35
+	default:
+		return 0.5, 1.5
+	}
+}
+
+// ApplyTradePointToModel clones baseModel, applies the swept design variable(s)
+// from pt, updates reference geometry (preserving real CG unless TradeParamCGFrac
+// is swept), and returns the finalized AircraftModel.
+func ApplyTradePointToModel(baseModel *model.AircraftModel, cfg TradeStudyConfig, pt TradeStudyPoint) (*model.AircraftModel, error) {
+	if baseModel == nil {
+		return nil, errors.New("evo: nil base AircraftModel")
+	}
+	cp, err := baseModel.Clone()
+	if err != nil {
+		return nil, err
+	}
+	mach := cfg.FlightMach
+	cgFrac := 0.25
+	is2D := cfg.AxisY != nil
+	cgSwept := cfg.AxisX.Param == TradeParamCGFrac || (is2D && cfg.AxisY.Param == TradeParamCGFrac)
+	if err := applyTradeParam(cp, cfg.TargetWingID, cfg.AxisX.Param, pt.XVal, &mach, &cgFrac); err != nil {
+		return nil, err
+	}
+	if is2D {
+		if err := applyTradeParam(cp, cfg.TargetWingID, cfg.AxisY.Param, pt.YVal, &mach, &cgFrac); err != nil {
+			return nil, err
+		}
+	}
+	if wIdx := findTargetWingIndex(cp, cfg.TargetWingID, "main_wing", "wing"); wIdx >= 0 {
+		if ew, err := component.EvaluateWing(cp.Geometry.Wings[wIdx], 15); err == nil && ew.Metrics.PlanformArea > 0 {
+			cp.Ref.SRef = ew.Metrics.PlanformArea
+			cp.Ref.BRef = ew.Metrics.Span
+			cp.Ref.CRef = ew.Metrics.MAC
+			if cgSwept {
+				cp.Ref.MRCCAD = math3d.Vec3{
+					X: ew.Metrics.MACLE.X + cgFrac*ew.Metrics.MAC,
+					Y: ew.Metrics.MACLE.Y,
+					Z: ew.Metrics.MACLE.Z,
+				}
+			}
+		}
+	}
+	cp.ParentRev = baseModel.Revision
+	if err := cp.Finalize(); err != nil {
+		return nil, err
+	}
+	return cp, nil
+}
+
+// FormatTradeStudyCSV serializes a TradeStudyResult as a deterministic CSV table.
+func FormatTradeStudyCSV(res *TradeStudyResult) ([]byte, error) {
+	if res == nil {
+		return nil, errors.New("evo: nil TradeStudyResult")
+	}
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	hdr := []string{
+		"row", "col", string(res.Config.AxisX.Param),
+	}
+	if res.Is2D && res.Config.AxisY != nil {
+		hdr = append(hdr, string(res.Config.AxisY.Param))
+	} else {
+		hdr = append(hdr, "axis_y")
+	}
+	hdr = append(hdr, "l_over_d", "cl", "cd", "stall_speed_ms", "static_margin_pct", "wing_volume_m3", "feasible", "valid")
+	if err := w.Write(hdr); err != nil {
+		return nil, err
+	}
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', 6, 64) }
+	for _, pt := range res.Points {
+		rec := []string{
+			strconv.Itoa(pt.Row),
+			strconv.Itoa(pt.Col),
+			f(pt.XVal),
+			f(pt.YVal),
+			f(pt.LD),
+			f(pt.CL),
+			f(pt.CD),
+			f(pt.StallSpeedMS),
+			f(pt.StaticMarginPct),
+			f(pt.WingVolumeM3),
+			strconv.FormatBool(pt.Feasible),
+			strconv.FormatBool(pt.Valid),
+		}
+		if err := w.Write(rec); err != nil {
+			return nil, err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// FormatTradeStudyJSON serializes a TradeStudyResult as pretty-printed JSON.
+func FormatTradeStudyJSON(res *TradeStudyResult) ([]byte, error) {
+	if res == nil {
+		return nil, errors.New("evo: nil TradeStudyResult")
+	}
+	return json.MarshalIndent(res, "", "  ")
 }

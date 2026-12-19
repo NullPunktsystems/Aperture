@@ -46,11 +46,11 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 	}
 	listMap := listResp.Result.(map[string]any)
 	descriptors := listMap["tools"].([]mcpcore.ToolSpec)
-	if len(descriptors) != 112 {
-		t.Fatalf("expected 112 registered MCP tools, got %d", len(descriptors))
+	if len(descriptors) != 119 {
+		t.Fatalf("expected 119 registered MCP tools, got %d", len(descriptors))
 	}
 
-	called := make(map[string]bool, 112)
+	called := make(map[string]bool, 119)
 	call := func(name string, args map[string]any) (*mcp.CallToolResult, map[string]any) {
 		t.Helper()
 		ctr := callMCPTool(t, srv, name, args)
@@ -521,8 +521,17 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 
 	exerciseAdvancedMCPTools(t, tmp, called, call)
 
+	// Wave 14 Studio Parity Tools (7 tools)
+	call("trade_study_run", map[string]any{"axis_x_param": "half_span_m", "axis_x_steps": 2, "flight_mach": 0.18})
+	call("equations_set", map[string]any{"name": "span_var", "value": 10.5})
+	call("equations_list", map[string]any{})
+	call("equations_eval", map[string]any{})
+	call("script_execute", map[string]any{"source": "sweep alpha_deg from 0 to 2 step 2 {\n run aero(mach=0.18, alpha=alpha_deg, alt=1000)\n record\n}"})
+	call("montecarlo_run", map[string]any{"num_samples": 6, "seed": 42})
+	call("report_export", map[string]any{"format": "json"})
+
 	// =========================================================================
-	// Final Completeness Gate: Assert ALL 112 registered tools were exercised!
+	// Final Completeness Gate: Assert ALL 119 registered tools were exercised!
 	// =========================================================================
 	var missing []string
 	for _, td := range descriptors {
@@ -531,9 +540,9 @@ func TestAll92MCPToolsLiveBackend(t *testing.T) {
 		}
 	}
 	if len(missing) > 0 {
-		t.Fatalf("coverage gap: %d/112 registered tools were NOT tested: %v", len(missing), missing)
+		t.Fatalf("coverage gap: %d/119 registered tools were NOT tested: %v", len(missing), missing)
 	}
-	if len(called) != 112 {
-		t.Fatalf("expected exactly 112 unique tools called, got %d", len(called))
+	if len(called) != 119 {
+		t.Fatalf("expected exactly 119 unique tools called, got %d", len(called))
 	}
 }
