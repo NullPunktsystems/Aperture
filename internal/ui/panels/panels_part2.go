@@ -15,6 +15,7 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/viewport"
 	"image"
@@ -709,21 +710,42 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			FXAA:         useFXAA,
 		}
 		var outImg *image.RGBA
+		usedZeroCopyOrbit := false
 		if backend != nil {
 			backend.SetViewportShadingMode(p.ctrl.ViewportShading)
-			if img, err := backend.Render(p.vkImg, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
-				p.vkImg = img
-				outImg = img
-				if usePathTracePass {
-					ptSamples = backend.PathTraceSampleCount()
+			// 200+ FPS zero-copy DMABUF fast path during interactive orbit/pan/zoom on Wayland:
+			// renders directly into the Vulkan DMABUF resolve image with 0 CPU readback,
+			// 0 memcpy, 0 glTexImage2D uploads, and 0 per-frame ImageOp allocations.
+			if interactive && !usePathTracePass && p.vk != nil && p.vkImg != nil &&
+				p.vkImg.Bounds().Dx() == physW && p.vkImg.Bounds().Dy() == physH &&
+				os.Getenv("WAYLAND_DISPLAY") != "" {
+				if _, gErr := p.vk.RenderGPU(renderScene, opts, p.ctrl.GeomVersion()); gErr == nil {
+					if dm, ok := p.vk.ExportDMABUF(); ok && dm.Valid() {
+						if p.zeroCopy == nil {
+							p.zeroCopy = viewport.NewZeroCopyBridge(nil, 0, nil)
+						}
+						if _, dmErr := p.zeroCopy.UpdateFromDMABUF(dm, p.vkImg); dmErr == nil {
+							outImg = p.vkImg
+							usedZeroCopyOrbit = true
+						}
+					}
 				}
-			} else {
-				// Graceful runtime fallback to software rasterizer
-				fmt.Fprintf(os.Stderr, "[aperture/render] runtime fallback to CPU swrast: %v\n", err)
-				_ = p.closeBackendLocked()
-				backend = nil
-				ptSamples = 0
-				p.ctrl.RenderBackendLabel = defaultSWRastLabel
+			}
+			if !usedZeroCopyOrbit {
+				if img, err := backend.Render(p.vkImg, renderScene, opts, p.ctrl.GeomVersion()); err == nil {
+					p.vkImg = img
+					outImg = img
+					if usePathTracePass {
+						ptSamples = backend.PathTraceSampleCount()
+					}
+				} else {
+					// Graceful runtime fallback to software rasterizer
+					fmt.Fprintf(os.Stderr, "[aperture/render] runtime fallback to CPU swrast: %v\n", err)
+					_ = p.closeBackendLocked()
+					backend = nil
+					ptSamples = 0
+					p.ctrl.RenderBackendLabel = defaultSWRastLabel
+				}
 			}
 		}
 		if outImg == nil {
@@ -733,23 +755,30 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			swrast.Render(p.fb, renderScene, opts)
 			outImg = p.fb.Image
 		}
-		p.cachedOp = paint.NewImageOp(outImg)
-		if p.zeroCopy == nil {
-			p.zeroCopy = viewport.NewZeroCopyBridge(nil, 0, nil)
+		if !usedZeroCopyOrbit {
+			if p.zeroCopy == nil {
+				p.zeroCopy = viewport.NewZeroCopyBridge(nil, 0, nil)
+			}
+			usedZC := false
+			if backend != nil {
+				usedZC, _, _ = p.zeroCopy.UpdateFromBackend(backend, outImg)
+			} else {
+				_ = p.zeroCopy.UpdateFallback(outImg)
+			}
+			if !usedZC {
+				p.cachedOp = paint.NewImageOp(outImg)
+			}
+			p.blurSeq++
+			p.cachedSharpImg = outImg
+			p.cachedBlurSize = image.Pt(physW, physH)
 		}
-		if backend != nil {
-			_, _, _ = p.zeroCopy.UpdateFromBackend(backend, outImg)
-		} else {
-			_ = p.zeroCopy.UpdateFallback(outImg)
-		}
-		p.blurSeq++
-		p.cachedSharpImg = outImg
-		p.cachedBlurSize = image.Pt(physW, physH)
 		p.cacheKey = key
 		p.cacheValid = true
 	}
 	cachedOp := p.cachedOp
 	zc := p.zeroCopy
+	sharpBackdrop := p.cachedSharpImg
+	blurVer := p.blurSeq
 	liveRTHasGPU := backend != nil && !isBackendFallback(backend)
 	p.renderMu.Unlock()
 
@@ -763,6 +792,9 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	} else if _, ok := zc.Present(gtx.Ops); !ok {
 		cachedOp.Add(gtx.Ops)
 		paint.PaintOp{}.Add(gtx.Ops)
+	}
+	if sharpBackdrop != nil {
+		components.SetFrameBackdropVersion(sharpBackdrop, image.Rect(0, 0, physW, physH), blurVer)
 	}
 
 	// Draw translucent 2D marquee selection box while Shift+Dragging

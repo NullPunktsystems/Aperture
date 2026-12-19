@@ -393,16 +393,20 @@ func (c *Controller) RemoveCustomMeshAsset(id string) bool {
 	}
 	st := c.ensureB5State()
 	st.mu.Lock()
-	defer st.mu.Unlock()
+	removed := false
 	for i := range st.customMeshes {
 		if st.customMeshes[i].ID == id {
 			st.customMeshes = append(st.customMeshes[:i], st.customMeshes[i+1:]...)
-			c.MarkUnsaved()
-			c.MarkDirty(DirtyLayout | DirtySceneGeom)
-			return true
+			removed = true
+			break
 		}
 	}
-	return false
+	st.mu.Unlock()
+	if removed {
+		c.MarkUnsaved()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	}
+	return removed
 }
 
 // SetThreeViewOverlay sets calibrated 3-view reference PNG planes (Stage-2 B2 seam).

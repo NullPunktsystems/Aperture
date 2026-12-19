@@ -486,10 +486,17 @@ func (p *ViewportPanel) glassBackdropOpts(radius unit.Dp, offset image.Point, el
 	blurOp := p.cachedBlurOp
 	blurSz := p.cachedBlurSize
 	p.renderMu.Unlock()
+	style := components.GlassStyleClear
+	if elevated {
+		style = components.GlassStyleDarkObsidian
+	}
 	return components.GlassOpts{
 		Radius:           radius,
 		Elevated:         elevated,
 		Clear:            !elevated,
+		UseStyle:         true,
+		Style:            style,
+		NoBorder:         true,
 		BackdropOp:       blurOp,
 		BackdropImg:      blurImg,
 		SharpBackdropImg: sharpImg,
