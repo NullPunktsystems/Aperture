@@ -468,26 +468,72 @@ func (p *ViewportPanel) drawThreeViewPlanesOverlay(
 		if !allOK {
 			continue
 		}
-		w := int(maxX - minX)
-		h := int(maxY - minY)
-		if w < 16 || h < 16 {
+		x0 := max(0, int(math.Floor(float64(minX))))
+		y0 := max(0, int(math.Floor(float64(minY))))
+		x1 := min(physW, int(math.Ceil(float64(maxX))))
+		y1 := min(physH, int(math.Ceil(float64(maxY))))
+		w := x1 - x0
+		h := y1 - y0
+		if w < 12 || h < 12 {
 			continue
 		}
-		panelB2Mu.Lock()
-		if st.threeViewOps[ax].img != pl.Image {
-			st.threeViewOps[ax].img = pl.Image
-			st.threeViewOps[ax].op = paint.NewImageOp(pl.Image)
+		opac := pl.Opacity
+		if opac <= 0 {
+			continue
 		}
-		imgOp := st.threeViewOps[ax].op
+		if opac > 1 {
+			opac = 1
+		}
+		alpha := uint8(math.Round(float64(opac) * 255.0))
+		if alpha == 0 {
+			continue
+		}
+
+		// Downsample large quads smoothly during orbit to keep frame budget crisp.
+		bufW, bufH := w, h
+		scaleBack := float32(1.0)
+		maxDim := max(bufW, bufH)
+		if maxDim > 768 {
+			scaleBack = float32(maxDim) / 768.0
+			bufW = max(1, int(math.Round(float64(w)/float64(scaleBack))))
+			bufH = max(1, int(math.Round(float64(h)/float64(scaleBack))))
+		}
+		var scaledPts [4]f32.Point
+		for i, sp := range pts {
+			scaledPts[i] = f32.Pt(
+				float32(x0)+(sp.X-float32(x0))/scaleBack,
+				float32(y0)+(sp.Y-float32(y0))/scaleBack,
+			)
+		}
+		qKey := makeThreeViewQuadKey(pl.Image, alpha, x0, y0, bufW, bufH, scaledPts)
+
+		panelB2Mu.Lock()
+		cached := st.threeViewOps[ax]
+		hit := cached.hasKey && cached.key == qKey
+		imgOp := cached.op
 		panelB2Mu.Unlock()
 
-		off := op.Offset(image.Pt(int(minX), int(minY))).Push(gtx.Ops)
-		scaleX := float32(w) / float32(max(1, pl.Image.Bounds().Dx()))
-		scaleY := float32(h) / float32(max(1, pl.Image.Bounds().Dy()))
-		aff := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scaleX, scaleY))).Push(gtx.Ops)
-		imgOp.Add(gtx.Ops)
-		paint.PaintOp{}.Add(gtx.Ops)
-		aff.Pop()
+		if !hit {
+			proj := rasterizeProjectedQuad(pl.Image, scaledPts, x0, y0, bufW, bufH, alpha)
+			if proj == nil {
+				continue
+			}
+			imgOp = paint.NewImageOp(proj)
+			panelB2Mu.Lock()
+			st.threeViewOps[ax] = threeViewCachedOp{key: qKey, hasKey: true, op: imgOp}
+			panelB2Mu.Unlock()
+		}
+
+		off := op.Offset(image.Pt(x0, y0)).Push(gtx.Ops)
+		if scaleBack > 1.001 {
+			aff := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(scaleBack, scaleBack))).Push(gtx.Ops)
+			imgOp.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+			aff.Pop()
+		} else {
+			imgOp.Add(gtx.Ops)
+			paint.PaintOp{}.Add(gtx.Ops)
+		}
 		off.Pop()
 
 		var frame clip.Path

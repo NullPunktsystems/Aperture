@@ -153,8 +153,10 @@ type FuselageSection struct {
 	Shape           string       `json:"shape"`                       // "point", "ellipse", "superellipse", "chine", "cst"
 	ExpTop          float64      `json:"exp_top,omitempty"`
 	ExpBot          float64      `json:"exp_bot,omitempty"`
-	ContourYZ       [][2]float64 `json:"contour_yz,omitempty"`        // Optional freeform local (Y, Z) vertices (m)
-	PanelMaterial   string       `json:"panel_material,omitempty"`    // "default", "glass", "hole"
+	ContourYZ       [][2]float64        `json:"contour_yz,omitempty"`        // Optional freeform local (Y, Z) vertices (m)
+	SmoothContour   bool                `json:"smooth_contour,omitempty"`    // Smooth cubic Bezier / Catmull-Rom contour mode
+	VertexMeta      []ContourVertexMeta `json:"vertex_meta,omitempty"`       // Per-vertex HardCorner & Bezier tangent metadata
+	PanelMaterial   string              `json:"panel_material,omitempty"`    // "default", "glass", "hole"
 	OpenLoop        bool         `json:"open_loop,omitempty"`         // Optional open-arc/half-shell cross-section
 	OpenArcStartDeg float64      `json:"open_arc_start_deg,omitempty"`
 	OpenArcEndDeg   float64      `json:"open_arc_end_deg,omitempty"`
@@ -354,8 +356,10 @@ type GeometryTree struct {
 	Intakes   []intake.IntakeSpec  `json:"intakes,omitempty"`
 	SDucts    []intake.SDuctSpec   `json:"s_ducts,omitempty"`
 	Nozzles   []intake.NozzleSpec  `json:"nozzles,omitempty"`
-	Controls  []ControlSurfaceSpec `json:"controls,omitempty"`
-	Stores    []StoreSpec          `json:"stores,omitempty"`
+	Controls    []ControlSurfaceSpec `json:"controls,omitempty"`
+	Stores      []StoreSpec          `json:"stores,omitempty"`
+	Fairings    []KarmanFairingSpec  `json:"fairings,omitempty"`
+	CSEUnderlay *CSEUnderlaySpec     `json:"cse_underlay,omitempty"`
 }
 
 // MassItem defines a lumped or distributed mass entry in CAD coordinates.

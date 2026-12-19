@@ -99,6 +99,7 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 		AirfoilClMax2D:   1.5,
 		LeakProtFrac:     0.06,
 	}
+	netWetByID := compgeomNetWetAreas(m)
 	for _, ew := range wings {
 		kind := l0.CompTail
 		q := 1.04
@@ -121,10 +122,14 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 		if len(ew.Stations) > 0 && ew.Stations[0].Airfoil != nil && ew.Stations[0].Airfoil.ThicknessRatio > 0 {
 			tc = ew.Stations[0].Airfoil.ThicknessRatio
 		}
+		wingWet := ew.Metrics.WetArea
+		if netW, ok := netWetByID[ew.Spec.ID]; ok && netW >= 0 {
+			wingWet = netW
+		}
 		cfg.Components = append(cfg.Components, l0.ComponentSpec{
 			Name:          ew.Spec.ID,
 			Kind:          kind,
-			WetArea:       ew.Metrics.WetArea,
+			WetArea:       wingWet,
 			CharLength:    math.Max(0.05, ew.Metrics.MAC),
 			ThickRatio:    tc,
 			MaxThickXC:    0.30,
@@ -148,11 +153,18 @@ func BuildL0Config(m *model.AircraftModel, wings []*component.EvaluatedWing, fus
 			name = "fuselage"
 		}
 		wetArea := ef.WetArea
+		if netF, ok := netWetByID[ef.Spec.ID]; ok && netF >= 0 {
+			if ef.Spec.Symmetric && math.Abs(ef.Spec.OriginCAD.Y) > 1e-4 {
+				wetArea = netF * 0.5
+			} else {
+				wetArea = netF
+			}
+		}
 		interferenceQ := 1.0
 		role := strings.ToLower(strings.TrimSpace(ef.Spec.Role))
 		isSecondary := i > 0 || (role != "" && role != "fuselage")
 		if isSecondary && i > 0 {
-			wetArea = exposedFuselageWetArea(ef, fuses[:i])
+			wetArea = math.Min(wetArea, exposedFuselageWetArea(ef, fuses[:i]))
 			interferenceQ = 1.05
 		}
 		cfg.Components = append(cfg.Components, l0.ComponentSpec{
