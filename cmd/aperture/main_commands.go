@@ -377,6 +377,10 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		if err := s.ctrl.RedoAny(); err == nil {
 			s.ctrl.LogConsole("EDIT", "Redo applied")
 		}
+	case "copy_selected":
+		s.CopySelectedToClipboard()
+	case "paste_clipboard":
+		s.PasteFromClipboard()
 	case "delete_selected":
 		s.ctrl.DeleteSelectedIfUnlocked()
 	case "mirror_selected_y":
@@ -476,6 +480,16 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.AddFuselagePrimitive()
 	case "add_nosecone":
 		s.ctrl.AddNoseconePrimitive("von_karman", 0.45, 0.12)
+	case "add_pylon":
+		s.addMultiBodyPreset("pylon")
+	case "add_pod":
+		s.addMultiBodyPreset("pod")
+	case "add_twin_boom":
+		s.addMultiBodyPreset("twin_boom")
+	case "add_biplane":
+		s.addMultiBodyPreset("biplane")
+	case "add_tandem_wing":
+		s.addMultiBodyPreset("tandem_wing")
 	case "add_nacelle":
 		s.ctrl.AddNacellePrimitive()
 	case "add_propeller":

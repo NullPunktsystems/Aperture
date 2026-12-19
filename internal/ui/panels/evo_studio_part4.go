@@ -31,12 +31,12 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 		cfgIdx = 1
 	}
 
-	components.SetSliderNorm(&p.slInvMach, in.CruiseMach, 0.25, 2.50)
-	components.SetSliderNorm(&p.slInvRange, in.RangeKm, 300, 10000)
-	components.SetSliderNorm(&p.slInvPayload, in.PayloadKg, 200, 20000)
+	components.SetSliderNorm(&p.slInvMach, in.CruiseMach, 0.04, 2.50)
+	components.SetSliderNorm(&p.slInvRange, in.RangeKm, 1, 10000)
+	components.SetSliderNorm(&p.slInvPayload, in.PayloadKg, 0.1, 20000)
 	components.SetSliderNorm(&p.slInvMaxRCS, in.TargetFrontalRCSDBSM, -40, 15)
-	components.SetSliderNorm(&p.slInvMinTW, minTW, 0.30, 1.50)
-	components.SetSliderNorm(&p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
+	components.SetSliderNorm(&p.slInvMinTW, minTW, 0.15, 2.50)
+	components.SetSliderNorm(&p.slInvCeiling, in.ServiceCeilingKm, 0.1, 25.0)
 
 	headerTitle := "Mission-to-Airframe Inverse Designer"
 	if st.InverseSource != "" {
@@ -63,7 +63,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						slMach := func(gtx layout.Context) layout.Dimensions {
-							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, in.CruiseMach, 0.25, 2.50)
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Mach", fmt.Sprintf("M %.2f", in.CruiseMach), &p.slInvMach, in.CruiseMach, 0.04, 2.50)
 							if ev.Changed || ev.DragEnd {
 								in.CruiseMach = ev.Value
 								p.ctrl.SetInverseDesignerInput(in, minTW)
@@ -71,7 +71,11 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 							return d
 						}
 						slRange := func(gtx layout.Context) layout.Dimensions {
-							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Range", fmt.Sprintf("%.0f km", in.RangeKm), &p.slInvRange, in.RangeKm, 300, 10000)
+							rngFmt := fmt.Sprintf("%.0f km", in.RangeKm)
+							if in.RangeKm < 10 {
+								rngFmt = fmt.Sprintf("%.1f km", in.RangeKm)
+							}
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Target Range", rngFmt, &p.slInvRange, in.RangeKm, 1, 10000)
 							if ev.Changed || ev.DragEnd {
 								in.RangeKm = ev.Value
 								p.ctrl.SetInverseDesignerInput(in, minTW)
@@ -79,7 +83,11 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 							return d
 						}
 						slPayload := func(gtx layout.Context) layout.Dimensions {
-							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload", fmt.Sprintf("%.0f kg", in.PayloadKg), &p.slInvPayload, in.PayloadKg, 200, 20000)
+							payFmt := fmt.Sprintf("%.0f kg", in.PayloadKg)
+							if in.PayloadKg < 10 {
+								payFmt = fmt.Sprintf("%.1f kg", in.PayloadKg)
+							}
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload", payFmt, &p.slInvPayload, in.PayloadKg, 0.1, 20000)
 							if ev.Changed || ev.DragEnd {
 								in.PayloadKg = ev.Value
 								p.ctrl.SetInverseDesignerInput(in, minTW)
@@ -88,7 +96,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 						}
 						slRCS := inverseMaxRCSSliderWidget(p, th, &in, minTW)
 						slTW := func(gtx layout.Context) layout.Dimensions {
-							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, minTW, 0.30, 1.50)
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Min T/W Ratio", fmt.Sprintf("%.2f", minTW), &p.slInvMinTW, minTW, 0.15, 2.50)
 							if ev.Changed || ev.DragEnd {
 								minTW = ev.Value
 								p.ctrl.SetInverseDesignerInput(in, minTW)
@@ -96,7 +104,7 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 							return d
 						}
 						slCeil := func(gtx layout.Context) layout.Dimensions {
-							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, in.ServiceCeilingKm, 5, 22)
+							d, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Service Ceiling", fmt.Sprintf("%.1f km", in.ServiceCeilingKm), &p.slInvCeiling, in.ServiceCeilingKm, 0.1, 25.0)
 							if ev.Changed || ev.DragEnd {
 								in.ServiceCeilingKm = ev.Value
 								p.ctrl.SetInverseDesignerInput(in, minTW)
@@ -150,11 +158,27 @@ func (p *EvoStudioPanel) layoutInverseDesigner(gtx layout.Context, th *theme.The
 
 				if st.InverseOutput != nil {
 					out := *st.InverseOutput
+					lenFmt := fmt.Sprintf("%.1f m", out.LengthM)
+					if out.LengthM < 5 {
+						lenFmt = fmt.Sprintf("%.2f m", out.LengthM)
+					}
+					spanFmt := fmt.Sprintf("%.1f m", out.SpanM)
+					if out.SpanM < 5 {
+						spanFmt = fmt.Sprintf("%.2f m", out.SpanM)
+					}
+					areaFmt := fmt.Sprintf("%.1f m²", out.SRefM2)
+					if out.SRefM2 < 5 {
+						areaFmt = fmt.Sprintf("%.2f m²", out.SRefM2)
+					}
+					thrustFmt := fmt.Sprintf("%.0f kN", out.ThrustTotalKN)
+					if out.ThrustTotalKN < 10 {
+						thrustFmt = fmt.Sprintf("%.2f kN", out.ThrustTotalKN)
+					}
 					specRows := [][]components.TableCell{
-						{{Text: "Length"}, {Text: fmt.Sprintf("%.1f m", out.LengthM)}, {Text: "Wingspan"}, {Text: fmt.Sprintf("%.1f m", out.SpanM)}},
-						{{Text: "Wing Area"}, {Text: fmt.Sprintf("%.1f m²", out.SRefM2)}, {Text: "LE Sweep"}, {Text: fmt.Sprintf("%+.1f deg", out.LESweepDeg)}},
+						{{Text: "Length"}, {Text: lenFmt}, {Text: "Wingspan"}, {Text: spanFmt}},
+						{{Text: "Wing Area"}, {Text: areaFmt}, {Text: "LE Sweep"}, {Text: fmt.Sprintf("%+.1f deg", out.LESweepDeg)}},
 						{{Text: "Taper / t/c"}, {Text: fmt.Sprintf("%.2f / %.1f%%", out.Taper, out.TCRoot*100)}, {Text: "V-Tail Cant"}, {Text: fmt.Sprintf("%.1f deg", out.VTailCantDeg)}},
-						{{Text: "Total Thrust"}, {Text: fmt.Sprintf("%.0f kN", out.ThrustTotalKN)}, {Text: "BPR / CG"}, {Text: fmt.Sprintf("%.2f / %.0f%%", out.BPR, out.CGPctMAC*100)}},
+						{{Text: "Total Thrust"}, {Text: thrustFmt}, {Text: "BPR / CG"}, {Text: fmt.Sprintf("%.2f / %.0f%%", out.BPR, out.CGPctMAC*100)}},
 					}
 					children = append(children,
 						layout.Rigid(layout.Spacer{Height: unit.Dp(6)}.Layout),

@@ -133,6 +133,7 @@ type IDEPropertyGridPanel struct {
 	clicks      map[string]*widget.Clickable
 	sliders     map[string]*widget.Float
 	enums       map[string]*components.PropEnumState
+	tooltips    map[string]*components.TooltipState
 
 	// Airfoil tab state
 	afThickPct       float64
@@ -184,6 +185,7 @@ func NewIDEPropertyGridPanel(ctrl *app.Controller, sc *schema.UISchema) *IDEProp
 		clicks:          make(map[string]*widget.Clickable),
 		sliders:         make(map[string]*widget.Float),
 		enums:           make(map[string]*components.PropEnumState),
+		tooltips:        make(map[string]*components.TooltipState),
 		editHelper:      &PropertyInspectorPanel{ctrl: ctrl},
 		movingPanel:     NewIDEStructurePanel(ctrl),
 	}
@@ -220,13 +222,16 @@ func (p *IDEPropertyGridPanel) slider(key string) *widget.Float {
 }
 
 func (p *IDEPropertyGridPanel) flyoutSliderRow(th *theme.Theme, key, label, valText string, cur, lo, hi float64, onChange func(float64)) func(gtx layout.Context) layout.Dimensions {
+	tip := engineeringTooltipFor(key, label)
 	return func(gtx layout.Context) layout.Dimensions {
-		fl := p.slider(key)
-		d, ev := components.FlyoutSliderRowCoalesced(gtx, th, label, valText, fl, cur, lo, hi)
-		if onChange != nil && ev.DragEnd {
-			onChange(ev.Value)
-		}
-		return d
+		return components.HoverTooltip(gtx, th, p.tooltip(key), tip, func(gtx layout.Context) layout.Dimensions {
+			fl := p.slider(key)
+			d, ev := components.FlyoutSliderRowCoalesced(gtx, th, label, valText, fl, cur, lo, hi)
+			if onChange != nil && ev.DragEnd {
+				onChange(ev.Value)
+			}
+			return d
+		})
 	}
 }
 
@@ -259,6 +264,9 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 	}
 
 	hdrTitle := p.ctrl.SelectedComponentLabel()
+	if p.ctrl.HasMultiSelection() && p.activeTab == 0 {
+		hdrTitle = fmt.Sprintf("Batch (%d Selected)", p.ctrl.SelectionCount())
+	}
 	switch p.activeTab {
 	case 1:
 		hdrTitle = "Airfoil Section"
@@ -305,6 +313,9 @@ func (p *IDEPropertyGridPanel) Layout(gtx layout.Context, th *theme.Theme) layou
 }
 
 func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
+	if p.ctrl.HasMultiSelection() {
+		return p.layoutBatchInspector(gtx, th, m)
+	}
 	hwSnap := p.ctrl.ActiveHardwareSnapshot()
 	if hwSnap == nil {
 		hwSnap = p.ctrl.LiveHardware

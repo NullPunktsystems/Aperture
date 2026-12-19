@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -287,6 +288,9 @@ type TutorialsPanel struct {
 	localModel *model.AircraftModel
 	localAero  app.LiveAeroState
 
+	asyncMu      sync.Mutex
+	asyncRunning bool
+
 	scenarioClks [3]widget.Clickable
 	applyClk     widget.Clickable
 	resetClk     widget.Clickable
@@ -419,7 +423,9 @@ func (p *TutorialsPanel) CurrentSnapshot() ModelSnapshot {
 	if p == nil {
 		return ModelSnapshot{}
 	}
+	p.asyncMu.Lock()
 	verified := p.exportVerified[p.ActiveScenario]
+	p.asyncMu.Unlock()
 	if p.ctrl != nil {
 		m, _ := p.ctrl.ModelAndHardwareSnapshot()
 		bp := p.ctrl.BlueprintSnapshot()
@@ -475,6 +481,45 @@ func (p *TutorialsPanel) SyncFromController() bool {
 		return false
 	}
 	return p.EvaluateSnapshot(p.CurrentSnapshot())
+}
+
+// IsApplyingAsync reports whether a non-blocking guided tutorial step is currently running.
+func (p *TutorialsPanel) IsApplyingAsync() bool {
+	if p == nil {
+		return false
+	}
+	p.asyncMu.Lock()
+	defer p.asyncMu.Unlock()
+	return p.asyncRunning
+}
+
+// ApplyCurrentStepAsync runs ApplyCurrentStep on a background goroutine so
+// physics solves and STEP verification never block the Gio UI thread.
+func (p *TutorialsPanel) ApplyCurrentStepAsync() bool {
+	if p == nil {
+		return false
+	}
+	p.asyncMu.Lock()
+	if p.asyncRunning {
+		p.asyncMu.Unlock()
+		return false
+	}
+	p.asyncRunning = true
+	p.lastStatus = "Applying walkthrough step..."
+	p.asyncMu.Unlock()
+	p.markDirty()
+
+	go func() {
+		err := p.ApplyCurrentStep()
+		p.asyncMu.Lock()
+		p.asyncRunning = false
+		if err != nil {
+			p.lastStatus = err.Error()
+		}
+		p.asyncMu.Unlock()
+		p.markDirty()
+	}()
+	return true
 }
 
 // ApplyCurrentStep executes the current step's guided example mutation on the canvas
@@ -732,12 +777,16 @@ func (p *TutorialsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 				layout.Rigid(layout.Spacer{Width: unit.Dp(6)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					// Strict Law 1 Signal Orange budget: single primary CTA in the walkthrough bar.
-					return components.Button(gtx, th, &p.applyClk, ctaLabel, components.ButtonPrimary, components.ButtonCompact, false, func() {
+					btnLabel := ctaLabel
+					if p.IsApplyingAsync() {
+						btnLabel = "Working..."
+					}
+					return components.Button(gtx, th, &p.applyClk, btnLabel, components.ButtonPrimary, components.ButtonCompact, false, func() {
 						if done {
 							p.Dismiss()
 							return
 						}
-						_ = p.ApplyCurrentStep()
+						p.ApplyCurrentStepAsync()
 					})
 				}),
 			)

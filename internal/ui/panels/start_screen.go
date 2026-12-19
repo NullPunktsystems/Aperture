@@ -48,14 +48,44 @@ type StartScreen struct {
 	projectsDir string
 	hub         *startscreen.Hub
 
-	mu            sync.Mutex
-	ctrl          *app.Controller
-	headerRight   func(gtx layout.Context, th *theme.Theme) layout.Dimensions
-	appIcon       func(gtx layout.Context, sizePx int) layout.Dimensions
-	pendingUnlock *startscreen.ProjectEntry
-	draftName     string
-	draftPass     string
-	draftConfirm  string
+	mu                 sync.Mutex
+	ctrl               *app.Controller
+	headerRight        func(gtx layout.Context, th *theme.Theme) layout.Dimensions
+	appIcon            func(gtx layout.Context, sizePx int) layout.Dimensions
+	onStartWalkthrough func(WalkthroughID)
+	pendingUnlock      *startscreen.ProjectEntry
+	draftName          string
+	draftPass          string
+	draftConfirm       string
+}
+
+const walkthroughTemplatePrefix = "walkthrough:"
+
+// IsWalkthroughTemplateID reports whether id refers to a StartScreen guided
+// 5-minute blank-canvas walkthrough template and returns its WalkthroughID.
+func IsWalkthroughTemplateID(id string) (WalkthroughID, bool) {
+	trimmed := strings.TrimSpace(id)
+	if !strings.HasPrefix(trimmed, walkthroughTemplatePrefix) {
+		return "", false
+	}
+	wid := WalkthroughID(strings.TrimPrefix(trimmed, walkthroughTemplatePrefix))
+	switch wid {
+	case WalkthroughUAV2M, WalkthroughFlyingWing, WalkthroughSoundingRocket:
+		return wid, true
+	default:
+		return "", false
+	}
+}
+
+// SetOnStartWalkthrough registers a callback invoked when the user launches one
+// of the 5-minute guided blank-canvas walkthroughs from the Start Screen.
+func (s *StartScreen) SetOnStartWalkthrough(fn func(WalkthroughID)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onStartWalkthrough = fn
+	s.mu.Unlock()
 }
 
 // NewStartScreen initializes the Start Screen and scans the local projects directory.
@@ -65,13 +95,33 @@ func NewStartScreen(projectsDir string) *StartScreen {
 	}
 	presets := manifest.StartScreenPresets()
 	wizards := ScaleProjectWizards()
-	templates := make([]startscreen.TemplateCard, 0, len(presets)+len(wizards)+1)
-	templates = append(templates, startscreen.TemplateCard{
-		ID:          "blank",
-		Title:       "Blank Airframe Workspace",
-		Description: "Start from a clean parametric airframe canvas with default reference dimensions.",
-		Tag:         "BLANK",
-	})
+	templates := make([]startscreen.TemplateCard, 0, len(presets)+len(wizards)+4)
+	templates = append(templates,
+		startscreen.TemplateCard{
+			ID:          "blank",
+			Title:       "Blank Airframe Workspace",
+			Description: "Start from a clean parametric airframe canvas with default reference dimensions.",
+			Tag:         "BLANK",
+		},
+		startscreen.TemplateCard{
+			ID:          walkthroughTemplatePrefix + string(WalkthroughUAV2M),
+			Title:       "Guided: 2m UAV (5-Min Walkthrough)",
+			Description: "Interactive blank-canvas guide: build, stabilize, and verify a 2 m electric fixed-wing UAV.",
+			Tag:         "GUIDE",
+		},
+		startscreen.TemplateCard{
+			ID:          walkthroughTemplatePrefix + string(WalkthroughFlyingWing),
+			Title:       "Guided: Flying Wing (5-Min Walkthrough)",
+			Description: "Interactive blank-canvas guide: design a swept tailless wing with reflex camber and elevons.",
+			Tag:         "GUIDE",
+		},
+		startscreen.TemplateCard{
+			ID:          walkthroughTemplatePrefix + string(WalkthroughSoundingRocket),
+			Title:       "Guided: Sounding Rocket (5-Min Walkthrough)",
+			Description: "Interactive blank-canvas guide: assemble a 4-fin Von Karman rocket and verify Barrowman stability.",
+			Tag:         "GUIDE",
+		},
+	)
 	for _, w := range wizards {
 		templates = append(templates, startscreen.TemplateCard{
 			ID:          w.ID,
@@ -135,7 +185,8 @@ func NewStartScreen(projectsDir string) *StartScreen {
 			slug := app.SlugifyProjectName(req.Name)
 			path := filepath.Join(s.projectsDir, slug+".aperture")
 			baseTmpl := tmpl
-			if IsScaleWizardID(tmpl) {
+			walkID, isWalk := IsWalkthroughTemplateID(tmpl)
+			if IsScaleWizardID(tmpl) || isWalk {
 				baseTmpl = "blank"
 			}
 			err := ctrl.CreateNewProjectLocal(req.Name, baseTmpl, path, req.Encrypt, req.Password)
@@ -148,6 +199,14 @@ func NewStartScreen(projectsDir string) *StartScreen {
 			}
 			if err == nil {
 				s.RefreshProjects()
+				if isWalk {
+					s.mu.Lock()
+					cb := s.onStartWalkthrough
+					s.mu.Unlock()
+					if cb != nil {
+						cb(walkID)
+					}
+				}
 			}
 			ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
 			return err
