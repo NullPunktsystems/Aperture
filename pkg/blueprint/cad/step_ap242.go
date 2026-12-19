@@ -545,6 +545,9 @@ func aircraftToCADAssemblyWithAppearance(m *model.AircraftModel, opts STEPPMIOpt
 	// 5. Watertight annular open-duct intakes, S-ducts, and nozzles persisted on Geometry.
 	parts = appendIntakeParts(parts, m, liv, bbox)
 
+	// 5b. Watertight wing-body Karman fairings persisted on Geometry.Fairings.
+	parts = appendKarmanFairingParts(parts, m, liv, bbox)
+
 	// 6. Optional internal structural bays / equipment enclosures when IncludeInternalStructure is set.
 	if opts.IncludeInternalStructure {
 		for i, mi := range m.MassItems {

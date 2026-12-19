@@ -3,8 +3,10 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"path/filepath"
+	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/staging"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/nesting"
@@ -184,39 +186,44 @@ func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF boo
 			if err != nil {
 				return err
 			}
-			dxfRaw, err := nesting.ExportNestedSheetDXF(plan, 0)
-			if err != nil {
-				return err
-			}
-			dxfRaw = evalgate.WatermarkDXF(dxfRaw)
-			svgRaw, err := nesting.ExportNestedSheetSVG(plan, 0)
-			if err != nil {
-				return err
-			}
-			svgRaw = evalgate.WatermarkSVG(svgRaw)
-			if outDir != "" {
-				if err := writeValidatedFile(filepath.Join(outDir, "nested_sheet_0.dxf"), dxfRaw); err != nil {
+			var dxfRaw, svgRaw []byte
+			for sheetIdx := 0; sheetIdx < len(plan.Sheets); sheetIdx++ {
+				sDXF, err := nesting.ExportNestedSheetDXF(plan, sheetIdx)
+				if err != nil {
 					return err
 				}
-				if err := writeValidatedFile(filepath.Join(outDir, "nested_sheet_0.svg"), svgRaw); err != nil {
+				sDXF = evalgate.WatermarkDXF(sDXF)
+				sSVG, err := nesting.ExportNestedSheetSVG(plan, sheetIdx)
+				if err != nil {
 					return err
+				}
+				sSVG = evalgate.WatermarkSVG(sSVG)
+				if sheetIdx == 0 {
+					dxfRaw = sDXF
+					svgRaw = sSVG
+				}
+				if outDir != "" {
+					if err := writeValidatedFile(filepath.Join(outDir, fmt.Sprintf("nested_sheet_%d.dxf", sheetIdx)), sDXF); err != nil {
+						return err
+					}
+					if err := writeValidatedFile(filepath.Join(outDir, fmt.Sprintf("nested_sheet_%d.svg", sheetIdx)), sSVG); err != nil {
+						return err
+					}
 				}
 			}
 
 			var threeMF []byte
 			secCnt := 0
 			if include3MF {
-				var stations []nesting.ShellLoftStation
-				if len(m.Geometry.Wings) > 0 {
-					stations = nesting.ShellLoftFromWing(m.Geometry.Wings[0])
-				} else if len(m.Geometry.Fuselages) > 0 {
-					stations = nesting.ShellLoftFromFuselage(m.Geometry.Fuselages[0])
-				}
-				if len(stations) >= 2 {
+				var allSections []nesting.ShellSectionMesh
+				appendLoft := func(compLabel string, stations []nesting.ShellLoftStation) error {
+					if len(stations) < 2 {
+						return nil
+					}
 					zSpan := math.Abs(stations[len(stations)-1].ZMM - stations[0].ZMM)
 					maxBedZ := math.Max(220.0, zSpan/4.0)
-					sections, err := nesting.GeneratePrintableShellSections(nesting.ShellSlicerSpec{
-						Name:            m.Meta.Name,
+					secs, err := nesting.GeneratePrintableShellSections(nesting.ShellSlicerSpec{
+						Name:            compLabel,
 						Stations:        stations,
 						WallThicknessMM: 1.2,
 						MaxBedZMM:       maxBedZ,
@@ -226,12 +233,40 @@ func (c *Controller) ExportFabricationNestingAsync(outDir string, include3MF boo
 					if err != nil {
 						return err
 					}
-					secCnt = len(sections)
+					allSections = append(allSections, secs...)
+					return nil
+				}
+				for i, w := range m.Geometry.Wings {
+					label := strings.TrimSpace(w.Name)
+					if label == "" {
+						label = strings.TrimSpace(w.ID)
+					}
+					if label == "" {
+						label = fmt.Sprintf("Wing_%d", i+1)
+					}
+					if err := appendLoft(label, nesting.ShellLoftFromWing(w)); err != nil {
+						return err
+					}
+				}
+				for i, f := range m.Geometry.Fuselages {
+					label := strings.TrimSpace(f.Name)
+					if label == "" {
+						label = strings.TrimSpace(f.ID)
+					}
+					if label == "" {
+						label = fmt.Sprintf("Fuselage_%d", i+1)
+					}
+					if err := appendLoft(label, nesting.ShellLoftFromFuselage(f)); err != nil {
+						return err
+					}
+				}
+				if len(allSections) > 0 {
+					secCnt = len(allSections)
 					meta := map[string]string{"Application": "Aperture"}
 					if evalgate.RequiresWatermark() {
 						meta["License"] = "EVALUATION / NON-COMMERCIAL"
 					}
-					threeMF, err = nesting.ExportShell3MF(m.Meta.Name, sections, meta)
+					threeMF, err = nesting.ExportShell3MF(m.Meta.Name, allSections, meta)
 					if err != nil {
 						return err
 					}

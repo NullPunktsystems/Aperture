@@ -2,14 +2,9 @@ package panels
 
 import (
 	"fmt"
-	"image"
 	"math"
 
-	"gioui.org/f32"
 	"gioui.org/layout"
-	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
@@ -33,10 +28,8 @@ type LoopEditorPanel struct {
 	lastHadPreview    bool
 	previewingFromCSE bool
 
-	btnCanopyArch     widget.Clickable
-	btnUnderlay       widget.Clickable
-	underlayCachedImg *image.NRGBA
-	underlayImageOp   paint.ImageOp
+	btnCanopyArch widget.Clickable
+	btnUnderlay   widget.Clickable
 }
 
 // NewLoopEditorPanel constructs an interactive 2D Cross-Section Loop Editor panel.
@@ -105,6 +98,9 @@ func NewLoopEditorPanel(ctrl *app.Controller) *LoopEditorPanel {
 			if p.ctrl != nil {
 				p.ctrl.SetCSEFocused(focused)
 			}
+		},
+		OnUnderlayChange: func(cfg cse.UnderlayConfig) {
+			p.persistUnderlayConfig(cfg)
 		},
 	})
 	return p
@@ -214,11 +210,10 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	if activeFusIdx < 0 {
 		return p.editor.Layout(gtx, th)
 	}
+	p.syncCSEUnderlay()
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			dims := p.editor.Layout(gtx, th)
-			p.drawCSEUnderlayPreview(gtx, dims.Size)
-			return dims
+			return p.editor.Layout(gtx, th)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return p.layoutLoopActionStrip(gtx, th, activeFusIdx, activeStaIdx, activeFus)
@@ -226,53 +221,108 @@ func (p *LoopEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	)
 }
 
-func (p *LoopEditorPanel) drawCSEUnderlayPreview(gtx layout.Context, size image.Point) {
-	if p == nil || p.ctrl == nil || size.X < 64 || size.Y < 120 {
+func (p *LoopEditorPanel) syncCSEUnderlay() {
+	if p == nil || p.ctrl == nil || p.editor == nil {
 		return
 	}
 	tv := GetThreeViewState(p.ctrl)
-	if !tv.CSEUnderlayEnabled {
-		return
-	}
 	ax := tv.CSEUnderlayAxis
 	if ax < RefPlaneTop || ax > RefPlaneFront {
 		ax = RefPlaneFront
 	}
 	pl := tv.Planes[ax]
 	if pl.Image == nil {
+		if p.editor.HasUnderlayImage() {
+			p.editor.ClearUnderlay()
+		}
 		return
 	}
-	if p.underlayCachedImg != pl.Image {
-		p.underlayCachedImg = pl.Image
-		p.underlayImageOp = paint.NewImageOp(pl.Image)
+	wM, hM, ok := pl.WorldDimensions()
+	cfg := cse.DefaultUnderlayConfig()
+	cfg.Enabled = tv.CSEUnderlayEnabled
+	cfg.ImagePath = pl.Path
+	cfg.Opacity = float64(tv.CSEUnderlayOpacity)
+	if ok {
+		cfg.WorldWidthM = wM
+		cfg.WorldHeightM = hM
 	}
-	// Draw a compact, non-blocking calibrated reference thumbnail in the upper-right
-	// corner of the CSE canvas so the live editable loop remains crisp and unobstructed.
-	imgB := pl.Image.Bounds()
-	if imgB.Dx() <= 0 || imgB.Dy() <= 0 {
+	cfg.CenterYM = pl.Origin.Y
+	cfg.CenterZM = pl.Origin.Z
+	if m := p.ctrl.ActiveModelSnapshot(); m != nil && m.Geometry.CSEUnderlay != nil {
+		persisted := m.Geometry.CSEUnderlay
+		if persisted.Opacity > 0 {
+			cfg.Opacity = persisted.Opacity
+		}
+		if persisted.Scale > 0 {
+			cfg.Scale = persisted.Scale
+		}
+		if persisted.WorldWidthM > 0 {
+			cfg.WorldWidthM = persisted.WorldWidthM
+		}
+		if persisted.WorldHeightM > 0 {
+			cfg.WorldHeightM = persisted.WorldHeightM
+		}
+		cfg.FlipH = persisted.FlipH
+		cfg.FlipV = persisted.FlipV
+	}
+	p.editor.SetUnderlay(pl.Image, cfg)
+}
+
+func (p *LoopEditorPanel) persistUnderlayConfig(cfg cse.UnderlayConfig) {
+	if p == nil || p.ctrl == nil {
 		return
 	}
-	maxW := min(gtx.Dp(unit.Dp(96)), size.X/3)
-	maxH := min(gtx.Dp(unit.Dp(72)), size.Y/4)
-	if maxW < 24 || maxH < 24 {
+	tv := GetThreeViewState(p.ctrl)
+	tv.CSEUnderlayEnabled = cfg.Enabled
+	if cfg.Opacity > 0 && cfg.Opacity <= 1 {
+		tv.CSEUnderlayOpacity = float32(cfg.Opacity)
+	}
+	SetThreeViewState(p.ctrl, tv)
+
+	if p.ctrl.Store == nil {
 		return
 	}
-	scale := math.Min(float64(maxW)/float64(imgB.Dx()), float64(maxH)/float64(imgB.Dy()))
-	dstW := max(1, int(math.Round(float64(imgB.Dx())*scale)))
-	dstH := max(1, int(math.Round(float64(imgB.Dy())*scale)))
-	ox := max(8, size.X-dstW-12)
-	oy := gtx.Dp(unit.Dp(76))
-	if oy+dstH > size.Y-8 {
+	cur := p.ctrl.Store.Snapshot()
+	if cur == nil {
 		return
 	}
-	off := op.Offset(image.Pt(ox, oy)).Push(gtx.Ops)
-	cl := clip.Rect{Max: image.Pt(dstW, dstH)}.Push(gtx.Ops)
-	aff := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(float32(scale), float32(scale)))).Push(gtx.Ops)
-	p.underlayImageOp.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	aff.Pop()
-	cl.Pop()
-	off.Pop()
+	var prevCopy *model.CSEUnderlaySpec
+	if cur.Geometry.CSEUnderlay != nil {
+		cp := *cur.Geometry.CSEUnderlay
+		prevCopy = &cp
+	}
+	nextSpec := model.CSEUnderlaySpec{
+		Enabled:      cfg.Enabled,
+		ImagePath:    cfg.ImagePath,
+		WorldWidthM:  cfg.WorldWidthM,
+		WorldHeightM: cfg.WorldHeightM,
+		CenterYM:     cfg.CenterYM,
+		CenterZM:     cfg.CenterZM,
+		Opacity:      cfg.Opacity,
+		Scale:        cfg.Scale,
+		FlipH:        cfg.FlipH,
+		FlipV:        cfg.FlipV,
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "edit-cse-underlay",
+		Desc:  "Update CSE Underlay",
+		Paths: []string{"geometry.cse_underlay"},
+		DoFn: func(m *model.AircraftModel) error {
+			cp := nextSpec
+			m.Geometry.CSEUnderlay = &cp
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			if prevCopy == nil {
+				m.Geometry.CSEUnderlay = nil
+			} else {
+				cp := *prevCopy
+				m.Geometry.CSEUnderlay = &cp
+			}
+			return nil
+		},
+	}
+	_ = p.ctrl.CommitEditInteractive(cmd)
 }
 
 // layoutLoopActionStrip renders only non-duplicate station actions (Canopy Arch toggle
@@ -424,10 +474,23 @@ func fuselageSectionToCSE(s model.FuselageSection) cse.Section {
 		OpenLoop:        s.OpenLoop,
 		OpenArcStartDeg: s.OpenArcStartDeg,
 		OpenArcEndDeg:   s.OpenArcEndDeg,
+		SmoothContour:   s.SmoothContour,
 		PanelMaterial:   s.PanelMaterial,
 	}
 	if len(s.ContourYZ) > 0 {
 		out.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	if len(s.VertexMeta) > 0 {
+		out.VertexMeta = make([]cse.ContourVertexMeta, len(s.VertexMeta))
+		for i, vm := range s.VertexMeta {
+			out.VertexMeta[i] = cse.ContourVertexMeta{
+				HardCorner:    vm.HardCorner,
+				HasInTangent:  vm.HasInTangent,
+				HasOutTangent: vm.HasOutTangent,
+				TangentIn:     vm.TangentIn,
+				TangentOut:    vm.TangentOut,
+			}
+		}
 	}
 	return out
 }
@@ -446,10 +509,23 @@ func cseSectionToFuselage(s cse.Section) model.FuselageSection {
 		OpenLoop:        s.OpenLoop,
 		OpenArcStartDeg: s.OpenArcStartDeg,
 		OpenArcEndDeg:   s.OpenArcEndDeg,
+		SmoothContour:   s.SmoothContour,
 		PanelMaterial:   s.PanelMaterial,
 	}
 	if len(s.ContourYZ) > 0 {
 		out.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	if len(s.VertexMeta) > 0 {
+		out.VertexMeta = make([]model.ContourVertexMeta, len(s.VertexMeta))
+		for i, vm := range s.VertexMeta {
+			out.VertexMeta[i] = model.ContourVertexMeta{
+				HardCorner:    vm.HardCorner,
+				HasInTangent:  vm.HasInTangent,
+				HasOutTangent: vm.HasOutTangent,
+				TangentIn:     vm.TangentIn,
+				TangentOut:    vm.TangentOut,
+			}
+		}
 	}
 	return out
 }
@@ -519,6 +595,9 @@ func cloneFuselageSection(s model.FuselageSection) model.FuselageSection {
 	cp := s
 	if len(s.ContourYZ) > 0 {
 		cp.ContourYZ = append([][2]float64(nil), s.ContourYZ...)
+	}
+	if len(s.VertexMeta) > 0 {
+		cp.VertexMeta = append([]model.ContourVertexMeta(nil), s.VertexMeta...)
 	}
 	return cp
 }
