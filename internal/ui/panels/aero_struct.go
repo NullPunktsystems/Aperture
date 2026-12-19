@@ -427,9 +427,10 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 	if p.sizingSliders == nil {
 		p.sizingSliders = make(map[string]*widget.Float)
 	}
-	pr := p.ctrl.LiveProp
+	snap := p.ctrl.SnapshotLivePhysics()
+	pr := snap.LiveProp
 	pla := p.ctrl.PropPLA
-	alt := p.ctrl.PropAltM
+	alt := snap.PropAltM
 	m := p.ctrl.Store.Snapshot()
 
 	plaIdx := 1
