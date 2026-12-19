@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/geom/intake"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -350,6 +351,9 @@ type GeometryTree struct {
 	Wings     []WingSpec           `json:"wings,omitempty"`
 	Fuselages []FuselageSpec       `json:"fuselages,omitempty"`
 	Nacelles  []NacelleSpec        `json:"nacelles,omitempty"`
+	Intakes   []intake.IntakeSpec  `json:"intakes,omitempty"`
+	SDucts    []intake.SDuctSpec   `json:"s_ducts,omitempty"`
+	Nozzles   []intake.NozzleSpec  `json:"nozzles,omitempty"`
 	Controls  []ControlSurfaceSpec `json:"controls,omitempty"`
 	Stores    []StoreSpec          `json:"stores,omitempty"`
 }
@@ -559,6 +563,18 @@ func (m *AircraftModel) Clone() (*AircraftModel, error) {
 	if m.Geometry.Nacelles != nil {
 		cp.Geometry.Nacelles = make([]NacelleSpec, len(m.Geometry.Nacelles))
 		copy(cp.Geometry.Nacelles, m.Geometry.Nacelles)
+	}
+	if m.Geometry.Intakes != nil {
+		cp.Geometry.Intakes = make([]intake.IntakeSpec, len(m.Geometry.Intakes))
+		copy(cp.Geometry.Intakes, m.Geometry.Intakes)
+	}
+	if m.Geometry.SDucts != nil {
+		cp.Geometry.SDucts = make([]intake.SDuctSpec, len(m.Geometry.SDucts))
+		copy(cp.Geometry.SDucts, m.Geometry.SDucts)
+	}
+	if m.Geometry.Nozzles != nil {
+		cp.Geometry.Nozzles = make([]intake.NozzleSpec, len(m.Geometry.Nozzles))
+		copy(cp.Geometry.Nozzles, m.Geometry.Nozzles)
 	}
 	if m.Geometry.Controls != nil {
 		cp.Geometry.Controls = make([]ControlSurfaceSpec, len(m.Geometry.Controls))

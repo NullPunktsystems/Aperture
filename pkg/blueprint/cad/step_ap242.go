@@ -10,13 +10,24 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
+	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
-// STEPPMIOptions controls semantic PMI and structural assembly inclusion in STEP AP242.
+// STEPPMIOptions controls semantic PMI, export mode, and structural assembly inclusion in STEP AP242.
 type STEPPMIOptions = cadexport.STEPPMIOptions
+
+// STEPExportMode selects Solid B-Rep DFM vs NURBS Patches output in STEP AP242.
+type STEPExportMode = cadexport.STEPExportMode
+
+const (
+	// STEPModeSolidBRepDFM (default) emits closed MANIFOLD_SOLID_BREP solids.
+	STEPModeSolidBRepDFM = cadexport.SolidBRepDFM
+	// STEPModeNURBSPatches emits B_SPLINE_SURFACE_WITH_KNOTS surface models.
+	STEPModeNURBSPatches = cadexport.NURBSPatches
+)
 
 func finiteOrCAD(v, fallback float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -138,7 +149,7 @@ func wingNURBSControlNet(w model.WingSpec) ([2][4]math3d.Vec3, bool) {
 }
 
 func aircraftToCADAssembly(m *model.AircraftModel) cadexport.Assembly {
-	return aircraftToCADAssemblyWithOptions(m, STEPPMIOptions{})
+	return aircraftToCADAssemblyWithAppearance(m, STEPPMIOptions{}, nil)
 }
 
 func buildCADFuselageMesh(f model.FuselageSpec, ef *component.EvaluatedFuselage, compID, surfID uint32) *mesh.PanelMesh {
@@ -268,11 +279,21 @@ func buildOpenEndedFuselageLoft(ef *component.EvaluatedFuselage, capFront, capRe
 }
 
 func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOptions) cadexport.Assembly {
+	return aircraftToCADAssemblyWithAppearance(m, opts, nil)
+}
+
+func aircraftToCADAssemblyWithAppearance(m *model.AircraftModel, opts STEPPMIOptions, liv *livery.LiverySpec) cadexport.Assembly {
+	if liv == nil {
+		def := livery.DefaultForAircraft(m)
+		liv = &def
+	}
+	bbox := aircraftRoughBBox(m)
 	parts := make([]cadexport.AssemblyPart, 0,
 		len(m.Geometry.Fuselages)+len(m.Geometry.Wings)*2+
-			len(m.Geometry.Nacelles)*2+len(m.Geometry.Stores)*2)
+			len(m.Geometry.Nacelles)*2+len(m.Geometry.Stores)*2+
+			len(m.Geometry.Intakes)+len(m.Geometry.SDucts)+len(m.Geometry.Nozzles))
 
-	// 1. Watertight fuselage / canopy / pod shells (exact same tessellator as geometry_validate).
+	// 1. Watertight fuselage / canopy / pod shells (plus annular open ducts & NURBS surfaces).
 	for i, f := range m.Geometry.Fuselages {
 		id := strings.TrimSpace(f.ID)
 		if id == "" {
@@ -286,24 +307,66 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		if err != nil {
 			continue
 		}
-		pm := buildCADFuselageMesh(f, ef, uint32(100+i+1), uint32(100+i+1))
-		if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
-			parts = append(parts, cadexport.AssemblyPart{
-				ID:           id,
-				Name:         name,
-				MaterialSpec: m.Structure.MaterialSpec,
-				Triangles:    tris,
-			})
+		compKey := "fuselage"
+		if f.IsCanopy() {
+			compKey = "canopy"
+		}
+		frontOpen := f.EffectiveFrontCapType() == model.FuselageCapOpen
+		rearOpen := f.EffectiveRearCapType() == model.FuselageCapOpen
+		wallM := f.EffectiveWallThicknessMM() / 1000.0
+
+		var tris []cadexport.Triangle
+		if frontOpen && rearOpen && wallM > 1e-5 {
+			if annTris, annErr := buildAnnularOpenFuselageTrianglesMM(ef, wallM); annErr == nil && len(annTris) > 0 {
+				tris = annTris
+			}
+		}
+		if len(tris) == 0 {
+			pm := buildCADFuselageMesh(f, ef, uint32(100+i+1), uint32(100+i+1))
+			tris = panelMeshToMMTriangles(pm)
+		}
+		var bodySurfs []cadexport.NURBSSurface
+		if surf, ok := BuildFuselageNURBSSurface(id+"_nurbs", ef, f.OpenLoop); ok {
+			bodySurfs = []cadexport.NURBSSurface{surf}
+		}
+		if len(tris) > 0 || len(bodySurfs) > 0 {
+			part := cadexport.AssemblyPart{
+				ID:            id,
+				Name:          name,
+				MaterialSpec:  m.Structure.MaterialSpec,
+				HasNURBS:      len(bodySurfs) > 0,
+				NURBSSurfaces: bodySurfs,
+				Triangles:     tris,
+			}
+			applyPartAppearance(&part, liv, compKey, m.Structure.MaterialSpec, f.OriginCAD, bbox)
+			parts = append(parts, part)
 		}
 		if ef.Mirror != nil {
-			pmMir := buildCADFuselageMesh(f, ef.Mirror, uint32(150+i+1), uint32(150+i+1))
-			if trisMir := panelMeshToMMTriangles(pmMir); len(trisMir) > 0 {
-				parts = append(parts, cadexport.AssemblyPart{
-					ID:           id + "_port",
-					Name:         name + " (Port)",
-					MaterialSpec: m.Structure.MaterialSpec,
-					Triangles:    trisMir,
-				})
+			var trisMir []cadexport.Triangle
+			if frontOpen && rearOpen && wallM > 1e-5 {
+				if annTris, annErr := buildAnnularOpenFuselageTrianglesMM(ef.Mirror, wallM); annErr == nil && len(annTris) > 0 {
+					trisMir = annTris
+				}
+			}
+			if len(trisMir) == 0 {
+				pmMir := buildCADFuselageMesh(f, ef.Mirror, uint32(150+i+1), uint32(150+i+1))
+				trisMir = panelMeshToMMTriangles(pmMir)
+			}
+			var mirSurfs []cadexport.NURBSSurface
+			if surf, ok := BuildFuselageNURBSSurface(id+"_port_nurbs", ef.Mirror, f.OpenLoop); ok {
+				mirSurfs = []cadexport.NURBSSurface{surf}
+			}
+			if len(trisMir) > 0 || len(mirSurfs) > 0 {
+				part := cadexport.AssemblyPart{
+					ID:            id + "_port",
+					Name:          name + " (Port)",
+					MaterialSpec:  m.Structure.MaterialSpec,
+					HasNURBS:      len(mirSurfs) > 0,
+					NURBSSurfaces: mirSurfs,
+					Triangles:     trisMir,
+				}
+				applyPartAppearance(&part, liv, compKey, m.Structure.MaterialSpec, math3d.Vec3{X: f.OriginCAD.X, Y: -f.OriginCAD.Y, Z: f.OriginCAD.Z}, bbox)
+				parts = append(parts, part)
 			}
 		}
 	}
@@ -321,32 +384,40 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		if name == "" {
 			name = id
 		}
+		compKey := "wing"
+		if strings.Contains(strings.ToLower(w.Role), "stab") || strings.Contains(strings.ToLower(w.Role), "tail") {
+			compKey = "tail"
+		}
 		net, hasNURBS := wingNURBSControlNet(w)
 		nurbsPatches, _ := BuildWingMultiSegmentNURBSPatches(w, nil, false)
 		ew, err := component.EvaluateWing(w, 41)
 		if err != nil {
 			if hasNURBS {
-				parts = append(parts, cadexport.AssemblyPart{
+				part := cadexport.AssemblyPart{
 					ID:            id,
 					Name:          name,
 					MaterialSpec:  m.Structure.MaterialSpec,
 					ControlNet:    net,
 					HasNURBS:      true,
 					NURBSSurfaces: nurbsPatches,
-				})
+				}
+				applyPartAppearance(&part, liv, compKey, m.Structure.MaterialSpec, w.OriginCAD, bbox)
+				parts = append(parts, part)
 			}
 			continue
 		}
 		shells := mesh.BuildFullWingMeshes(ew, uint32(i+1), uint32(i+1))
 		if len(shells) == 0 && hasNURBS {
-			parts = append(parts, cadexport.AssemblyPart{
+			part := cadexport.AssemblyPart{
 				ID:            id,
 				Name:          name,
 				MaterialSpec:  m.Structure.MaterialSpec,
 				ControlNet:    net,
 				HasNURBS:      true,
 				NURBSSurfaces: nurbsPatches,
-			})
+			}
+			applyPartAppearance(&part, liv, compKey, m.Structure.MaterialSpec, w.OriginCAD, bbox)
+			parts = append(parts, part)
 			continue
 		}
 		for si, sh := range shells {
@@ -370,7 +441,7 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 				}
 				pHasNURBS = false
 			}
-			parts = append(parts, cadexport.AssemblyPart{
+			part := cadexport.AssemblyPart{
 				ID:            pID,
 				Name:          pName,
 				MaterialSpec:  m.Structure.MaterialSpec,
@@ -378,11 +449,13 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 				HasNURBS:      pHasNURBS,
 				NURBSSurfaces: pSurfs,
 				Triangles:     tris,
-			})
+			}
+			applyPartAppearance(&part, liv, compKey, m.Structure.MaterialSpec, w.OriginCAD, bbox)
+			parts = append(parts, part)
 		}
 	}
 
-	// 3. Watertight nacelles.
+	// 3. Watertight nacelles (annular open-duct when inlet/exit/wall set, plus NURBS surface).
 	for i, n := range m.Geometry.Nacelles {
 		id := strings.TrimSpace(n.ID)
 		if id == "" {
@@ -392,32 +465,45 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		if name == "" {
 			name = id
 		}
-		if pm := buildBodyOfRevolutionMesh(n.OriginCAD, n.Length, n.MaxDia, uint32(200+i+1), uint32(200+i+1)); pm != nil {
-			if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
-				parts = append(parts, cadexport.AssemblyPart{
-					ID:           id,
-					Name:         name,
-					MaterialSpec: m.Structure.MaterialSpec,
-					Triangles:    tris,
-				})
-			}
-		}
-		if n.Symmetric && math.Abs(n.OriginCAD.Y) > 0.05 {
-			mir := math3d.Vec3{X: n.OriginCAD.X, Y: -n.OriginCAD.Y, Z: n.OriginCAD.Z}
-			if pm := buildBodyOfRevolutionMesh(mir, n.Length, n.MaxDia, uint32(250+i+1), uint32(250+i+1)); pm != nil {
-				if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
-					parts = append(parts, cadexport.AssemblyPart{
-						ID:           id + "_port",
-						Name:         name + " (Port)",
-						MaterialSpec: m.Structure.MaterialSpec,
-						Triangles:    tris,
-					})
+		openDuct := n.InletDia > 1e-4 || n.ExitDia > 1e-4 || n.EffectiveWallThicknessMM() > 0
+		addNacelle := func(pID, pName string, origin math3d.Vec3, compID uint32) {
+			var part cadexport.AssemblyPart
+			if openDuct {
+				if ann, err := buildAnnularNacellePart(pID, pName, origin, n.Length, n.MaxDia, n.InletDia, n.ExitDia, n.EffectiveWallThicknessMM()/1000.0, n.RotationDeg); err == nil {
+					part = ann
 				}
 			}
+			if len(part.Triangles) == 0 {
+				if pm := buildBodyOfRevolutionMesh(origin, n.Length, n.MaxDia, compID, compID); pm != nil {
+					if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
+						part = cadexport.AssemblyPart{
+							ID:        pID,
+							Name:      pName,
+							Triangles: tris,
+						}
+					}
+				}
+			}
+			if surf, ok := BuildBodyOfRevolutionNURBSSurface(pID+"_nurbs", origin, n.Length, n.MaxDia, n.InletDia, n.ExitDia, n.RotationDeg); ok {
+				part.HasNURBS = true
+				part.NURBSSurfaces = []cadexport.NURBSSurface{surf}
+			}
+			if len(part.Triangles) > 0 || len(part.NURBSSurfaces) > 0 {
+				part.ID = pID
+				part.Name = pName
+				part.MaterialSpec = m.Structure.MaterialSpec
+				applyPartAppearance(&part, liv, "nacelle", m.Structure.MaterialSpec, origin, bbox)
+				parts = append(parts, part)
+			}
+		}
+		addNacelle(id, name, n.OriginCAD, uint32(200+i+1))
+		if n.Symmetric && math.Abs(n.OriginCAD.Y) > 0.05 {
+			mir := math3d.Vec3{X: n.OriginCAD.X, Y: -n.OriginCAD.Y, Z: n.OriginCAD.Z}
+			addNacelle(id+"_port", name+" (Port)", mir, uint32(250+i+1))
 		}
 	}
 
-	// 4. Watertight external stores.
+	// 4. Watertight external stores / payload pods (plus NURBS surfaces).
 	for i, st := range m.Geometry.Stores {
 		id := strings.TrimSpace(st.ID)
 		if id == "" {
@@ -427,32 +513,39 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 		if name == "" {
 			name = id
 		}
-		if pm := buildBodyOfRevolutionMesh(st.MountCAD, st.Length, st.Diameter, uint32(300+i+1), uint32(300+i+1)); pm != nil {
-			if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
-				parts = append(parts, cadexport.AssemblyPart{
-					ID:           id,
-					Name:         name,
-					MaterialSpec: m.Structure.MaterialSpec,
-					Triangles:    tris,
-				})
+		addStore := func(pID, pName string, origin math3d.Vec3, compID uint32) {
+			var tris []cadexport.Triangle
+			if pm := buildBodyOfRevolutionMesh(origin, st.Length, st.Diameter, compID, compID); pm != nil {
+				tris = panelMeshToMMTriangles(pm)
+			}
+			var surfs []cadexport.NURBSSurface
+			if surf, ok := BuildBodyOfRevolutionNURBSSurface(pID+"_nurbs", origin, st.Length, st.Diameter, 0, 0, math3d.Vec3{}); ok {
+				surfs = []cadexport.NURBSSurface{surf}
+			}
+			if len(tris) > 0 || len(surfs) > 0 {
+				part := cadexport.AssemblyPart{
+					ID:            pID,
+					Name:          pName,
+					MaterialSpec:  m.Structure.MaterialSpec,
+					HasNURBS:      len(surfs) > 0,
+					NURBSSurfaces: surfs,
+					Triangles:     tris,
+				}
+				applyPartAppearance(&part, liv, "pod", m.Structure.MaterialSpec, origin, bbox)
+				parts = append(parts, part)
 			}
 		}
+		addStore(id, name, st.MountCAD, uint32(300+i+1))
 		if st.Symmetric && math.Abs(st.MountCAD.Y) > 0.05 {
 			mir := math3d.Vec3{X: st.MountCAD.X, Y: -st.MountCAD.Y, Z: st.MountCAD.Z}
-			if pm := buildBodyOfRevolutionMesh(mir, st.Length, st.Diameter, uint32(350+i+1), uint32(350+i+1)); pm != nil {
-				if tris := panelMeshToMMTriangles(pm); len(tris) > 0 {
-					parts = append(parts, cadexport.AssemblyPart{
-						ID:           id + "_port",
-						Name:         name + " (Port)",
-						MaterialSpec: m.Structure.MaterialSpec,
-						Triangles:    tris,
-					})
-				}
-			}
+			addStore(id+"_port", name+" (Port)", mir, uint32(350+i+1))
 		}
 	}
 
-	// 5. Optional internal structural bays / equipment enclosures when IncludeInternalStructure is set.
+	// 5. Watertight annular open-duct intakes, S-ducts, and nozzles persisted on Geometry.
+	parts = appendIntakeParts(parts, m, liv, bbox)
+
+	// 6. Optional internal structural bays / equipment enclosures when IncludeInternalStructure is set.
 	if opts.IncludeInternalStructure {
 		for i, mi := range m.MassItems {
 			cat := strings.ToLower(strings.TrimSpace(mi.Category))
@@ -476,12 +569,14 @@ func aircraftToCADAssemblyWithOptions(m *model.AircraftModel, opts STEPPMIOption
 			minM := math3d.Vec3{X: mi.CGCAD.X - half, Y: mi.CGCAD.Y - half, Z: mi.CGCAD.Z - half}
 			maxM := math3d.Vec3{X: mi.CGCAD.X + half, Y: mi.CGCAD.Y + half, Z: mi.CGCAD.Z + half}
 			if tris := boxTrianglesMM(minM, maxM); len(tris) > 0 {
-				parts = append(parts, cadexport.AssemblyPart{
+				part := cadexport.AssemblyPart{
 					ID:           "bay_" + id,
 					Name:         name,
 					MaterialSpec: m.Structure.MaterialSpec,
 					Triangles:    tris,
-				})
+				}
+				applyPartAppearance(&part, liv, "internal", m.Structure.MaterialSpec, mi.CGCAD, bbox)
+				parts = append(parts, part)
 			}
 		}
 	}

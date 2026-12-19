@@ -2,7 +2,6 @@ package cad
 
 import (
 	"bytes"
-	"encoding/xml"
 	"fmt"
 	"math"
 	"strings"
@@ -15,12 +14,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
-
-func xmlEscapeString(s string) string {
-	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(s))
-	return b.String()
-}
 
 // ExportIGES writes an IGES 5.3 ASCII file containing Entity 128 Rational
 // B-Spline Surfaces for every lifting surface OML.
@@ -285,7 +278,7 @@ func ExportWindTunnel3MF(m *model.AircraftModel, opts WindTunnelModelOptions) ([
 	return cadexport.Export3MF(m.Meta.Name+" Wind-Tunnel Model", buildWindTunnelMesh(m, opts), meta)
 }
 
-// ExportOpenVSP3 writes a cross-tool OpenVSP .vsp3 XML representation of the aircraft.
+// ExportOpenVSP3 writes a schema-compliant OpenVSP v3 (.vsp3) XML representation of the aircraft.
 func ExportOpenVSP3(m *model.AircraftModel) ([]byte, error) {
 	if m == nil {
 		return nil, fmt.Errorf("cad: nil AircraftModel")
@@ -293,14 +286,5 @@ func ExportOpenVSP3(m *model.AircraftModel) ([]byte, error) {
 	if err := evalgate.CheckFeature(evalgate.FeatureCADExport); err != nil {
 		return nil, err
 	}
-	var b bytes.Buffer
-	b.WriteString(`<?xml version="1.0"?>` + "\n<Vsp_Geometry>\n  <Version>5</Version>\n  <Vehicle>\n")
-	for _, w := range m.Geometry.Wings {
-		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><WingGeom><Sections>%d</Sections></WingGeom></Geom>\n", xmlEscapeString(w.Name), len(w.Sections))
-	}
-	for _, f := range m.Geometry.Fuselages {
-		fmt.Fprintf(&b, "    <Geom><ParmContainer><Name>%s</Name></ParmContainer><FuselageGeom><Sections>%d</Sections></FuselageGeom></Geom>\n", xmlEscapeString(f.Name), len(f.Sections))
-	}
-	b.WriteString("  </Vehicle>\n</Vsp_Geometry>\n")
-	return b.Bytes(), nil
+	return geomio.ExportOpenVSP3(m)
 }

@@ -181,6 +181,8 @@ func SDuctLoft(spec SDuctSpec) (*EvaluatedSDuct, error) {
 		Stations:             stations,
 		ShellMesh:            buildAnnularShellTris(innerRings, outerRings, 0.5*wall, compID, SurfSDuctShell),
 		InternalFlowMesh:     buildCappedLoftTris(innerRings, compID, SurfSDuctFlow),
+		InnerRings:           innerRings,
+		OuterRings:           outerRings,
 	}, nil
 }
 
@@ -344,5 +346,7 @@ func EvaluateNozzle(spec NozzleSpec) (*EvaluatedNozzle, error) {
 		ExternalWettedAreaM2: computeSideWallArea(outerRings),
 		ShellMesh:            buildAnnularShellTris(innerRings, outerRings, 0.004, compID, SurfNozzleShell),
 		InternalFlowMesh:     buildCappedLoftTris(innerRings, compID, SurfNozzleFlow),
+		InnerRings:           innerRings,
+		OuterRings:           outerRings,
 	}, nil
 }

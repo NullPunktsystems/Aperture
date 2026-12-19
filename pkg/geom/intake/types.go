@@ -97,6 +97,8 @@ type EvaluatedIntake struct {
 	ExternalWettedAreaM2 float64             `json:"external_wetted_area_m2"`
 	ShellMesh            *coremesh.PanelMesh `json:"-"` // Watertight 2-manifold cowl/scoop structural shell
 	InternalFlowMesh     *coremesh.PanelMesh `json:"-"` // Watertight capped internal air volume
+	InnerRings           [][]math3d.Vec3     `json:"-"` // Ordered axial inner-wall rings in meters
+	OuterRings           [][]math3d.Vec3     `json:"-"` // Ordered axial outer-wall rings in meters
 }
 
 // SDuctSpec parameterizes a superelliptic-to-circular S-duct diffuser loft.
@@ -146,6 +148,8 @@ type EvaluatedSDuct struct {
 	Stations             []SDuctStation      `json:"stations"`
 	ShellMesh            *coremesh.PanelMesh `json:"-"`
 	InternalFlowMesh     *coremesh.PanelMesh `json:"-"`
+	InnerRings           [][]math3d.Vec3     `json:"-"`
+	OuterRings           [][]math3d.Vec3     `json:"-"`
 }
 
 // NozzleSpec parameterizes an axisymmetric convergent or convergent-divergent exhaust nozzle.
@@ -177,6 +181,8 @@ type EvaluatedNozzle struct {
 	ExternalWettedAreaM2 float64             `json:"external_wetted_area_m2"`
 	ShellMesh            *coremesh.PanelMesh `json:"-"`
 	InternalFlowMesh     *coremesh.PanelMesh `json:"-"`
+	InnerRings           [][]math3d.Vec3     `json:"-"`
+	OuterRings           [][]math3d.Vec3     `json:"-"`
 }
 
 func isFinite(v float64) bool {

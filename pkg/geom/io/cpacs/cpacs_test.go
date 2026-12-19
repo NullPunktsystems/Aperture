@@ -147,3 +147,151 @@ func TestCPACS_FileRoundTripControlsAndValidation(t *testing.T) {
 		t.Fatal("expected error on NaN reference area")
 	}
 }
+
+func TestCPACS_LosslessTiGLRoundTrip_NacellesContourCapsCSTSuperellipse(t *testing.T) {
+	t.Parallel()
+	contour := [][2]float64{
+		{0.0, 0.55}, {0.42, 0.38}, {0.50, 0.0}, {0.38, -0.45},
+		{0.0, -0.50}, {-0.38, -0.45}, {-0.50, 0.0}, {-0.42, 0.38},
+	}
+	orig := &model.AircraftModel{
+		Meta: model.AircraftMetadata{ID: "TIGL_GOLDEN_1", Name: "TiGL Golden Aircraft", Classification: "uav"},
+		Ref:  model.ReferenceGeom{SRef: 18.5, BRef: 12.2, CRef: 1.62, MRCCAD: math3d.Vec3{X: 2.1, Y: 0, Z: 0.15}},
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{{
+				ID:              "fus_golden",
+				Name:            "Golden Fuselage",
+				Role:            "fuselage",
+				OriginCAD:       math3d.Vec3{X: 0.1, Y: 0, Z: -0.05},
+				FrontCapType:    model.FuselageCapOgive,
+				FrontCapLenM:    0.65,
+				RearCapType:     model.FuselageCapOpen,
+				RearCapLenM:     0.25,
+				OpenAft:         true,
+				ShellThicknessM: 0.025,
+				Sections: []model.FuselageSection{
+					{StationX: 0.0, CenterZ: 0.0, Width: 0.4, Height: 0.4, Shape: "superellipse", ExpTop: 2.8, ExpBot: 2.2},
+					{StationX: 2.5, CenterZ: 0.08, OffsetY: 0.01, RotateDeg: 1.5, Width: 1.0, Height: 1.05, Shape: "cst", ExpTop: 3.4, ExpBot: 2.1, ContourYZ: contour},
+					{StationX: 5.0, CenterZ: 0.02, Width: 0.5, Height: 0.5, Shape: "ellipse"},
+				},
+			}},
+			Wings: []model.WingSpec{{
+				ID:              "wing_cst",
+				Name:            "CST Supercritical Wing",
+				Role:            "main_wing",
+				Symmetric:       true,
+				Incidence:       0.025,
+				SkinThicknessMM: 2.4,
+				FuelTank:        true,
+				OriginCAD:       math3d.Vec3{X: 1.8, Y: 0, Z: 0.2},
+				Sections: []model.WingSection{
+					{
+						SpanY: 0.0, Chord: 2.0, SweepFrac: 0.25,
+						Airfoil: model.AirfoilSpec{
+							Type: "cst", Code: "SC_ROOT",
+							UpperCST: []float64{0.19, 0.23, 0.18, 0.21},
+							LowerCST: []float64{-0.14, -0.11, -0.07, 0.03},
+							TEGap:    0.002,
+						},
+					},
+					{
+						SpanY: 6.1, Chord: 1.05, SweepRad: 0.32, SweepFrac: 0.25, Dihedral: 0.07, TwistRad: -0.04,
+						OffsetCAD: math3d.Vec3{X: 0.05, Y: 0, Z: 0.02},
+						Airfoil: model.AirfoilSpec{
+							Type: "cst", Code: "SC_TIP",
+							UpperCST: []float64{0.15, 0.18, 0.14},
+							LowerCST: []float64{-0.10, -0.09, -0.05},
+							TEGap:    0.0015,
+						},
+					},
+				},
+			}},
+			Nacelles: []model.NacelleSpec{{
+				ID:              "nac_turbofan",
+				Name:            "Underwing Turbofan",
+				OriginCAD:       math3d.Vec3{X: 1.6, Y: 2.1, Z: -0.35},
+				RotationDeg:     math3d.Vec3{X: 0, Y: 1.0, Z: 0},
+				Length:          2.2,
+				InletDia:        0.72,
+				MaxDia:          0.88,
+				ExitDia:         0.64,
+				InletType:       "pitot",
+				NozzleType:      "convergent",
+				Symmetric:       true,
+				ShellThicknessM: 0.03,
+			}},
+		},
+	}
+	if err := orig.Finalize(); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := cpacs.ExportXML(orig)
+	if err != nil {
+		t.Fatalf("ExportXML: %v", err)
+	}
+	xmlStr := string(raw)
+	for _, want := range []string{
+		"<profiles>", "<wingAirfoils>", "<fuselageProfiles>",
+		"<positionings>", "<sections>", "<elements>", "<segments>",
+		"<cst2D>", "<pointList>", "<engines>", "<nacelle>",
+	} {
+		if !strings.Contains(xmlStr, want) {
+			t.Fatalf("missing CPACS v3.5 element %s", want)
+		}
+	}
+
+	got, err := cpacs.ImportXML(raw)
+	if err != nil {
+		t.Fatalf("ImportXML: %v", err)
+	}
+
+	// Verify lossless fuselage end caps, superellipse exponents, and ContourYZ.
+	f0, f1 := orig.Geometry.Fuselages[0], got.Geometry.Fuselages[0]
+	if f1.FrontCapType != f0.FrontCapType || f1.RearCapType != f0.RearCapType ||
+		math.Abs(f1.FrontCapLenM-f0.FrontCapLenM) > 1e-6 || math.Abs(f1.RearCapLenM-f0.RearCapLenM) > 1e-6 ||
+		f1.OpenAft != f0.OpenAft || math.Abs(f1.ShellThicknessM-f0.ShellThicknessM) > 1e-6 {
+		t.Fatalf("fuselage caps/shell drift: got %+v want %+v", f1, f0)
+	}
+	if math.Abs(f1.Sections[0].ExpTop-2.8) > 1e-6 || math.Abs(f1.Sections[0].ExpBot-2.2) > 1e-6 {
+		t.Fatalf("superellipse exponents drift: got (%.4f, %.4f)", f1.Sections[0].ExpTop, f1.Sections[0].ExpBot)
+	}
+	if len(f1.Sections[1].ContourYZ) != len(contour) {
+		t.Fatalf("ContourYZ length = %d, want %d", len(f1.Sections[1].ContourYZ), len(contour))
+	}
+	for i := range contour {
+		if math.Abs(f1.Sections[1].ContourYZ[i][0]-contour[i][0]) > 1e-6 ||
+			math.Abs(f1.Sections[1].ContourYZ[i][1]-contour[i][1]) > 1e-6 {
+			t.Fatalf("ContourYZ[%d] drift: got %v want %v", i, f1.Sections[1].ContourYZ[i], contour[i])
+		}
+	}
+
+	// Verify lossless CST airfoils.
+	w0, w1 := orig.Geometry.Wings[0], got.Geometry.Wings[0]
+	for si := range w0.Sections {
+		a0, a1 := w0.Sections[si].Airfoil, w1.Sections[si].Airfoil
+		if len(a1.UpperCST) != len(a0.UpperCST) || len(a1.LowerCST) != len(a0.LowerCST) {
+			t.Fatalf("wing sec %d CST length drift: got %+v want %+v", si, a1, a0)
+		}
+		for k := range a0.UpperCST {
+			if math.Abs(a1.UpperCST[k]-a0.UpperCST[k]) > 1e-6 || math.Abs(a1.LowerCST[k]-a0.LowerCST[k]) > 1e-6 {
+				t.Fatalf("wing sec %d CST coeff %d drift", si, k)
+			}
+		}
+		if math.Abs(a1.TEGap-a0.TEGap) > 1e-6 {
+			t.Fatalf("wing sec %d TEGap drift: got %v want %v", si, a1.TEGap, a0.TEGap)
+		}
+	}
+
+	// Verify lossless nacelles.
+	if len(got.Geometry.Nacelles) != 1 {
+		t.Fatalf("nacelle count = %d, want 1", len(got.Geometry.Nacelles))
+	}
+	n0, n1 := orig.Geometry.Nacelles[0], got.Geometry.Nacelles[0]
+	if n1.ID != n0.ID || math.Abs(n1.Length-n0.Length) > 1e-6 || math.Abs(n1.InletDia-n0.InletDia) > 1e-6 ||
+		math.Abs(n1.MaxDia-n0.MaxDia) > 1e-6 || math.Abs(n1.ExitDia-n0.ExitDia) > 1e-6 ||
+		n1.InletType != n0.InletType || n1.NozzleType != n0.NozzleType || n1.Symmetric != n0.Symmetric ||
+		math.Abs(n1.ShellThicknessM-n0.ShellThicknessM) > 1e-6 {
+		t.Fatalf("nacelle drift: got %+v want %+v", n1, n0)
+	}
+}
