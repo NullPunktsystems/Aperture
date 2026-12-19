@@ -473,8 +473,7 @@ func EvaluateBayStowage(cfg GearSystemConfig) (*BayStowageReport, error) {
 		if a.Bay == nil {
 			continue
 		}
-		asmMesh := buildSingleAssemblyMesh(cfg.ComponentID, a, ks.Poses[i], false)
-		retBB := asmMesh.ComputeBBox()
+		retBB := computeSingleAssemblyBBox(a, ks.Poses[i])
 		bayBB := a.Bay.Bounds
 
 		margins := [6]float64{

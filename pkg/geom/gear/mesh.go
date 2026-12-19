@@ -16,6 +16,89 @@ const (
 	gearPantCircSegs  = 18
 )
 
+type sinCosPair struct{ s, c float64 }
+
+var (
+	scTable12 = makeSinCosTable(12)
+	scTable14 = makeSinCosTable(14)
+	scTable16 = makeSinCosTable(16)
+	scTable18 = makeSinCosTable(18)
+	scTable24 = makeSinCosTable(24)
+)
+
+func makeSinCosTable(n int) []sinCosPair {
+	tbl := make([]sinCosPair, n)
+	dTh := 2.0 * math.Pi / float64(n)
+	for j := 0; j < n; j++ {
+		s, c := math.Sincos(dTh * float64(j))
+		tbl[j] = sinCosPair{s: s, c: c}
+	}
+	return tbl
+}
+
+func sinCosFor(n int) []sinCosPair {
+	switch n {
+	case 12:
+		return scTable12
+	case 14:
+		return scTable14
+	case 16:
+		return scTable16
+	case 18:
+		return scTable18
+	case 24:
+		return scTable24
+	default:
+		return makeSinCosTable(n)
+	}
+}
+
+func estimateAssemblyCounts(a AssemblyConfig, p AssemblyPose, includeBay bool) (verts, faces int) {
+	if a.Skid != nil {
+		// 2 cross tubes (14 circ) + 1 swept tube (9 rings x 16 circ)
+		verts += 2*(2*14+2) + (9*16 + 2)
+		faces += 2*(4*14) + (2*16 + 2*8*16)
+	} else {
+		// outer strut + piston + optional link
+		verts += 2*(2*gearStrutCircSegs+2) + (2*12 + 2)
+		faces += 2*(4*gearStrutCircSegs) + 4*12
+		nAxles := max(1, a.Wheel.Bogie.TandemAxles)
+		nPerAxle := max(1, a.Wheel.Bogie.WheelsPerAxle)
+		if nAxles > 1 {
+			verts += 2*12 + 2
+			faces += 4 * 12
+		}
+		if nPerAxle > 1 {
+			verts += nAxles * (2*12 + 2)
+			faces += nAxles * (4 * 12)
+		}
+		nWheels := len(p.WheelCentersCAD)
+		verts += nWheels * (gearTorusMajorSeg*gearTorusMinorSeg + (2*gearHubCircSegs + 2))
+		faces += nWheels * (2*gearTorusMajorSeg*gearTorusMinorSeg + 4*gearHubCircSegs)
+		if a.Wheel.WheelPant != nil && a.Wheel.WheelPant.Enabled {
+			verts += nWheels * ((gearPantAxialSegs-1)*gearPantCircSegs + 2)
+			faces += nWheels * (2*gearPantCircSegs + 2*(gearPantAxialSegs-2)*gearPantCircSegs)
+		}
+	}
+	if includeBay && a.Bay != nil && !a.Bay.Bounds.IsEmpty() {
+		verts += 8
+		faces += 12
+	}
+	return verts, faces
+}
+
+func newPreallocMesh(verts, faces int) *coremesh.PanelMesh {
+	return &coremesh.PanelMesh{
+		Vertices:    make([]math3d.Vec3, 0, verts),
+		Faces:       make([][4]uint32, 0, faces),
+		FaceIsTri:   make([]bool, 0, faces),
+		Normals:     make([]math3d.Vec3, 0, faces),
+		Areas:       make([]float64, 0, faces),
+		ComponentID: make([]uint32, 0, faces),
+		SurfaceID:   make([]uint32, 0, faces),
+	}
+}
+
 // BuildGearMesh constructs a watertight 2-manifold 3D triangle PanelMesh for all
 // struts, telescoping oleo pistons, bogie beams, tires, wheel hubs, streamlined
 // wheel-pant fairings, skids, and optional wheel-bay envelopes at deployFrac in [0, 1].
@@ -28,26 +111,34 @@ func BuildGearMesh(cfg GearSystemConfig, deployFrac float64) (*coremesh.PanelMes
 	if compID == 0 {
 		compID = 32
 	}
-	out := &coremesh.PanelMesh{}
+	totalV, totalF := 0, 0
 	for i, a := range cfg.Assemblies {
-		part := buildSingleAssemblyMesh(compID, a, ks.Poses[i], cfg.IncludeBayBoxesInMesh)
-		appendMesh(out, part)
+		v, f := estimateAssemblyCounts(a, ks.Poses[i], cfg.IncludeBayBoxesInMesh)
+		totalV += v
+		totalF += f
+	}
+	out := newPreallocMesh(totalV, totalF)
+	for i, a := range cfg.Assemblies {
+		appendSingleAssemblyMesh(out, compID, a, ks.Poses[i], cfg.IncludeBayBoxesInMesh)
 	}
 	return out, nil
 }
 
-func buildSingleAssemblyMesh(compID uint32, a AssemblyConfig, p AssemblyPose, includeBay bool) *coremesh.PanelMesh {
-	m := &coremesh.PanelMesh{}
-
+func appendSingleAssemblyMesh(m *coremesh.PanelMesh, compID uint32, a AssemblyConfig, p AssemblyPose, includeBay bool) {
 	if a.Skid != nil {
 		buildSkidAssemblyTris(m, compID, a, p)
 	} else {
 		buildWheelAssemblyTris(m, compID, a, p)
 	}
-
 	if includeBay && a.Bay != nil && !a.Bay.Bounds.IsEmpty() {
 		appendBoxTris(m, a.Bay.Bounds.Min, a.Bay.Bounds.Max, compID, SurfBayBox)
 	}
+}
+
+func buildSingleAssemblyMesh(compID uint32, a AssemblyConfig, p AssemblyPose, includeBay bool) *coremesh.PanelMesh {
+	v, f := estimateAssemblyCounts(a, p, includeBay)
+	m := newPreallocMesh(v, f)
+	appendSingleAssemblyMesh(m, compID, a, p, includeBay)
 	return m
 }
 
@@ -197,12 +288,14 @@ func appendWheelPantTris(
 	center := wheelCenter.Add(fwdAxis.Scale(0.10 * length)).Add(upAxis.Scale(0.08 * w.TireDiameterM))
 
 	xStart := -0.44 * length
-	rings := make([][]math3d.Vec3, 0, gearPantAxialSegs-1)
 	startPole := center.Add(fwdAxis.Scale(xStart))
 	endPole := center.Add(fwdAxis.Scale(xStart + length))
 	uBasis := axleAxis.Normalized()
 	vBasis := fwdAxis.Cross(uBasis).Normalized() // uBasis x vBasis = +fwdAxis
 
+	sc := sinCosFor(gearPantCircSegs)
+	nRings := gearPantAxialSegs - 1
+	ringBase0 := uint32(len(m.Vertices))
 	for i := 1; i < gearPantAxialSegs; i++ {
 		u := float64(i) / float64(gearPantAxialSegs)
 		// NACA-like teardrop thickness envelope: max thickness around u = 0.35, tapered tail.
@@ -213,16 +306,11 @@ func appendWheelPantTris(
 		hw := 0.5 * width * shape
 		hh := 0.5 * height * shape
 		c := center.Add(fwdAxis.Scale(xStart + u*length))
-
-		ring := make([]math3d.Vec3, gearPantCircSegs)
-		dTh := 2.0 * math.Pi / float64(gearPantCircSegs)
 		for j := 0; j < gearPantCircSegs; j++ {
-			st, ct := math.Sincos(dTh * float64(j))
-			ring[j] = c.Add(uBasis.Scale(hw * ct)).Add(vBasis.Scale(hh * st))
+			m.Vertices = append(m.Vertices, c.Add(uBasis.Scale(hw*sc[j].c)).Add(vBasis.Scale(hh*sc[j].s)))
 		}
-		rings = append(rings, ring)
 	}
-	appendCappedRingsTris(m, startPole, rings, endPole, compID, surfID)
+	appendCappedRingsFromVertices(m, startPole, ringBase0, nRings, gearPantCircSegs, endPole, compID, surfID)
 }
 
 func appendOrientedCylinderTris(
@@ -251,16 +339,17 @@ func appendOrientedCylinderTris(
 	// Ensure u x v = +t! Since t x u is perpendicular to t and u: u x (t x u) = t*(u.u) - u*(u.t) = +t!
 	v := t.Cross(u).Normalized()
 
-	ring0 := make([]math3d.Vec3, nCirc)
-	ring1 := make([]math3d.Vec3, nCirc)
-	dTh := 2.0 * math.Pi / float64(nCirc)
+	sc := sinCosFor(nCirc)
+	ringBase0 := uint32(len(m.Vertices))
 	for j := 0; j < nCirc; j++ {
-		st, ct := math.Sincos(dTh * float64(j))
-		off := u.Scale(rx * ct).Add(v.Scale(ry * st))
-		ring0[j] = p0.Add(off)
-		ring1[j] = p1.Add(off)
+		off := u.Scale(rx * sc[j].c).Add(v.Scale(ry * sc[j].s))
+		m.Vertices = append(m.Vertices, p0.Add(off))
 	}
-	appendCappedRingsTris(m, p0, [][]math3d.Vec3{ring0, ring1}, p1, compID, surfID)
+	for j := 0; j < nCirc; j++ {
+		off := u.Scale(rx * sc[j].c).Add(v.Scale(ry * sc[j].s))
+		m.Vertices = append(m.Vertices, p1.Add(off))
+	}
+	appendCappedRingsFromVertices(m, p0, ringBase0, 2, nCirc, p1, compID, surfID)
 }
 
 func appendSweptTubeTris(m *coremesh.PanelMesh, centerline []math3d.Vec3, radius float64, nCirc int, compID, surfID uint32) {
@@ -293,8 +382,8 @@ func appendSweptTubeTris(m *coremesh.PanelMesh, centerline []math3d.Vec3, radius
 	u := ref.Sub(tangents[0].Scale(ref.Dot(tangents[0]))).Normalized()
 	v := tangents[0].Cross(u).Normalized() // u x v = +tangents[0]
 
-	rings := make([][]math3d.Vec3, n)
-	dTh := 2.0 * math.Pi / float64(nCirc)
+	sc := sinCosFor(nCirc)
+	ringBase0 := uint32(len(m.Vertices))
 	for i := 0; i < n; i++ {
 		if i > 0 {
 			uProj := u.Sub(tangents[i].Scale(u.Dot(tangents[i])))
@@ -303,43 +392,35 @@ func appendSweptTubeTris(m *coremesh.PanelMesh, centerline []math3d.Vec3, radius
 			}
 			v = tangents[i].Cross(u).Normalized()
 		}
-		ring := make([]math3d.Vec3, nCirc)
 		for j := 0; j < nCirc; j++ {
-			st, ct := math.Sincos(dTh * float64(j))
-			ring[j] = centerline[i].Add(u.Scale(radius * ct)).Add(v.Scale(radius * st))
+			m.Vertices = append(m.Vertices, centerline[i].Add(u.Scale(radius*sc[j].c)).Add(v.Scale(radius*sc[j].s)))
 		}
-		rings[i] = ring
 	}
-	appendCappedRingsTris(m, centerline[0], rings, centerline[n-1], compID, surfID)
+	appendCappedRingsFromVertices(m, centerline[0], ringBase0, n, nCirc, centerline[n-1], compID, surfID)
 }
 
-// appendCappedRingsTris appends a watertight genus-0 closed triangle shell across
-// rings[0..M-1] (each ordered so u x v = +axialTangent) with startPole and endPole caps.
-func appendCappedRingsTris(m *coremesh.PanelMesh, startPole math3d.Vec3, rings [][]math3d.Vec3, endPole math3d.Vec3, compID, surfID uint32) {
-	if len(rings) == 0 || len(rings[0]) < 3 {
+// appendCappedRingsFromVertices appends a watertight genus-0 closed triangle shell
+// across nRings contiguous rings of nCirc vertices already appended starting at ringBase0.
+func appendCappedRingsFromVertices(m *coremesh.PanelMesh, startPole math3d.Vec3, ringBase0 uint32, nRings, nCirc int, endPole math3d.Vec3, compID, surfID uint32) {
+	if nRings == 0 || nCirc < 3 {
 		return
-	}
-	nCirc := len(rings[0])
-	nRings := len(rings)
-	ringBase := make([]uint32, nRings)
-	for r := 0; r < nRings; r++ {
-		ringBase[r] = uint32(len(m.Vertices))
-		m.Vertices = append(m.Vertices, rings[r]...)
 	}
 	vStart := uint32(len(m.Vertices))
 	m.Vertices = append(m.Vertices, startPole)
 	vEnd := uint32(len(m.Vertices))
 	m.Vertices = append(m.Vertices, endPole)
 
+	stride := uint32(nCirc)
 	// Start cap (-tangent outward normal).
-	bFirst := ringBase[0]
+	bFirst := ringBase0
 	for j := 0; j < nCirc; j++ {
 		jn := (j + 1) % nCirc
 		addTri(m, vStart, bFirst+uint32(jn), bFirst+uint32(j), compID, surfID)
 	}
 	// Side quads decomposed into 2 outward CCW triangles.
 	for r := 0; r < nRings-1; r++ {
-		b0, b1 := ringBase[r], ringBase[r+1]
+		b0 := ringBase0 + uint32(r)*stride
+		b1 := b0 + stride
 		for j := 0; j < nCirc; j++ {
 			jn := (j + 1) % nCirc
 			v00 := b0 + uint32(j)
@@ -351,7 +432,7 @@ func appendCappedRingsTris(m *coremesh.PanelMesh, startPole math3d.Vec3, rings [
 		}
 	}
 	// End cap (+tangent outward normal).
-	bLast := ringBase[nRings-1]
+	bLast := ringBase0 + uint32(nRings-1)*stride
 	for j := 0; j < nCirc; j++ {
 		jn := (j + 1) % nCirc
 		addTri(m, vEnd, bLast+uint32(j), bLast+uint32(jn), compID, surfID)
@@ -383,30 +464,28 @@ func appendTorusTris(
 	e1 := e2.Cross(w).Normalized()
 
 	base := uint32(len(m.Vertices))
-	dPhi := 2.0 * math.Pi / float64(nMaj)
-	dTh := 2.0 * math.Pi / float64(nMin)
+	scMaj := sinCosFor(nMaj)
+	scMin := sinCosFor(nMin)
 
 	for i := 0; i < nMaj; i++ {
-		sPhi, cPhi := math.Sincos(dPhi * float64(i))
-		rHat := e2.Scale(cPhi).Add(e1.Scale(sPhi))
+		rHat := e2.Scale(scMaj[i].c).Add(e1.Scale(scMaj[i].s))
 		for j := 0; j < nMin; j++ {
-			sTh, cTh := math.Sincos(dTh * float64(j))
-			pt := center.Add(rHat.Scale(rMajor + rMinor*cTh)).Add(w.Scale(rMinor * sTh))
+			pt := center.Add(rHat.Scale(rMajor + rMinor*scMin[j].c)).Add(w.Scale(rMinor * scMin[j].s))
 			m.Vertices = append(m.Vertices, pt)
 		}
 	}
 
-	idx := func(i, j int) uint32 {
-		return base + uint32((i%nMaj)*nMin+(j%nMin))
-	}
+	uMin := uint32(nMin)
 	for i := 0; i < nMaj; i++ {
 		in := (i + 1) % nMaj
+		row0 := base + uint32(i)*uMin
+		row1 := base + uint32(in)*uMin
 		for j := 0; j < nMin; j++ {
 			jn := (j + 1) % nMin
-			v00 := idx(i, j)
-			v01 := idx(i, jn)
-			v11 := idx(in, jn)
-			v10 := idx(in, j)
+			v00 := row0 + uint32(j)
+			v01 := row0 + uint32(jn)
+			v11 := row1 + uint32(jn)
+			v10 := row1 + uint32(j)
 			addTri(m, v00, v01, v11, compID, surfID)
 			addTri(m, v00, v11, v10, compID, surfID)
 		}
@@ -451,10 +530,16 @@ func appendBoxTris(m *coremesh.PanelMesh, minPt, maxPt math3d.Vec3, compID, surf
 func addTri(m *coremesh.PanelMesh, v0, v1, v2, compID, surfID uint32) {
 	p0, p1, p2 := m.Vertices[v0], m.Vertices[v1], m.Vertices[v2]
 	c := p1.Sub(p0).Cross(p2.Sub(p0))
+	norm := c.Norm()
+	var n math3d.Vec3
+	if norm > 0 {
+		inv := 1.0 / norm
+		n = math3d.Vec3{X: c.X * inv, Y: c.Y * inv, Z: c.Z * inv}
+	}
 	m.Faces = append(m.Faces, [4]uint32{v0, v1, v2, v2})
 	m.FaceIsTri = append(m.FaceIsTri, true)
-	m.Normals = append(m.Normals, c.Normalized())
-	m.Areas = append(m.Areas, 0.5*c.Norm())
+	m.Normals = append(m.Normals, n)
+	m.Areas = append(m.Areas, 0.5*norm)
 	m.ComponentID = append(m.ComponentID, compID)
 	m.SurfaceID = append(m.SurfaceID, surfID)
 }
