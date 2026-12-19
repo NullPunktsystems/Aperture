@@ -22,8 +22,21 @@ const (
 	FuelCoalesceWindow = 600 * time.Millisecond
 )
 
+type featureFlagDelta struct {
+	key    string
+	before bool
+	after  bool
+}
+
+// BatchFeatureTarget identifies a feature key/label pair for atomic batch
+// visibility or suppression Undo/Redo operations.
+type BatchFeatureTarget struct {
+	Key   string
+	Label string
+}
+
 type b5EditPayload struct {
-	category string // "livery" | "mixer" | "hide" | "suppress" | "proposal_reject" | "board_sync"
+	category string // "livery" | "mixer" | "hide" | "suppress" | "batch_hide" | "batch_suppress" | "proposal_reject" | "board_sync"
 
 	liveryBefore *livery.LiverySpec
 	liveryAfter  *livery.LiverySpec
@@ -35,6 +48,7 @@ type b5EditPayload struct {
 	featureLabel string
 	flagBefore   bool
 	flagAfter    bool
+	batchFlags   []featureFlagDelta
 
 	proposalID     string
 	proposalBefore ProposalStatus
@@ -119,6 +133,27 @@ func (c *Controller) trimUndoStackLocked() {
 	c.undoStack = kept
 }
 
+func (c *Controller) clearRedoStackLocked() {
+	if len(c.redoStack) == 0 {
+		return
+	}
+	if c.b5 != nil {
+		st := c.b5
+		st.mu.Lock()
+		for i := range c.redoStack {
+			rev := c.redoStack[i].afterRev
+			delete(st.edits, rev)
+			delete(st.proposalAccept, rev)
+			if st.lastFuelRev == rev {
+				st.lastFuelRev = 0
+			}
+		}
+		st.mu.Unlock()
+	}
+	clear(c.redoStack)
+	c.redoStack = c.redoStack[:0]
+}
+
 func (c *Controller) pushB5EditLocked(desc string, payload *b5EditPayload) uint64 {
 	beforeRev, afterRev := c.advanceRevLocked()
 	c.undoStack = append(c.undoStack, editRecord{
@@ -133,7 +168,7 @@ func (c *Controller) pushB5EditLocked(desc string, payload *b5EditPayload) uint6
 	st.lastFuelRev = 0
 	st.mu.Unlock()
 	c.trimUndoStackLocked()
-	c.redoStack = c.redoStack[:0]
+	c.clearRedoStackLocked()
 	return afterRev
 }
 
@@ -164,7 +199,7 @@ func (c *Controller) setFuelFractionCoalesced(frac float64, now time.Time) {
 		top := &c.undoStack[len(c.undoStack)-1]
 		top.hwAfter = c.LiveHardware.Clone()
 		top.desc = fmt.Sprintf("Set fuel level %.0f%%", frac*100.0)
-		c.redoStack = c.redoStack[:0]
+		c.clearRedoStackLocked()
 		st.mu.Lock()
 		st.lastFuelAt = now
 		st.mu.Unlock()
@@ -193,7 +228,7 @@ func (c *Controller) setFuelFractionCoalesced(frac float64, now time.Time) {
 		afterRev:  afterRev,
 	})
 	c.trimUndoStackLocked()
-	c.redoStack = c.redoStack[:0]
+	c.clearRedoStackLocked()
 	c.Activity = append(c.Activity, ActivityEntry{
 		Time:    now,
 		Source:  "HW",
@@ -295,6 +330,10 @@ func (c *Controller) ToggleFeatureHiddenWithUndo(key, label string) bool {
 	if c == nil || key == "" {
 		return false
 	}
+	if label == "" {
+		label = key
+	}
+	c.mu.Lock()
 	c.workstationMu.Lock()
 	ws := c.workstationStateLocked()
 	before := ws.HiddenFeatures[key]
@@ -306,14 +345,10 @@ func (c *Controller) ToggleFeatureHiddenWithUndo(key, label string) bool {
 	}
 	c.workstationMu.Unlock()
 
-	if label == "" {
-		label = key
-	}
 	desc := fmt.Sprintf("Show %s", label)
 	if next {
 		desc = fmt.Sprintf("Hide %s", label)
 	}
-	c.mu.Lock()
 	c.pushB5EditLocked(desc, &b5EditPayload{
 		category:     "hide",
 		featureKey:   key,
@@ -328,11 +363,65 @@ func (c *Controller) ToggleFeatureHiddenWithUndo(key, label string) bool {
 	return next
 }
 
+// SetBatchFeatureHiddenWithUndo sets hidden state on all targets in a single atomic Undo/Redo step.
+func (c *Controller) SetBatchFeatureHiddenWithUndo(targets []BatchFeatureTarget, hidden bool) int {
+	if c == nil || len(targets) == 0 {
+		return 0
+	}
+	c.mu.Lock()
+	c.workstationMu.Lock()
+	ws := c.workstationStateLocked()
+	deltas := make([]featureFlagDelta, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	for _, t := range targets {
+		if t.Key == "" {
+			continue
+		}
+		if _, dup := seen[t.Key]; dup {
+			continue
+		}
+		seen[t.Key] = struct{}{}
+		before := ws.HiddenFeatures[t.Key]
+		if before == hidden {
+			continue
+		}
+		if hidden {
+			ws.HiddenFeatures[t.Key] = true
+		} else {
+			delete(ws.HiddenFeatures, t.Key)
+		}
+		deltas = append(deltas, featureFlagDelta{key: t.Key, before: before, after: hidden})
+	}
+	c.workstationMu.Unlock()
+
+	if len(deltas) == 0 {
+		c.mu.Unlock()
+		return 0
+	}
+	verb := "Show"
+	if hidden {
+		verb = "Hide"
+	}
+	c.pushB5EditLocked(fmt.Sprintf("%s %d item(s)", verb, len(deltas)), &b5EditPayload{
+		category:   "batch_hide",
+		batchFlags: deltas,
+	})
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	return len(deltas)
+}
+
 // ToggleFeatureSuppressedWithUndo flips parametric suppression with full Undo/Redo support (#71).
 func (c *Controller) ToggleFeatureSuppressedWithUndo(key, label string) bool {
 	if c == nil || key == "" {
 		return false
 	}
+	if label == "" {
+		label = key
+	}
+	c.mu.Lock()
 	c.workstationMu.Lock()
 	ws := c.workstationStateLocked()
 	before := ws.SuppressedFeatures[key]
@@ -344,14 +433,10 @@ func (c *Controller) ToggleFeatureSuppressedWithUndo(key, label string) bool {
 	}
 	c.workstationMu.Unlock()
 
-	if label == "" {
-		label = key
-	}
 	desc := fmt.Sprintf("Unsuppress %s", label)
 	if next {
 		desc = fmt.Sprintf("Suppress %s", label)
 	}
-	c.mu.Lock()
 	c.pushB5EditLocked(desc, &b5EditPayload{
 		category:     "suppress",
 		featureKey:   key,
@@ -365,6 +450,57 @@ func (c *Controller) ToggleFeatureSuppressedWithUndo(key, label string) bool {
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 	return next
+}
+
+// SetBatchFeatureSuppressedWithUndo sets suppression on all targets in a single atomic Undo/Redo step.
+func (c *Controller) SetBatchFeatureSuppressedWithUndo(targets []BatchFeatureTarget, suppressed bool) int {
+	if c == nil || len(targets) == 0 {
+		return 0
+	}
+	c.mu.Lock()
+	c.workstationMu.Lock()
+	ws := c.workstationStateLocked()
+	deltas := make([]featureFlagDelta, 0, len(targets))
+	seen := make(map[string]struct{}, len(targets))
+	for _, t := range targets {
+		if t.Key == "" {
+			continue
+		}
+		if _, dup := seen[t.Key]; dup {
+			continue
+		}
+		seen[t.Key] = struct{}{}
+		before := ws.SuppressedFeatures[t.Key]
+		if before == suppressed {
+			continue
+		}
+		if suppressed {
+			ws.SuppressedFeatures[t.Key] = true
+		} else {
+			delete(ws.SuppressedFeatures, t.Key)
+		}
+		deltas = append(deltas, featureFlagDelta{key: t.Key, before: before, after: suppressed})
+	}
+	c.workstationMu.Unlock()
+
+	if len(deltas) == 0 {
+		c.mu.Unlock()
+		return 0
+	}
+	verb := "Unsuppress"
+	if suppressed {
+		verb = "Suppress"
+	}
+	c.pushB5EditLocked(fmt.Sprintf("%s %d item(s)", verb, len(deltas)), &b5EditPayload{
+		category:   "batch_suppress",
+		batchFlags: deltas,
+	})
+	c.mu.Unlock()
+
+	c.RebuildScene()
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
+	return len(deltas)
 }
 
 // DecideProposalWithUndo accepts or rejects a pending AI/MCP proposal with full Undo/Redo support (#71).
@@ -531,6 +667,41 @@ func (c *Controller) applyB5Payload(p *b5EditPayload, isUndo bool) {
 		c.RebuildScene()
 		c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 		c.ScheduleBackgroundRefresh(120 * time.Millisecond)
+	case "batch_hide":
+		c.workstationMu.Lock()
+		ws := c.workstationStateLocked()
+		for _, d := range p.batchFlags {
+			val := d.after
+			if isUndo {
+				val = d.before
+			}
+			if val {
+				ws.HiddenFeatures[d.key] = true
+			} else {
+				delete(ws.HiddenFeatures, d.key)
+			}
+		}
+		c.workstationMu.Unlock()
+		c.RebuildScene()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	case "batch_suppress":
+		c.workstationMu.Lock()
+		ws := c.workstationStateLocked()
+		for _, d := range p.batchFlags {
+			val := d.after
+			if isUndo {
+				val = d.before
+			}
+			if val {
+				ws.SuppressedFeatures[d.key] = true
+			} else {
+				delete(ws.SuppressedFeatures, d.key)
+			}
+		}
+		c.workstationMu.Unlock()
+		c.RebuildScene()
+		c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
+		c.ScheduleBackgroundRefresh(120 * time.Millisecond)
 	case "proposal_reject":
 		status := p.proposalAfter
 		if isUndo {
@@ -579,40 +750,27 @@ func (c *Controller) UndoAny() error {
 	if c == nil {
 		return errors.New("app: nil controller")
 	}
-	c.mu.Lock()
-	n := len(c.undoStack)
-	if n == 0 {
-		c.mu.Unlock()
-		return errors.New("app: nothing to undo")
+	popped, isB5, err := c.undoInternal(true)
+	if err != nil {
+		return err
 	}
-	top := c.undoStack[n-1]
-	if top.kind == editKindB5 {
-		c.undoStack = c.undoStack[:n-1]
-		c.redoStack = append(c.redoStack, top)
-		c.currentRev = top.beforeRev
-		c.mu.Unlock()
+	if isB5 {
 		st := c.ensureB5State()
 		st.mu.RLock()
-		payload := st.edits[top.afterRev]
+		payload := st.edits[popped.afterRev]
 		st.mu.RUnlock()
 		c.applyB5Payload(payload, true)
 		return nil
 	}
-	c.mu.Unlock()
-
-	if err := c.Undo(); err != nil {
-		return err
-	}
-
 	// Sync FuelFraction for hardware edits and proposal status for accepted proposals.
-	if top.kind == editKindHardware && top.hwBefore != nil {
+	if popped.kind == editKindHardware && popped.hwBefore != nil {
 		c.mu.Lock()
-		c.FuelFraction = top.hwBefore.FuelFraction
+		c.FuelFraction = popped.hwBefore.FuelFraction
 		c.mu.Unlock()
 	}
 	st := c.ensureB5State()
 	st.mu.RLock()
-	propID := st.proposalAccept[top.afterRev]
+	propID := st.proposalAccept[popped.afterRev]
 	st.mu.RUnlock()
 	if propID != "" {
 		c.mu.Lock()
@@ -633,40 +791,26 @@ func (c *Controller) RedoAny() error {
 	if c == nil {
 		return errors.New("app: nil controller")
 	}
-	c.mu.Lock()
-	n := len(c.redoStack)
-	if n == 0 {
-		c.mu.Unlock()
-		return errors.New("app: nothing to redo")
+	popped, isB5, err := c.redoInternal(true)
+	if err != nil {
+		return err
 	}
-	top := c.redoStack[n-1]
-	if top.kind == editKindB5 {
-		c.redoStack = c.redoStack[:n-1]
-		c.undoStack = append(c.undoStack, top)
-		c.trimUndoStackLocked()
-		c.currentRev = top.afterRev
-		c.mu.Unlock()
+	if isB5 {
 		st := c.ensureB5State()
 		st.mu.RLock()
-		payload := st.edits[top.afterRev]
+		payload := st.edits[popped.afterRev]
 		st.mu.RUnlock()
 		c.applyB5Payload(payload, false)
 		return nil
 	}
-	c.mu.Unlock()
-
-	if err := c.Redo(); err != nil {
-		return err
-	}
-
-	if top.kind == editKindHardware && top.hwAfter != nil {
+	if popped.kind == editKindHardware && popped.hwAfter != nil {
 		c.mu.Lock()
-		c.FuelFraction = top.hwAfter.FuelFraction
+		c.FuelFraction = popped.hwAfter.FuelFraction
 		c.mu.Unlock()
 	}
 	st := c.ensureB5State()
 	st.mu.RLock()
-	propID := st.proposalAccept[top.afterRev]
+	propID := st.proposalAccept[popped.afterRev]
 	st.mu.RUnlock()
 	if propID != "" {
 		c.mu.Lock()

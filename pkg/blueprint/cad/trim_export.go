@@ -11,6 +11,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/cadexport"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 // BuildTrimmedCADAssembly builds a watertight CAD assembly where buried wing
@@ -50,17 +51,30 @@ func BuildTrimmedCADAssembly(m *model.AircraftModel, opts STEPPMIOptions) cadexp
 		return asm
 	}
 
-	// Replace wing part triangles with fuselage-trimmed watertight shells.
+	// Replace wing part triangles with fuselage-trimmed watertight shells and
+	// clear stale untrimmed NURBS patches so STEPModeNURBSPatches never emits
+	// untrimmed root geometry penetrating the fuselage.
+	replacePartWithShell := func(p *cadexport.AssemblyPart, sh *mesh.PanelMesh) {
+		if tris := panelMeshToMMTriangles(sh); len(tris) > 0 {
+			p.Triangles = tris
+			p.HasNURBS = false
+			p.NURBSSurfaces = nil
+			p.ControlNet = [2][4]math3d.Vec3{}
+		}
+	}
 	for pi := range asm.Parts {
 		p := &asm.Parts[pi]
 		for baseID, shells := range trimmedByWingID {
 			if p.ID == baseID && len(shells) >= 1 {
-				if tris := panelMeshToMMTriangles(shells[0]); len(tris) > 0 {
-					p.Triangles = tris
-				}
+				replacePartWithShell(p, shells[0])
 			} else if p.ID == baseID+"_port" && len(shells) >= 2 {
-				if tris := panelMeshToMMTriangles(shells[1]); len(tris) > 0 {
-					p.Triangles = tris
+				replacePartWithShell(p, shells[1])
+			} else if strings.HasPrefix(p.ID, baseID+"_fin_") {
+				for fi, sh := range shells {
+					if p.ID == fmt.Sprintf("%s_fin_%d", baseID, fi+1) {
+						replacePartWithShell(p, sh)
+						break
+					}
 				}
 			}
 		}

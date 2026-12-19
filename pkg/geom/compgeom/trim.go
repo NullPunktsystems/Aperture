@@ -6,6 +6,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/geom/nurbs"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
@@ -112,12 +113,11 @@ func TrimWingAgainstFuselages(m *model.AircraftModel, ew *component.EvaluatedWin
 		return res
 	}
 
-	// Bisect within [s0, s1] to locate the exact fuselage exit boundary.
+	// Bisect within [s0, s1] to locate the exact fuselage exit boundary with 0 per-iter allocs.
 	lo, hi := 0.0, 1.0
 	for iter := 0; iter < 14; iter++ {
 		mid := 0.5 * (lo + hi)
-		ringMid := lerpRing3D(s0.Ring3D, s1.Ring3D, mid)
-		if stationIsBuried(ringMid, solids) {
+		if stationIsBuriedLerped(s0.Ring3D, s1.Ring3D, mid, solids) {
 			lo = mid
 		} else {
 			hi = mid
@@ -147,6 +147,10 @@ func TrimWingAgainstFuselages(m *model.AircraftModel, ew *component.EvaluatedWin
 
 	trimmedEW := *ew
 	trimmedEW.Stations = trimmedStations
+	// Clear stale untrimmed NURBS/BRep surfaces so callers never read buried root geometry.
+	trimmedEW.SurfaceR = nil
+	trimmedEW.SurfaceL = nil
+	trimmedEW.BRep = nurbs.BRepSolid{}
 	trimmedEW.Metrics = recomputeTrimmedWingMetrics(ew.Spec, trimmedStations)
 
 	origSpan := wingArcSpan(ew.Stations)
@@ -190,19 +194,55 @@ func TrimAircraftOML(m *model.AircraftModel, opts Options) ([]TrimResult, *CompG
 }
 
 func stationIsBuried(ring []math3d.Vec3, solids []*bodySolid) bool {
-	if len(ring) == 0 {
+	n := len(ring)
+	if n == 0 {
 		return false
 	}
+	threshold := (n + 1) / 2
 	inside := 0
-	for _, pt := range ring {
+	for i, pt := range ring {
 		for _, s := range solids {
 			if s.containsPoint(pt) {
 				inside++
+				if inside >= threshold {
+					return true
+				}
 				break
 			}
 		}
+		if inside+(n-1-i) < threshold {
+			return false
+		}
 	}
-	return float64(inside)/float64(len(ring)) >= 0.5
+	return inside >= threshold
+}
+
+func stationIsBuriedLerped(a, b []math3d.Vec3, t float64, solids []*bodySolid) bool {
+	n := len(a)
+	if len(b) < n {
+		n = len(b)
+	}
+	if n == 0 {
+		return false
+	}
+	threshold := (n + 1) / 2
+	inside := 0
+	for i := 0; i < n; i++ {
+		pt := a[i].Lerp(b[i], t)
+		for _, s := range solids {
+			if s.containsPoint(pt) {
+				inside++
+				if inside >= threshold {
+					return true
+				}
+				break
+			}
+		}
+		if inside+(n-1-i) < threshold {
+			return false
+		}
+	}
+	return inside >= threshold
 }
 
 func lerpRing3D(a, b []math3d.Vec3, t float64) []math3d.Vec3 {
@@ -240,12 +280,22 @@ func wingArcSpan(stations []component.WingStation3D) float64 {
 }
 
 func recomputeTrimmedWingMetrics(spec model.WingSpec, stations []component.WingStation3D) component.WingMetrics {
-	var area, wet float64
+	var area, wet, halfSpan, macNum float64
+	var macLENum math3d.Vec3
 	for i := 1; i < len(stations); i++ {
 		s0, s1 := stations[i-1], stations[i]
 		ds := math.Hypot(s1.LE.Y-s0.LE.Y, s1.LE.Z-s0.LE.Z)
+		halfSpan += ds
 		bayArea := 0.5 * (s0.Chord + s1.Chord) * ds
 		area += bayArea
+		cSum := s0.Chord + s1.Chord
+		if bayArea > 1e-12 && cSum > 1e-12 {
+			bayMAC := (2.0 / 3.0) * (cSum - (s0.Chord*s1.Chord)/cSum)
+			frac := (s0.Chord + 2.0*s1.Chord) / (3.0 * cSum)
+			bayLE := s0.LE.Lerp(s1.LE, frac)
+			macNum += bayMAC * bayArea
+			macLENum = macLENum.Add(bayLE.Scale(bayArea))
+		}
 		// Approximate wetted area from airfoil perimeter * span.
 		p0 := ringPerimeter3D(s0.Ring3D)
 		p1 := ringPerimeter3D(s1.Ring3D)
@@ -261,16 +311,27 @@ func recomputeTrimmedWingMetrics(spec model.WingSpec, stations []component.WingS
 	} else if spec.Symmetric {
 		mult = 2.0
 	}
-	span := wingArcSpan(stations) * mult
+	span := halfSpan * mult
 	planform := area * mult
 	ar := 0.0
 	if planform > 1e-9 {
 		ar = (span * span) / planform
 	}
+	var mac float64
+	var macLE math3d.Vec3
+	if area > 1e-12 {
+		mac = macNum / area
+		macLE = macLENum.Scale(1.0 / area)
+		if spec.Symmetric {
+			macLE.Y = 0
+		}
+	}
 	return component.WingMetrics{
 		PlanformArea: planform,
 		Span:         span,
 		AspectRatio:  ar,
+		MAC:          mac,
+		MACLE:        macLE,
 		WetArea:      wet * mult,
 	}
 }
