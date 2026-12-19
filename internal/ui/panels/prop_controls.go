@@ -562,8 +562,11 @@ func ReorderPropulsionUnit(ctrl *app.Controller, fromIdx, toIdx int) bool {
 			next := append([]model.PropulsionSpec(nil), prev...)
 			item := next[fromIdx]
 			next = append(next[:fromIdx], next[fromIdx+1:]...)
-			rear := append([]model.PropulsionSpec{item}, next[toIdx:]...)
-			m.Propulsion = append(next[:toIdx], rear...)
+			reordered := make([]model.PropulsionSpec, 0, len(prev))
+			reordered = append(reordered, next[:toIdx]...)
+			reordered = append(reordered, item)
+			reordered = append(reordered, next[toIdx:]...)
+			m.Propulsion = reordered
 			return nil
 		},
 		UndoFn: func(m *model.AircraftModel) error {

@@ -646,6 +646,9 @@ func intentFiniteOr(v, fallback float64) float64 {
 
 func clampFinite(v, lo, hi, fallback float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
+		if math.IsNaN(fallback) || math.IsInf(fallback, 0) {
+			return lo
+		}
 		v = fallback
 	}
 	if v < lo {

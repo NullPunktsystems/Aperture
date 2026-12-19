@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -100,21 +101,22 @@ func rejectTraversalPath(p string) error {
 }
 
 func sha256FileHex(path string) (string, error) {
-	info, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return "", fmt.Errorf("refusing symlink %q", path)
+		}
 		return "", err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("refusing symlink %q", path)
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
 	}
 	if !info.Mode().IsRegular() {
 		return "", fmt.Errorf("path %q is not a regular file", path)
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
@@ -293,7 +295,10 @@ func SignDesignBundle(stepPath, tdpPath string, priv ed25519.PrivateKey, opts Si
 	if signedAt.IsZero() {
 		signedAt = time.Now().UTC()
 	}
-	pub := priv.Public().(ed25519.PublicKey)
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok || len(pub) != ed25519.PublicKeySize {
+		return DesignSignOffEnvelope{}, errors.New("invalid ed25519 private key: unexpected public key type")
+	}
 	env := DesignSignOffEnvelope{
 		Schema:       DesignSignOffSchema,
 		ProjectID:    strings.TrimSpace(opts.ProjectID),

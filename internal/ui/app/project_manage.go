@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
@@ -261,15 +262,22 @@ func DuplicateLocalProject(projectsDir, srcPath string) (string, error) {
 		return "", errors.New("could not allocate unique duplicate filename")
 	}
 
-	srcFi, err := os.Lstat(absSrc)
+	in, err := os.OpenFile(absSrc, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return "", fmt.Errorf("stat source project: %w", err)
-	}
-	in, err := os.Open(absSrc)
-	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return "", fmt.Errorf("refusing to duplicate symlink %q", absSrc)
+		}
 		return "", fmt.Errorf("open source project: %w", err)
 	}
 	defer in.Close()
+
+	srcFi, err := in.Stat()
+	if err != nil {
+		return "", fmt.Errorf("stat source project: %w", err)
+	}
+	if !srcFi.Mode().IsRegular() {
+		return "", fmt.Errorf("source project %q is not a regular file", absSrc)
+	}
 
 	tmp, err := os.CreateTemp(absDir, ".dup-*.aperture.tmp")
 	if err != nil {

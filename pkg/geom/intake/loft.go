@@ -12,6 +12,40 @@ const (
 	intakeAxialSegs = 18
 )
 
+var (
+	unitCircle28 [28][2]float64 // [][0]=sin, [1]=cos
+	unitCircle64 [64][2]float64
+	unitCircle96 [96][2]float64
+)
+
+func init() {
+	for j := range unitCircle28 {
+		s, c := math.Sincos((2.0 * math.Pi / 28.0) * float64(j))
+		unitCircle28[j] = [2]float64{s, c}
+	}
+	for j := range unitCircle64 {
+		s, c := math.Sincos((2.0 * math.Pi / 64.0) * float64(j))
+		unitCircle64[j] = [2]float64{s, c}
+	}
+	for j := range unitCircle96 {
+		s, c := math.Sincos((2.0 * math.Pi / 96.0) * float64(j))
+		unitCircle96[j] = [2]float64{s, c}
+	}
+}
+
+func unitCircleTable(n int) [][2]float64 {
+	switch n {
+	case 28:
+		return unitCircle28[:]
+	case 64:
+		return unitCircle64[:]
+	case 96:
+		return unitCircle96[:]
+	default:
+		return nil
+	}
+}
+
 // EvaluateIntake constructs the 3D internal flowpath and external cowl/ramp lofts
 // and computes capture/throat/exit areas, hydraulic diameter, aspect ratio, and wetted areas.
 func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
@@ -71,7 +105,8 @@ func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
 	}
 
 	// Sample exact initial capture ring to compute true polygon capture area & perimeter.
-	capRing := sampleAlignedSuperellipseRing(spec.OriginCAD, 0.5*wCap, 0.5*hCap, baseExp0, topExp0, botExp0, spec.Kind == SideMountedIntake, 64)
+	var capRingBuf [64]math3d.Vec3
+	capRing := sampleDBlendSuperellipseRingInto(capRingBuf[:], spec.OriginCAD, 0.5*wCap, 0.5*hCap, baseExp0, topExp0, botExp0, spec.Kind == SideMountedIntake, 1.0)
 	capArea, capPerim := ringAreaAndPerimeterYZ(capRing)
 	hydDiam := 4.0 * capArea / math.Max(capPerim, 1e-6)
 
@@ -84,8 +119,11 @@ func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
 	exitArea := math.Pi * rExit * rExit
 	throatArea := capArea * throatRatio
 
+	innerSlab := make([]math3d.Vec3, intakeAxialSegs*intakeCircSegs)
+	outerSlab := make([]math3d.Vec3, intakeAxialSegs*intakeCircSegs)
 	innerRings := make([][]math3d.Vec3, intakeAxialSegs)
 	outerRings := make([][]math3d.Vec3, intakeAxialSegs)
+	tScale := math.Sqrt(throatRatio)
 
 	curvExp := spec.RampCurvatureExp
 	if curvExp <= 0 {
@@ -135,13 +173,11 @@ func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
 			var scale float64
 			if u <= 0.22 {
 				ut := u / 0.22
-				tScale := math.Sqrt(throatRatio)
 				scale = 1.0 - (1.0-tScale)*math.Sin(0.5*math.Pi*ut)
 				hw = 0.5 * wCap * scale
 				hh = 0.5 * hCap * scale
 			} else {
 				ud := smoothStep3((u - 0.22) / 0.78)
-				tScale := math.Sqrt(throatRatio)
 				hw = (1.0-ud)*(0.5*wCap*tScale) + ud*rExit
 				hh = (1.0-ud)*(0.5*hCap*tScale) + ud*rExit
 			}
@@ -153,12 +189,13 @@ func EvaluateIntake(spec IntakeSpec) (*EvaluatedIntake, error) {
 		isD := spec.Kind == SideMountedIntake && u < 0.85
 
 		center := math3d.Vec3{X: x, Y: cy, Z: cz}
-		innerRings[i] = sampleDBlendSuperellipseRing(center, hw, hh, bExp, tExp, lExp, isD, 1.0-blend, intakeCircSegs)
+		off := i * intakeCircSegs
+		innerRings[i] = sampleDBlendSuperellipseRingInto(innerSlab[off:off+intakeCircSegs:off+intakeCircSegs], center, hw, hh, bExp, tExp, lExp, isD, 1.0-blend)
 
 		// External cowl thickness tapers gently toward aft nacelle splice with slight middle crown.
 		crown := 1.0 + 0.18*math.Sin(math.Pi*u)
 		wThick := wall * crown
-		outerRings[i] = sampleDBlendSuperellipseRing(center, hw+wThick, hh+wThick, math.Max(2.0, 0.9*bExp), math.Max(2.0, 0.9*tExp), math.Max(2.0, 0.9*lExp), isD, 1.0-blend, intakeCircSegs)
+		outerRings[i] = sampleDBlendSuperellipseRingInto(outerSlab[off:off+intakeCircSegs:off+intakeCircSegs], center, hw+wThick, hh+wThick, math.Max(2.0, 0.9*bExp), math.Max(2.0, 0.9*tExp), math.Max(2.0, 0.9*lExp), isD, 1.0-blend)
 	}
 
 	shellSingle := buildAnnularShellTris(innerRings, outerRings, lipR, compID, SurfIntakeShell)
@@ -213,6 +250,9 @@ func signedPow(v, p float64) float64 {
 	if v == 0 {
 		return 0
 	}
+	if p == 1.0 {
+		return v
+	}
 	m := math.Pow(math.Abs(v), p)
 	if v < 0 {
 		return -m
@@ -227,32 +267,67 @@ func sampleAlignedSuperellipseRing(center math3d.Vec3, hw, hh, baseExp, topExp, 
 // sampleDBlendSuperellipseRing samples nCirc points around (center.Y, center.Z) in right-handed
 // (+Y, +Z, +X) orientation: u = +Y, v = +Z so u x v = +X (+axial tangent!).
 func sampleDBlendSuperellipseRing(center math3d.Vec3, hw, hh, baseExp, topExp, botExp float64, flatInboardD bool, dWeight float64, nCirc int) []math3d.Vec3 {
-	ring := make([]math3d.Vec3, nCirc)
+	return sampleDBlendSuperellipseRingInto(make([]math3d.Vec3, nCirc), center, hw, hh, baseExp, topExp, botExp, flatInboardD, dWeight)
+}
+
+func sampleDBlendSuperellipseRingInto(ring []math3d.Vec3, center math3d.Vec3, hw, hh, baseExp, topExp, botExp float64, flatInboardD bool, dWeight float64) []math3d.Vec3 {
+	nCirc := len(ring)
+	tbl := unitCircleTable(nCirc)
 	dTh := 2.0 * math.Pi / float64(nCirc)
 	isStarboard := center.Y >= 0
+	topE := baseExp
+	if topExp > 0 {
+		topE = topExp
+	}
+	if topE <= 0 {
+		topE = 2.0
+	}
+	botE := baseExp
+	if botExp > 0 {
+		botE = botExp
+	}
+	if botE <= 0 {
+		botE = 2.0
+	}
+	pTop := 2.0 / topE
+	pBot := 2.0 / botE
+	applyFlat := flatInboardD && dWeight > 0
+	const flatExp = 2.0 / 6.5
+
+	if !applyFlat && pTop == 1.0 && pBot == 1.0 && tbl != nil {
+		for j := 0; j < nCirc; j++ {
+			st, ct := tbl[j][0], tbl[j][1]
+			ring[j] = math3d.Vec3{X: center.X, Y: center.Y + hw*ct, Z: center.Z + hh*st}
+		}
+		return ring
+	}
+
 	for j := 0; j < nCirc; j++ {
-		st, ct := math.Sincos(dTh * float64(j))
-		exp := baseExp
-		if st >= 0 && topExp > 0 {
-			exp = topExp
-		} else if st < 0 && botExp > 0 {
-			exp = botExp
+		var st, ct float64
+		if tbl != nil {
+			st, ct = tbl[j][0], tbl[j][1]
+		} else {
+			st, ct = math.Sincos(dTh * float64(j))
 		}
-		if exp <= 0 {
-			exp = 2.0
+		p := pBot
+		if st >= 0 {
+			p = pTop
 		}
-		p := 2.0 / exp
-		dy := hw * signedPow(ct, p)
-		dz := hh * signedPow(st, p)
+		var dy, dz float64
+		if p == 1.0 {
+			dy = hw * ct
+			dz = hh * st
+		} else {
+			dy = hw * signedPow(ct, p)
+			dz = hh * signedPow(st, p)
+		}
 
 		// D-section cheek splitter flattening on the inboard face toward fuselage skin.
-		if flatInboardD && dWeight > 0 {
+		if applyFlat {
 			if isStarboard && dy < 0 {
-				flatExp := 2.0 / 6.5
 				dyFlat := -0.62 * hw * math.Pow(math.Abs(ct), flatExp)
 				dy = (1.0-dWeight)*dy + dWeight*dyFlat
 			} else if !isStarboard && dy > 0 {
-				flatExp := 2.0 / 6.5
 				dyFlat := 0.62 * hw * math.Pow(math.Abs(ct), flatExp)
 				dy = (1.0-dWeight)*dy + dWeight*dyFlat
 			}
@@ -312,6 +387,18 @@ func ringTangent(rings [][]math3d.Vec3, idx int) math3d.Vec3 {
 	return math3d.Vec3{X: 1, Y: 0, Z: 0}
 }
 
+func allocPanelMesh(nVerts, nTris int) *coremesh.PanelMesh {
+	return &coremesh.PanelMesh{
+		Vertices:    make([]math3d.Vec3, 0, nVerts),
+		Faces:       make([][4]uint32, 0, nTris),
+		FaceIsTri:   make([]bool, 0, nTris),
+		Normals:     make([]math3d.Vec3, 0, nTris),
+		Areas:       make([]float64, 0, nTris),
+		ComponentID: make([]uint32, 0, nTris),
+		SurfaceID:   make([]uint32, 0, nTris),
+	}
+}
+
 // buildAnnularShellTris stitches outerRings[0..M-1] and innerRings[0..M-1] across
 // rounded forward highlight lip and aft rim rings into a single watertight genus-1
 // 2-manifold triangle mesh (IsWatertight() == true, EnclosedVolume > 0).
@@ -324,45 +411,47 @@ func buildAnnularShellTris(innerRings, outerRings [][]math3d.Vec3, lipProtrudeM 
 	tFwd := ringTangent(outerRings, 0)
 	tAft := ringTangent(outerRings, mCount-1)
 
-	// Build semicircular forward highlight lip ring & aft rim mid-ring to prevent zero-volume coplanar folds.
-	fwdLip := make([]math3d.Vec3, nCirc)
-	aftRim := make([]math3d.Vec3, nCirc)
 	protrudeFwd := math.Max(0.002, 0.45*lipProtrudeM)
 	protrudeAft := 0.0015
-	for j := 0; j < nCirc; j++ {
-		fwdLip[j] = innerRings[0][j].Lerp(outerRings[0][j], 0.5).Add(tFwd.Scale(-protrudeFwd))
-		aftRim[j] = outerRings[mCount-1][j].Lerp(innerRings[mCount-1][j], 0.5).Add(tAft.Scale(protrudeAft))
-	}
+	fwdOff := tFwd.Scale(-protrudeFwd)
+	aftOff := tAft.Scale(protrudeAft)
 
-	loop := make([][]math3d.Vec3, 0, 2*mCount+2)
+	kTotal := 2*mCount + 2
+	nVerts := kTotal * nCirc
+	nTris := kTotal * nCirc * 2
+	pm := allocPanelMesh(nVerts, nTris)
+
 	for i := 0; i < mCount; i++ {
-		loop = append(loop, outerRings[i])
+		pm.Vertices = append(pm.Vertices, outerRings[i]...)
 	}
-	loop = append(loop, aftRim)
+	outLast, inLast := outerRings[mCount-1], innerRings[mCount-1]
+	for j := 0; j < nCirc; j++ {
+		pm.Vertices = append(pm.Vertices, outLast[j].Lerp(inLast[j], 0.5).Add(aftOff))
+	}
 	for i := mCount - 1; i >= 0; i-- {
-		loop = append(loop, innerRings[i])
+		pm.Vertices = append(pm.Vertices, innerRings[i]...)
 	}
-	loop = append(loop, fwdLip)
-
-	kTotal := len(loop)
-	pm := &coremesh.PanelMesh{
-		Vertices: make([]math3d.Vec3, 0, kTotal*nCirc),
-	}
-	for _, ring := range loop {
-		pm.Vertices = append(pm.Vertices, ring...)
+	inFirst, outFirst := innerRings[0], outerRings[0]
+	for j := 0; j < nCirc; j++ {
+		pm.Vertices = append(pm.Vertices, inFirst[j].Lerp(outFirst[j], 0.5).Add(fwdOff))
 	}
 
-	idx := func(k, j int) uint32 {
-		return uint32((k%kTotal)*nCirc + (j % nCirc))
-	}
 	for k := 0; k < kTotal; k++ {
-		kn := (k + 1) % kTotal
+		kn := k + 1
+		if kn == kTotal {
+			kn = 0
+		}
+		b0 := uint32(k * nCirc)
+		b1 := uint32(kn * nCirc)
 		for j := 0; j < nCirc; j++ {
-			jn := (j + 1) % nCirc
-			v00 := idx(k, j)
-			v01 := idx(k, jn)
-			v11 := idx(kn, jn)
-			v10 := idx(kn, j)
+			jn := j + 1
+			if jn == nCirc {
+				jn = 0
+			}
+			v00 := b0 + uint32(j)
+			v01 := b0 + uint32(jn)
+			v11 := b1 + uint32(jn)
+			v10 := b1 + uint32(j)
 			addPanelTri(pm, v00, v01, v11, compID, surfID)
 			addPanelTri(pm, v00, v11, v10, compID, surfID)
 		}
@@ -378,9 +467,9 @@ func buildCappedLoftTris(rings [][]math3d.Vec3, compID, surfID uint32) *coremesh
 		return &coremesh.PanelMesh{}
 	}
 	nCirc := len(rings[0])
-	pm := &coremesh.PanelMesh{
-		Vertices: make([]math3d.Vec3, 0, nRings*nCirc+2),
-	}
+	nVerts := nRings*nCirc + 2
+	nTris := (nRings-1)*nCirc*2 + 2*nCirc
+	pm := allocPanelMesh(nVerts, nTris)
 	for _, r := range rings {
 		pm.Vertices = append(pm.Vertices, r...)
 	}
@@ -390,14 +479,20 @@ func buildCappedLoftTris(rings [][]math3d.Vec3, compID, surfID uint32) *coremesh
 	pm.Vertices = append(pm.Vertices, ringCentroid3D(rings[nRings-1]))
 
 	for j := 0; j < nCirc; j++ {
-		jn := (j + 1) % nCirc
+		jn := j + 1
+		if jn == nCirc {
+			jn = 0
+		}
 		addPanelTri(pm, vStart, uint32(jn), uint32(j), compID, surfID)
 	}
 	for r := 0; r < nRings-1; r++ {
 		b0 := uint32(r * nCirc)
 		b1 := uint32((r + 1) * nCirc)
 		for j := 0; j < nCirc; j++ {
-			jn := (j + 1) % nCirc
+			jn := j + 1
+			if jn == nCirc {
+				jn = 0
+			}
 			v00 := b0 + uint32(j)
 			v01 := b0 + uint32(jn)
 			v11 := b1 + uint32(jn)
@@ -408,7 +503,10 @@ func buildCappedLoftTris(rings [][]math3d.Vec3, compID, surfID uint32) *coremesh
 	}
 	bLast := uint32((nRings - 1) * nCirc)
 	for j := 0; j < nCirc; j++ {
-		jn := (j + 1) % nCirc
+		jn := j + 1
+		if jn == nCirc {
+			jn = 0
+		}
 		addPanelTri(pm, vEnd, bLast+uint32(j), bLast+uint32(jn), compID, surfID)
 	}
 	ensurePositiveVolume(pm)
@@ -422,12 +520,17 @@ func computeSideWallArea(rings [][]math3d.Vec3) float64 {
 	nCirc := len(rings[0])
 	var area float64
 	for r := 0; r < len(rings)-1; r++ {
+		r0, r1 := rings[r], rings[r+1]
 		for j := 0; j < nCirc; j++ {
-			jn := (j + 1) % nCirc
-			p00, p01 := rings[r][j], rings[r][jn]
-			p11, p10 := rings[r+1][jn], rings[r+1][j]
-			area += 0.5 * p01.Sub(p00).Cross(p11.Sub(p00)).Norm()
-			area += 0.5 * p11.Sub(p00).Cross(p10.Sub(p00)).Norm()
+			jn := j + 1
+			if jn == nCirc {
+				jn = 0
+			}
+			p00, p01 := r0[j], r0[jn]
+			p11, p10 := r1[jn], r1[j]
+			e11 := p11.Sub(p00)
+			area += 0.5 * p01.Sub(p00).Cross(e11).Norm()
+			area += 0.5 * e11.Cross(p10.Sub(p00)).Norm()
 		}
 	}
 	return area
@@ -436,10 +539,16 @@ func computeSideWallArea(rings [][]math3d.Vec3) float64 {
 func addPanelTri(m *coremesh.PanelMesh, v0, v1, v2, compID, surfID uint32) {
 	p0, p1, p2 := m.Vertices[v0], m.Vertices[v1], m.Vertices[v2]
 	c := p1.Sub(p0).Cross(p2.Sub(p0))
+	cNorm := c.Norm()
+	var n math3d.Vec3
+	if cNorm > 0 {
+		inv := 1.0 / cNorm
+		n = math3d.Vec3{X: c.X * inv, Y: c.Y * inv, Z: c.Z * inv}
+	}
 	m.Faces = append(m.Faces, [4]uint32{v0, v1, v2, v2})
 	m.FaceIsTri = append(m.FaceIsTri, true)
-	m.Normals = append(m.Normals, c.Normalized())
-	m.Areas = append(m.Areas, 0.5*c.Norm())
+	m.Normals = append(m.Normals, n)
+	m.Areas = append(m.Areas, 0.5*cNorm)
 	m.ComponentID = append(m.ComponentID, compID)
 	m.SurfaceID = append(m.SurfaceID, surfID)
 }

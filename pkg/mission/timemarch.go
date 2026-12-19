@@ -391,29 +391,61 @@ func RunTimeMarchingMissionWithOptions(pm AircraftPerfModel, initMassKg float64,
 		var effCount int
 		segFailed := false
 
-		for s := 0; s < steps; s++ {
-			hStep := h0 + (float64(s)+0.5)*dhStep
-			atm := sampleMissionAtmo(hStep, seg.DeltaISAK)
-			vStep := v
-			if st == SegTakeoff {
-				// Linear ground/climb acceleration 0 -> v over takeoff leg; mean speed in substep.
-				vStep = v * (float64(s) + 0.5) / float64(steps)
-				if vStep < 0.5 {
-					vStep = 0.5
-				}
+		constAlt := dhStep == 0 && st != SegTakeoff
+		var constMach, constQS, constCD0, constKInd, constThrustAvail, constTSFC float64
+		pla := seg.PLA
+		if !isFinite(pla) || pla <= 0 {
+			if st == SegTaxi || st == SegLanding {
+				pla = 0.08
+			} else if st == SegClimb || st == SegTakeoff {
+				pla = 1.0
+			} else {
+				pla = 0.85
 			}
-			machStep := vStep / math.Max(atm.SpeedOfSound, 1.0)
-			qS := 0.5 * atm.Rho * vStep * vStep * pm.WingAreaM2
+		}
+		if constAlt {
+			constMach = v / math.Max(atmNom.SpeedOfSound, 1.0)
+			constQS = 0.5 * atmNom.Rho * v * v * pm.WingAreaM2
+			if st != SegTaxi && st != SegLanding {
+				constCD0 = pm.CD0(constMach)
+				constKInd = pm.KInduced(constMach)
+			}
+			if mode == PropFuel {
+				constThrustAvail, constTSFC = pm.ThrustTSFC(constMach, h0, pla)
+			}
+		}
+
+		for s := 0; s < steps; s++ {
+			var hStep, vStep, machStep, qS float64
+			atm := atmNom
+			if constAlt {
+				hStep = h0
+				vStep = v
+				machStep = constMach
+				qS = constQS
+			} else {
+				hStep = h0 + (float64(s)+0.5)*dhStep
+				atm = sampleMissionAtmo(hStep, seg.DeltaISAK)
+				vStep = v
+				if st == SegTakeoff {
+					// Linear ground/climb acceleration 0 -> v over takeoff leg; mean speed in substep.
+					vStep = v * (float64(s) + 0.5) / float64(steps)
+					if vStep < 0.5 {
+						vStep = 0.5
+					}
+				}
+				machStep = vStep / math.Max(atm.SpeedOfSound, 1.0)
+				qS = 0.5 * atm.Rho * vStep * vStep * pm.WingAreaM2
+			}
 
 			var drag, tReq, dPE, dKE, dDragWork, dPropWork float64
 			switch st {
 			case SegTaxi, SegLanding:
-				pla := seg.PLA
-				if !isFinite(pla) || pla <= 0 {
-					pla = 0.08
-				}
 				if mode == PropFuel {
-					tIdle, tsfc := pm.ThrustTSFC(machStep, hStep, pla)
+					tIdle, tsfc := constThrustAvail, constTSFC
+					if !constAlt {
+						tIdle, tsfc = pm.ThrustTSFC(machStep, hStep, pla)
+					}
 					if tIdle > 0 && tsfc > 0 {
 						fb := tIdle * tsfc * dt
 						mass = math.Max(minMass, mass-fb)
@@ -465,7 +497,12 @@ func RunTimeMarchingMissionWithOptions(pm AircraftPerfModel, initMassKg float64,
 				sinG := clampMission(roc/math.Max(vStep, 0.5), 0.0, 0.8)
 				cosG := math.Sqrt(math.Max(0.0, 1.0-sinG*sinG))
 				cl := (mass * g0 * cosG) / math.Max(qS, 1e-3)
-				cd := pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				var cd float64
+				if constAlt {
+					cd = constCD0 + constKInd*cl*cl
+				} else {
+					cd = pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				}
 				drag = qS * cd
 				tReq = drag + mass*g0*sinG
 				dDragWork = drag * vStep * dt
@@ -477,7 +514,12 @@ func RunTimeMarchingMissionWithOptions(pm AircraftPerfModel, initMassKg float64,
 				sinG := clampMission(roc/math.Max(vStep, 0.5), -0.6, 0.0)
 				cosG := math.Sqrt(math.Max(0.0, 1.0-sinG*sinG))
 				cl := (mass * g0 * cosG) / math.Max(qS, 1e-3)
-				cd := pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				var cd float64
+				if constAlt {
+					cd = constCD0 + constKInd*cl*cl
+				} else {
+					cd = pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				}
 				drag = qS * cd
 				tReq = math.Max(0.0, drag+mass*g0*sinG)
 				dDragWork = drag * vStep * dt
@@ -487,20 +529,17 @@ func RunTimeMarchingMissionWithOptions(pm AircraftPerfModel, initMassKg float64,
 
 			default: // SegCruise, SegLoiter, SegReserve
 				cl := (mass * g0) / math.Max(qS, 1e-3)
-				cd := pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				var cd float64
+				if constAlt {
+					cd = constCD0 + constKInd*cl*cl
+				} else {
+					cd = pm.CD0(machStep) + pm.KInduced(machStep)*cl*cl
+				}
 				drag = qS * cd
 				tReq = drag
 				dDragWork = drag * vStep * dt
 				dPropWork = dDragWork
 				sumLD += cl / math.Max(cd, 1e-6)
-			}
-
-			pla := seg.PLA
-			if !isFinite(pla) || pla <= 0 {
-				pla = 0.85
-				if st == SegClimb || st == SegTakeoff {
-					pla = 1.0
-				}
 			}
 
 			if mode == PropElectric {
@@ -523,7 +562,10 @@ func RunTimeMarchingMissionWithOptions(pm AircraftPerfModel, initMassKg float64,
 					break
 				}
 			} else {
-				thrustAvail, tsfc := pm.ThrustTSFC(machStep, hStep, pla)
+				thrustAvail, tsfc := constThrustAvail, constTSFC
+				if !constAlt {
+					thrustAvail, tsfc = pm.ThrustTSFC(machStep, hStep, pla)
+				}
 				if st != SegDescent && thrustAvail < tReq {
 					segFailed = true
 					markInfeasible(name, fmt.Sprintf("segment %q: available thrust %.1f N < drag %.1f N", name, thrustAvail, tReq))

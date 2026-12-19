@@ -126,16 +126,17 @@ func (g *Graph) SeedFromModel(m *model.AircraftModel) error {
 	if m == nil {
 		return fmt.Errorf("%w: nil AircraftModel", ErrInvalidBinding)
 	}
-	pairs := [][2]any{
+	pairs := [3]struct {
+		name string
+		val  float64
+	}{
 		{"wing_area", m.Ref.SRef},
 		{"wing_span", m.Ref.BRef},
 		{"wing_mac", m.Ref.CRef},
 	}
 	for _, p := range pairs {
-		name := p[0].(string)
-		v := p[1].(float64)
-		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
-			if err := g.SetVariable(name, v); err != nil {
+		if !math.IsNaN(p.val) && !math.IsInf(p.val, 0) && p.val > 0 {
+			if err := g.SetVariable(p.name, p.val); err != nil {
 				return err
 			}
 		}

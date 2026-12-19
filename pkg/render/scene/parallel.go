@@ -92,7 +92,7 @@ func putCompBuildScratch(sc *compBuildScratch) {
 }
 
 func smoothNormalsAsFloat32(sn [][3]float32) []float32 {
-	if len(sn) == 0 {
+	if len(sn) == 0 || len(sn) > math.MaxInt/3 {
 		return nil
 	}
 	return unsafe.Slice((*float32)(unsafe.Pointer(&sn[0][0])), len(sn)*3)

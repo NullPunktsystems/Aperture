@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"weak"
@@ -473,12 +474,18 @@ func writeFileAtomic(dir, target string, data []byte) error {
 }
 
 func readAndValidateTemplateFile(path, expectedID string) (*Template, error) {
-	info, err := os.Lstat(path)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, fmt.Errorf("template %q: symlinks are not allowed", expectedID)
+		}
 		return nil, err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return nil, fmt.Errorf("template %q: symlinks are not allowed", expectedID)
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("template %q: not a regular file", expectedID)
@@ -486,12 +493,6 @@ func readAndValidateTemplateFile(path, expectedID string) (*Template, error) {
 	if info.Size() > MaxTemplateFileBytes {
 		return nil, fmt.Errorf("template %q exceeds %d byte limit", expectedID, MaxTemplateFileBytes)
 	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
 
 	data, err := io.ReadAll(io.LimitReader(f, MaxTemplateFileBytes+1))
 	if err != nil {

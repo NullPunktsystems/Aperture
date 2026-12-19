@@ -855,6 +855,9 @@ func layoutClearanceTable(gtx layout.Context, th *theme.Theme, rep controlmesh.C
 }
 
 func clampPanelFloat(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

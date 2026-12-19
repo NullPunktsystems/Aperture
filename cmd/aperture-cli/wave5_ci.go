@@ -550,6 +550,11 @@ func runCISweepCLI(ctx context.Context, args []string, tokenVerifyPubs []ed25519
 		return 2
 	}
 
+	const maxCISweepPoints = 100000
+	if len(machs) > maxCISweepPoints || len(alphas) > maxCISweepPoints || (len(machs) > 0 && len(alphas) > maxCISweepPoints/len(machs)) {
+		fmt.Fprintf(stderr, "aperture-cli ci-sweep: sweep grid (%d x %d) exceeds limit of %d points\n", len(machs), len(alphas), maxCISweepPoints)
+		return 2
+	}
 	watertight, shellCount := evaluateAircraftWatertight(ac)
 	points := make([]CISweepPoint, 0, len(machs)*len(alphas))
 	maxLD := -math.MaxFloat64

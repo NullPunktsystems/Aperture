@@ -132,10 +132,11 @@ func ComputeFieldPerformanceWithOptions(pm AircraftPerfModel, massKg, altM, muRo
 	vR := 1.10 * vStallTO
 	v2 := 1.20 * vStallTO
 
+	densScale := math.Pow(math.Max(densRatio, 0.2), 0.70)
 	thrustNonISA := func(mach, pla float64) float64 {
 		tISA, _ := pm.ThrustTSFC(mach, altM, pla)
 		// Scale thrust for non-ISA density ratio (sigma_actual / sigma_ISA)^0.7.
-		return tISA * math.Pow(math.Max(densRatio, 0.2), 0.70)
+		return tISA * densScale
 	}
 
 	// Time-march ground roll from ground speed vGSStart to TAS vEndTAS.

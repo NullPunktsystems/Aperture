@@ -131,10 +131,9 @@ func ComputeFlightEnvelope(in FlightEnvelopeInput) (FlightEnvelopeResult, error)
 	const g0 = atmo.G0
 	w := in.MassKg * g0
 
-	evalExcess := func(altM, mach float64) (excessN, psMS float64) {
-		atm := isa.Sample(altM)
-		v := mach * atm.SpeedOfSound
-		qS := 0.5 * atm.Rho * v * v * in.Model.WingAreaM2
+	evalExcess := func(altM, rho, speedOfSound, mach float64) (excessN, psMS float64) {
+		v := mach * speedOfSound
+		qS := 0.5 * rho * v * v * in.Model.WingAreaM2
 		cl := w / math.Max(qS, 1e-3)
 		cd := in.Model.CD0(mach) + in.Model.KInduced(mach)*cl*cl
 		drag := qS * cd
@@ -173,7 +172,7 @@ func ComputeFlightEnvelope(in FlightEnvelopeInput) (FlightEnvelopeResult, error)
 		mFeasMax := mStall
 		bestPs := -1e9
 		prevM := mStall
-		prevEx, _ := evalExcess(alt, mStall)
+		prevEx, _ := evalExcess(alt, atm.Rho, atm.SpeedOfSound, mStall)
 		if prevEx >= 0 {
 			foundFeasible = true
 			mFeasMin = mStall
@@ -181,7 +180,7 @@ func ComputeFlightEnvelope(in FlightEnvelopeInput) (FlightEnvelopeResult, error)
 		}
 		for j := 0; j <= mSamples; j++ {
 			m := mStall + (mCap-mStall)*float64(j)/float64(mSamples)
-			ex, ps := evalExcess(alt, m)
+			ex, ps := evalExcess(alt, atm.Rho, atm.SpeedOfSound, m)
 			if ps > bestPs {
 				bestPs = ps
 			}
