@@ -5,12 +5,14 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"sync"
 
 	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -305,6 +307,10 @@ func (p *EvoStudioPanel) layoutSolverSection(gtx layout.Context, th *theme.Theme
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layoutEvoSubsonicGuardNote(gtx, th, st)
 					}),
+					layout.Rigid(layout.Spacer{Height: unit.Dp(8)}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return p.layoutVariableBoundsSection(gtx, th, st, panelW)
+					}),
 					layout.Rigid(layout.Spacer{Height: unit.Dp(10)}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return p.layoutRunOrProgress(gtx, th, st)
@@ -393,7 +399,7 @@ func (p *EvoStudioPanel) layoutRunOrProgress(gtx layout.Context, th *theme.Theme
 		// Max 1 Signal Orange CTA per view: yield primary highlight to Apply Best when unapplied results are ready.
 		runPrimary := st.Result == nil || st.AppliedNote != ""
 		return components.ActionButton(gtxBtn, th, &p.btnRun, label, runPrimary, color.NRGBA{}, func() {
-			p.ctrl.StartEvo()
+			p.ctrl.StartEvo(p.BuildConstrainedConfig)
 		})
 	}
 
@@ -464,4 +470,121 @@ func layoutEvoSubsonicGuardNote(gtx layout.Context, th *theme.Theme, st app.Live
 	lbl.MaxLines = 1
 	lbl.Color = th.Pal.TextMuted
 	return layout.Inset{Top: unit.Dp(4)}.Layout(gtx, lbl.Layout)
+}
+
+type evoBoundClickState struct {
+	mu        sync.Mutex
+	minDec    []widget.Clickable
+	minInc    []widget.Clickable
+	maxDec    []widget.Clickable
+	maxInc    []widget.Clickable
+	boundList widget.List
+}
+
+var evoBoundClicks sync.Map
+
+func getEvoBoundClicks(cs *ConstraintStudioState, n int) *evoBoundClickState {
+	v, ok := evoBoundClicks.Load(cs)
+	var st *evoBoundClickState
+	if ok {
+		st = v.(*evoBoundClickState)
+	} else {
+		st = &evoBoundClickState{
+			boundList: widget.List{List: layout.List{Axis: layout.Vertical}},
+		}
+		actual, _ := evoBoundClicks.LoadOrStore(cs, st)
+		st = actual.(*evoBoundClickState)
+	}
+	st.mu.Lock()
+	if len(st.minDec) < n {
+		st.minDec = make([]widget.Clickable, n)
+		st.minInc = make([]widget.Clickable, n)
+		st.maxDec = make([]widget.Clickable, n)
+		st.maxInc = make([]widget.Clickable, n)
+	}
+	st.mu.Unlock()
+	return st
+}
+
+func (p *EvoStudioPanel) layoutVariableBoundsSection(gtx layout.Context, th *theme.Theme, st app.LiveEvoSnapshot, panelW float32) layout.Dimensions {
+	cs := p.ensureConstraints(st)
+	if cs == nil || len(cs.Variables) == 0 {
+		return layout.Dimensions{}
+	}
+	unlocked := make([]int, 0, len(cs.Variables))
+	for i := range cs.Variables {
+		if !cs.Variables[i].Locked {
+			unlocked = append(unlocked, i)
+		}
+	}
+	if len(unlocked) == 0 {
+		return layout.Dimensions{}
+	}
+	clicks := getEvoBoundClicks(cs, len(cs.Variables))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return p.fieldLabel(gtx, th, "Parameter Bounds [Min, Max]")
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return clicks.boundList.Layout(gtx, len(unlocked), func(gtx layout.Context, row int) layout.Dimensions {
+				idx := unlocked[row]
+				vc := cs.Variables[idx]
+				span := math.Abs(vc.Max - vc.Min)
+				step := math.Max(0.01, span*0.05)
+				loLimit := vc.Min - math.Max(1.0, span*2.0)
+				hiLimit := vc.Max + math.Max(1.0, span*2.0)
+				minRow := func(gtx layout.Context) layout.Dimensions {
+					return components.PropRowStepperEditable(
+						gtx, th, vc.Name+" Min", fmt.Sprintf("%.2f", vc.Min), row%2 == 1,
+						&clicks.minDec[idx], &clicks.minInc[idx],
+						vc.Min, loLimit, hiLimit, vc.Min, "",
+						func() {
+							if !st.Running {
+								cs.SetVariableBounds(idx, vc.Min-step, vc.Max)
+							}
+						},
+						func() {
+							if !st.Running {
+								cs.SetVariableBounds(idx, math.Min(vc.Max, vc.Min+step), vc.Max)
+							}
+						},
+						func(v float64) {
+							if !st.Running {
+								cs.SetVariableBounds(idx, v, vc.Max)
+							}
+						},
+					)
+				}
+				maxRow := func(gtx layout.Context) layout.Dimensions {
+					return components.PropRowStepperEditable(
+						gtx, th, vc.Name+" Max", fmt.Sprintf("%.2f", vc.Max), row%2 == 1,
+						&clicks.maxDec[idx], &clicks.maxInc[idx],
+						vc.Max, loLimit, hiLimit, vc.Max, "",
+						func() {
+							if !st.Running {
+								cs.SetVariableBounds(idx, vc.Min, math.Max(vc.Min, vc.Max-step))
+							}
+						},
+						func() {
+							if !st.Running {
+								cs.SetVariableBounds(idx, vc.Min, vc.Max+step)
+							}
+						},
+						func(v float64) {
+							if !st.Running {
+								cs.SetVariableBounds(idx, vc.Min, v)
+							}
+						},
+					)
+				}
+				if panelW >= 540 {
+					return layoutTwoCol(gtx, minRow, maxRow)
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(minRow),
+					layout.Rigid(maxRow),
+				)
+			})
+		}),
+	)
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -378,13 +379,54 @@ type PropulsionSpec struct {
 	TITMaxK           float64     `json:"tit_max_k,omitempty"`
 	PowerW            float64     `json:"power_w,omitempty"`
 	PropDiamM         float64     `json:"prop_diam_m,omitempty"`
+	PropPitchM        float64     `json:"prop_pitch_m,omitempty"`
 	PropBlades        int         `json:"prop_blades,omitempty"`
+	MotorKV           float64     `json:"motor_kv,omitempty"`
+	MotorRmOhm        float64     `json:"motor_rm_ohm,omitempty"`
+	MotorI0A          float64     `json:"motor_i0_a,omitempty"`
+	ESCResistanceOhm  float64     `json:"esc_resistance_ohm,omitempty"`
 	BatteryCapacityAh float64     `json:"battery_capacity_ah,omitempty"`
 	BatteryCellsS     int         `json:"battery_cells_s,omitempty"`
+	BatteryMaxCRate   float64     `json:"battery_max_c_rate,omitempty"`
 	IspS              float64     `json:"isp_s,omitempty"`
 	BurnTimeS         float64     `json:"burn_time_s,omitempty"`
 	PropMassKg        float64     `json:"prop_mass_kg,omitempty"`
 	IsSolid           bool        `json:"is_solid,omitempty"`
+}
+
+// Validate checks PropulsionSpec numeric fields against NaN, Inf, and negative values.
+func (p PropulsionSpec) Validate() error {
+	checks := []struct {
+		name string
+		val  float64
+	}{
+		{"max_thrust_n", p.MaxThrustN},
+		{"max_ab_thrust_n", p.MaxABThrustN},
+		{"bypass_ratio", p.BypassRatio},
+		{"opr", p.OPR},
+		{"tit_max_k", p.TITMaxK},
+		{"power_w", p.PowerW},
+		{"prop_diam_m", p.PropDiamM},
+		{"prop_pitch_m", p.PropPitchM},
+		{"motor_kv", p.MotorKV},
+		{"motor_rm_ohm", p.MotorRmOhm},
+		{"motor_i0_a", p.MotorI0A},
+		{"esc_resistance_ohm", p.ESCResistanceOhm},
+		{"battery_capacity_ah", p.BatteryCapacityAh},
+		{"battery_max_c_rate", p.BatteryMaxCRate},
+		{"isp_s", p.IspS},
+		{"burn_time_s", p.BurnTimeS},
+		{"prop_mass_kg", p.PropMassKg},
+	}
+	for _, c := range checks {
+		if math.IsNaN(c.val) || math.IsInf(c.val, 0) || c.val < 0 {
+			return fmt.Errorf("propulsion %q: invalid %s=%v", p.ID, c.name, c.val)
+		}
+	}
+	if p.Count < 0 || p.PropBlades < 0 || p.BatteryCellsS < 0 {
+		return fmt.Errorf("propulsion %q: negative integer count/blades/cells", p.ID)
+	}
+	return nil
 }
 
 // StructureSpec defines structural envelope and wingbox sizing parameters.

@@ -369,6 +369,63 @@ func ExportJSBSim(in ExportInput) ([]byte, error) {
 		},
 	}
 
+	switch in.Topology {
+	case TopologyFlyingWing:
+		channels = append(channels, JSBSimChannel{
+			Name: "Elevon Mixing",
+			Components: []JSBSimFCSComponent{
+				{
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/left-elevon-mix-rad",
+					Inputs:  []string{"fcs/elevator-pos-rad", "fcs/left-aileron-pos-rad"},
+					Clipto:  &JSBSimClip{Min: fmtF(-28.0 * deg2rad), Max: fmtF(28.0 * deg2rad)},
+					Output:  "fcs/left-elevon-pos-rad",
+				},
+				{
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/right-elevon-mix-rad",
+					Inputs:  []string{"fcs/elevator-pos-rad", "fcs/right-aileron-pos-rad"},
+					Clipto:  &JSBSimClip{Min: fmtF(-28.0 * deg2rad), Max: fmtF(28.0 * deg2rad)},
+					Output:  "fcs/right-elevon-pos-rad",
+				},
+			},
+		})
+	case TopologyVTail:
+		channels = append(channels, JSBSimChannel{
+			Name: "V-Tail Ruddervator Mixing",
+			Components: []JSBSimFCSComponent{
+				{
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/vtail-left-mix-rad",
+					Inputs:  []string{"fcs/elevator-pos-rad", "fcs/rudder-pos-rad"},
+					Clipto:  &JSBSimClip{Min: fmtF(-28.0 * deg2rad), Max: fmtF(28.0 * deg2rad)},
+					Output:  "fcs/vtail-left-pos-rad",
+				},
+				{
+					XMLName: xml.Name{Local: "summer"},
+					Name:    "fcs/vtail-right-mix-rad",
+					Inputs:  []string{"fcs/elevator-pos-rad", "-fcs/rudder-pos-rad"},
+					Clipto:  &JSBSimClip{Min: fmtF(-28.0 * deg2rad), Max: fmtF(28.0 * deg2rad)},
+					Output:  "fcs/vtail-right-pos-rad",
+				},
+			},
+		})
+	case TopologyCanard:
+		channels = append(channels, JSBSimChannel{
+			Name: "Canard Pitch Control",
+			Components: []JSBSimFCSComponent{
+				{
+					XMLName: xml.Name{Local: "pure_gain"},
+					Name:    "fcs/canard-pitch-rad",
+					Inputs:  []string{"fcs/elevator-pos-rad"},
+					Gain:    "-1.000000",
+					Clipto:  &JSBSimClip{Min: fmtF(-22.0 * deg2rad), Max: fmtF(22.0 * deg2rad)},
+					Output:  "fcs/canard-pos-rad",
+				},
+			},
+		})
+	}
+
 	a := in.Aero
 	axes := []JSBSimAeroAxis{
 		{

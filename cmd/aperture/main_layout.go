@@ -19,10 +19,8 @@ import (
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/assets"
 	"github.com/NullPunktsystems/Aperture/internal/ui/panels"
-	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/license"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
@@ -518,78 +516,6 @@ func (s *ideShell) layoutWorkbenchCenter(
 		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-}
-
-func (s *ideShell) buildWorkbenchStatusItems() []workbench.StatusItem {
-	fm := s.ctrl.LastMetrics()
-	ms := float64(fm.TotalNs) / 1e6
-	perfLabel := formatStatusBarPerfLabel(ms, s.smoothedFPS)
-
-	syncText := "Synced"
-	if s.ctrl.IsComputing() {
-		syncText = "Solving..."
-	}
-
-	bRep := s.ctrl.BuildabilitySnapshot()
-	bLabel := "BUILDABLE"
-	bTone := components.ToneNeutral
-	switch bRep.Status {
-	case dfm.StatusUnbuildable:
-		bLabel = fmt.Sprintf("UNBUILDABLE (%d)", bRep.BlockerCount)
-		bTone = components.ToneCritical
-	case dfm.StatusWarnings:
-		bLabel = fmt.Sprintf("WARNINGS (%d)", bRep.WarningCount)
-		bTone = components.ToneCaution
-	}
-
-	backendLbl := s.ctrl.RenderBackendLabel
-	if backendLbl == "" {
-		backendLbl = "CPU: swrast"
-	}
-	gpuPerf := backendLbl + " · " + perfLabel
-	if s.ctrl.Shading == swrast.ShadingPathTrace {
-		samples, hasGPU := s.ctrl.LiveRTProgress()
-		rtText := "RT CPU"
-		if hasGPU {
-			if samples >= panels.LiveRTMaxSamples {
-				rtText = fmt.Sprintf("RT %d spp", panels.LiveRTMaxSamples)
-			} else {
-				rtText = fmt.Sprintf("RT %d/%d", samples, panels.LiveRTMaxSamples)
-			}
-		}
-		gpuPerf = backendLbl + " · " + rtText
-	}
-
-	unitsSync := s.th.Units.String() + " · " + syncText
-	licLabel, licSev := license.FormatEditionBadge(s.ctrl.LicenseStatus())
-	if licSev == "warn" || licSev == "critical" {
-		unitsSync += " · " + licLabel
-	}
-
-	return []workbench.StatusItem{
-		{
-			Label:    bLabel,
-			Priority: 0,
-			Tone:     bTone,
-		},
-		{
-			Label:      gpuPerf,
-			ShortLabel: perfLabel,
-			Priority:   1,
-			AlignRight: true,
-		},
-		{
-			Label:      unitsSync,
-			ShortLabel: s.th.Units.String(),
-			Priority:   0,
-			AlignRight: true,
-			OnClick: func() {
-				if s.licenseModal != nil {
-					s.licenseModal.HandleStatusTrigger(s.ctrl)
-				}
-			},
-		},
-	}
 }
 
 func (s *ideShell) layoutAircraftPickerPopover(gtx layout.Context, th *theme.Theme) layout.Dimensions {

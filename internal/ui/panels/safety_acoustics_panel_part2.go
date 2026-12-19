@@ -95,7 +95,7 @@ func (p *SafetyAcousticsPanel) buildFOVRows(
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Cockpit Eye X", fmt.Sprintf("%.2f m", ck.DesignEyePointCAD.X), &p.slEyeX, ck.DesignEyePointCAD.X, -1.0, 6.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Cockpit Eye X", components.QuantityLength, 2, &p.slEyeX, ck.DesignEyePointCAD.X, -1.0, 6.0)
 			if ev.Changed || ev.DragEnd {
 				next := ck
 				next.DesignEyePointCAD.X = ev.Value
@@ -104,7 +104,7 @@ func (p *SafetyAcousticsPanel) buildFOVRows(
 			return dims
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Cockpit Eye Z", fmt.Sprintf("%.2f m", ck.DesignEyePointCAD.Z), &p.slEyeZ, ck.DesignEyePointCAD.Z, -0.5, 2.5)
+			dims, ev := components.UnitSliderRow(gtx, th, "Cockpit Eye Z", components.QuantityLength, 2, &p.slEyeZ, ck.DesignEyePointCAD.Z, -0.5, 2.5)
 			if ev.Changed || ev.DragEnd {
 				next := ck
 				next.DesignEyePointCAD.Z = ev.Value
@@ -142,7 +142,7 @@ func (p *SafetyAcousticsPanel) buildFOVRows(
 			})
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Gimbal Origin X", fmt.Sprintf("%.2f m", sn.OriginCAD.X), &p.slSensorX, sn.OriginCAD.X, -1.0, 6.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Gimbal Origin X", components.QuantityLength, 2, &p.slSensorX, sn.OriginCAD.X, -1.0, 6.0)
 			if ev.Changed || ev.DragEnd {
 				next := sn
 				next.OriginCAD.X = ev.Value
@@ -151,7 +151,7 @@ func (p *SafetyAcousticsPanel) buildFOVRows(
 			return dims
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Gimbal Origin Z", fmt.Sprintf("%.2f m", sn.OriginCAD.Z), &p.slSensorZ, sn.OriginCAD.Z, -2.0, 2.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Gimbal Origin Z", components.QuantityLength, 2, &p.slSensorZ, sn.OriginCAD.Z, -2.0, 2.0)
 			if ev.Changed || ev.DragEnd {
 				next := sn
 				next.OriginCAD.Z = ev.Value
@@ -259,7 +259,7 @@ func (p *SafetyAcousticsPanel) buildAcousticsRows(
 
 	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Observer Distance", fmt.Sprintf("%.0f m", params.ObserverDistM), &p.slObsDistM, params.ObserverDistM, 20.0, 500.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Observer Distance", components.QuantityLength, 1, &p.slObsDistM, params.ObserverDistM, 20.0, 500.0)
 			if ev.Changed || ev.DragEnd {
 				p.SetAcousticsParams(ev.Value, params.RotorRPM, params.NumBlades, params.FlightSpeedMPS)
 			}
@@ -280,7 +280,7 @@ func (p *SafetyAcousticsPanel) buildAcousticsRows(
 			return dims
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Flight Speed", fmt.Sprintf("%.0f m/s", params.FlightSpeedMPS), &p.slFlightSpeed, params.FlightSpeedMPS, 0.0, 120.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Flight Speed", components.QuantitySpeed, 1, &p.slFlightSpeed, params.FlightSpeedMPS, 0.0, 120.0)
 			if ev.Changed || ev.DragEnd {
 				p.SetAcousticsParams(params.ObserverDistM, params.RotorRPM, params.NumBlades, ev.Value)
 			}

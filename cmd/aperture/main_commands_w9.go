@@ -53,6 +53,18 @@ func (s *ideShell) closeEnterpriseModal() {
 	}
 }
 
+func (s *ideShell) isEnterpriseModalOpen() bool {
+	if s == nil {
+		return false
+	}
+	v, ok := enterpriseModals.Load(s)
+	if !ok {
+		return false
+	}
+	st, ok := v.(*enterpriseModalState)
+	return ok && st != nil && st.activePanel != ""
+}
+
 func (s *ideShell) dispatchWave9Command(cmdID string) bool {
 	switch cmdID {
 	case "toggle_intent_bar":

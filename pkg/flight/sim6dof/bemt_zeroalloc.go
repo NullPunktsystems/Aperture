@@ -27,9 +27,9 @@ func bemtDefaultIfZero(v, def float64) float64 {
 
 func bemtEvalResidual(
 	phi, beta, alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR float64,
-) (res, a, ap, cn, ct float64) {
+) (res, F, sPhi, cPhi, cn, ct float64) {
 	const invPi2 = 2.0 / math.Pi
-	sPhi, cPhi := math.Sincos(phi)
+	sPhi, cPhi = math.Sincos(phi)
 	if sPhi < 1e-6 {
 		sPhi = 1e-6
 	}
@@ -38,7 +38,7 @@ func bemtEvalResidual(
 	}
 	fTip := tipCoef / sPhi
 	fHub := hubCoef / sPhi
-	F := invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
+	F = invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
 		invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
 	if F < 1e-4 {
 		F = 1e-4
@@ -60,25 +60,8 @@ func bemtEvalResidual(
 	}
 	cn = cl*cPhi - cd*sPhi
 	ct = cl*sPhi + cd*cPhi
-
-	k := sigma * cn / (4.0 * F * sPhi * sPhi)
-	if k > 0.7 {
-		k = 0.7
-	} else if k < -0.5 {
-		k = -0.5
-	}
-	a = k / (1.0 - k)
-
-	kp := sigma * ct / (4.0 * F * sPhi * cPhi)
-	if kp > 0.7 {
-		kp = 0.7
-	} else if kp < -0.5 {
-		kp = -0.5
-	}
-	ap = kp / (1.0 + kp)
-
-	res = sPhi/(1.0+a) - lambdaR*cPhi/(1.0-ap)
-	return res, a, ap, cn, ct
+	res = 4.0*F*sPhi*(sPhi-lambdaR*cPhi) - sigma*(cn+lambdaR*ct)
+	return res, F, sPhi, cPhi, cn, ct
 }
 
 // SolveBEMTZeroAlloc evaluates Ning's (2014) guaranteed-convergent BEMT propeller model
@@ -103,7 +86,7 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 	b := float64(spec.NumBlades)
 	rTip := spec.RadiusM
 	rHub := math.Max(spec.HubRadius, 0.05*rTip)
-	vEff := math.Max(v0, 0.2)
+	vAxial := math.Max(v0, 0.0)
 
 	var thrust, torque float64
 	var prevDT, prevDQ, prevR float64
@@ -120,23 +103,61 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 			sigma := b * st.ChordM / (2.0 * math.Pi * r)
 			tipCoef := (0.5 * b) * (rTip - r) / r
 			hubCoef := (0.5 * b) * (r - rHub) / rHub
-			lambdaR := vEff / (omega * r)
+			lambdaR := vAxial / (omega * r)
 
-			lo, hi := 1e-3, 0.5*math.Pi-1e-3
-			rLo, _, _, _, _ := bemtEvalResidual(lo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-			for iter := 0; iter < 40; iter++ {
-				mid := 0.5 * (lo + hi)
-				rMid, _, _, _, _ := bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-				if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
-					lo, rLo = mid, rMid
-				} else {
-					hi = mid
+			const phiMin = 1e-4
+			const phiMax = 0.5*math.Pi - 1e-4
+			lo, hi := phiMin, phiMax
+			rLo, _, _, _, _, _ := bemtEvalResidual(lo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			rHi, _, _, _, _, _ := bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			hasBracket := (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
+			if !hasBracket {
+				const scanN = 24
+				prevPhi := phiMin
+				prevR := rLo
+				bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
+				bestAbs := math.Inf(1)
+				for s := 1; s <= scanN; s++ {
+					curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
+					curR, _, _, _, _, _ := bemtEvalResidual(curPhi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+					if math.Abs(curR) < bestAbs {
+						bestAbs = math.Abs(curR)
+						bestPhi = curPhi
+					}
+					if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
+						lo, rLo = prevPhi, prevR
+						hi = curPhi
+						hasBracket = true
+						break
+					}
+					prevPhi, prevR = curPhi, curR
+				}
+				if !hasBracket {
+					lo, hi = bestPhi, bestPhi
+				}
+			}
+			if hasBracket {
+				for iter := 0; iter < 48; iter++ {
+					mid := 0.5 * (lo + hi)
+					rMid, _, _, _, _, _ := bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+					if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
+						lo, rLo = mid, rMid
+					} else {
+						hi = mid
+					}
 				}
 			}
 			phi := 0.5 * (lo + hi)
-			_, a, ap, cn, ct := bemtEvalResidual(phi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-			vAx := vEff * (1.0 + a)
+			_, F, sPhi, cPhi, cn, ct := bemtEvalResidual(phi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			kp := sigma * ct / (4.0 * F * sPhi * cPhi)
+			if kp > 5.0 {
+				kp = 5.0
+			} else if kp < -0.5 {
+				kp = -0.5
+			}
+			ap := kp / (1.0 + kp)
 			vTan := omega * r * (1.0 - ap)
+			vAx := vTan * (sPhi / cPhi)
 			wSq := vAx*vAx + vTan*vTan
 			dt = 0.5 * rho * wSq * b * st.ChordM * cn
 			dq = 0.5 * rho * wSq * b * st.ChordM * ct * r

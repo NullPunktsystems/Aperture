@@ -26,7 +26,7 @@ func main() {
 	listenAddr := flag.String("listen", ":8443", "TCP listen address (e.g. :8443 or 127.0.0.1:8080)")
 	dataDir := flag.String("data", "./aperture-data", "Persistent directory for .aperture project workspaces")
 	devUsers := flag.String("dev-users", "", "Comma-separated user specs user:pass:role (e.g. alice:pass:lead,bob:pass:engineer)")
-	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, f16, hale, 5thgen)")
+	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, hale, uav)")
 	tlsCert := flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 	tlsKey := flag.String("tls-key", "", "Optional TLS private key PEM path")
 	licensePath := flag.String("license", "", "Path to signed Nullpunkt Enterprise .nplic license file (server_enabled=true)")

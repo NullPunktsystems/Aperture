@@ -453,8 +453,8 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 		headline := "Parametric spars, ribs, bulkheads & 1:1 DXF"
 		if snap.Structure != nil {
 			s := snap.Structure.Summary
-			headline = fmt.Sprintf("%d spars | %d ribs | %d bulkheads | %d holes | %.1f kg",
-				s.SparCount, s.RibCount, s.BulkheadCount, s.LighteningHoleCount, s.EstimatedMassKg)
+			headline = fmt.Sprintf("%d spars | %d ribs | %d bulkheads | %d holes | %s",
+				s.SparCount, s.RibCount, s.BulkheadCount, s.LighteningHoleCount, components.FormatMass(th, s.EstimatedMassKg))
 		}
 		return p.layoutSummaryCard(gtx, th, "Parametric Internal Structure", snap.Computing, badge, headline)
 	})
@@ -487,7 +487,7 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Rib Spacing", fmt.Sprintf("%.2f m", ribPitch), &p.slRibSpacingM, ribPitch, 0.10, 1.20)
+				dims, ev := components.UnitSliderRow(gtx, th, "Rib Spacing", components.QuantityLength, 2, &p.slRibSpacingM, ribPitch, 0.10, 1.20)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.structCfg.RibSpacingM = ev.Value
@@ -497,7 +497,7 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Bulkhead Pitch", fmt.Sprintf("%.2f m", bhPitch), &p.slBulkheadPitchM, bhPitch, 0.15, 1.50)
+				dims, ev := components.UnitSliderRow(gtx, th, "Bulkhead Pitch", components.QuantityLength, 2, &p.slBulkheadPitchM, bhPitch, 0.15, 1.50)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.structCfg.BulkheadSpacingM = ev.Value
@@ -535,7 +535,7 @@ func (p *PackagingCheckPanel) layoutStructureRows(th *theme.Theme, snap Packagin
 			{"Bulkheads / Stringers", fmt.Sprintf("%d bulkheads, %d stringers", s.BulkheadCount, s.StringerCount)},
 			{"Lightening Holes", fmt.Sprintf("%d circular cutouts", s.LighteningHoleCount)},
 			{"DXF 1:1 Sheets", fmt.Sprintf("%d parts (%d contours)", dxfParts, dxfContours)},
-			{"Est. Structural Mass", fmt.Sprintf("%.2f kg", s.EstimatedMassKg)},
+			{"Est. Structural Mass", components.FormatMass(th, s.EstimatedMassKg)},
 		}
 		for i, pair := range kv {
 			k, v, even := pair[0], pair[1], i%2 == 1
@@ -619,7 +619,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				})
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Main Gear X", fmt.Sprintf("%.2f m", gearCfg.MainGearCAD.X), &p.slMainGearX, gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
+				dims, ev := components.UnitSliderRow(gtx, th, "Main Gear X", components.QuantityLength, 2, &p.slMainGearX, gearCfg.MainGearCAD.X, cg.X-3.0, cg.X+3.0)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.gearCfg.MainGearCAD.X = ev.Value
@@ -629,7 +629,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Half-Track Y", fmt.Sprintf("%.2f m", gearCfg.MainGearCAD.Y), &p.slMainHalfTrack, gearCfg.MainGearCAD.Y, 0.25, 5.0)
+				dims, ev := components.UnitSliderRow(gtx, th, "Half-Track Y", components.QuantityLength, 2, &p.slMainHalfTrack, gearCfg.MainGearCAD.Y, 0.25, 5.0)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.gearCfg.MainGearCAD.Y = ev.Value
@@ -639,7 +639,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Aux Gear X", fmt.Sprintf("%.2f m", gearCfg.AuxGearCAD.X), &p.slAuxGearX, gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
+				dims, ev := components.UnitSliderRow(gtx, th, "Aux Gear X", components.QuantityLength, 2, &p.slAuxGearX, gearCfg.AuxGearCAD.X, cg.X-6.0, cg.X+6.0)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.gearCfg.AuxGearCAD.X = ev.Value
@@ -649,7 +649,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "CG Ground Height", fmt.Sprintf("%.2f m", dropZ), &p.slGearDropZ, dropZ, 0.20, 3.50)
+				dims, ev := components.UnitSliderRow(gtx, th, "CG Ground Height", components.QuantityLength, 2, &p.slGearDropZ, dropZ, 0.20, 3.50)
 				if ev.Changed || ev.DragEnd {
 					gz := cg.Z - ev.Value
 					p.mu.Lock()
@@ -661,7 +661,7 @@ func (p *PackagingCheckPanel) layoutGroundRows(th *theme.Theme, snap PackagingCh
 				return dims
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Propeller Dia", fmt.Sprintf("%.2f m", propDia), &p.slPropDiamM, propDia, 0.0, 4.0)
+				dims, ev := components.UnitSliderRow(gtx, th, "Propeller Dia", components.QuantityLength, 2, &p.slPropDiamM, propDia, 0.0, 4.0)
 				if ev.Changed || ev.DragEnd {
 					p.mu.Lock()
 					p.gearCfg.PropellerRadiusM = 0.5 * ev.Value

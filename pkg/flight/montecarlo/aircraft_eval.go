@@ -209,7 +209,10 @@ func NewAircraftDispersionEvaluator(ctx context.Context, base *model.AircraftMod
 		downrangeM := (tas+wNorth)*tFlight*ispFactor + 0.5*netAccel*tFlight*tFlight + 12.0*ld
 		crossSideAccel := (qDyn * sRef * 0.45 * finCantRad) / massKg
 		crossrangeM := wEast*tFlight + 0.5*crossSideAccel*tFlight*tFlight
-		apogeeAltM := math.Max(0, cfg.CruiseAltM+wUp*tFlight+0.12*math.Max(0, thrustN-dragN)*tFlight/massKg)
+		// Specific excess power Ps = (T - D) * V / (m * g) [m/s] integrated over tFlight [s] -> climb altitude [m].
+		const g0 = 9.80665
+		excessClimbRateMS := (math.Max(0, thrustN-dragN) * vAir) / (massKg * g0)
+		apogeeAltM := math.Max(0, cfg.CruiseAltM+(wUp+excessClimbRateMS)*tFlight)
 
 		metrics := map[string]float64{
 			"mass_kg":           massKg,

@@ -20,7 +20,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
 // FlightPFDPanel renders a pure-vector engineering Primary Flight Display with
@@ -185,14 +184,10 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					return components.StatusCell(gtx, th, fmt.Sprintf("Mach %.2f", t.Mach), th.Pal.AccentPrimary)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.StatusCell(gtx, th, fmt.Sprintf("TAS %.0f m/s", tas), color.NRGBA{})
+					return components.StatusCell(gtx, th, "TAS "+components.FormatSpeed(th, tas), color.NRGBA{})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					altStr := fmt.Sprintf("Alt %.0f m", t.PosLLA[2])
-					if th.Units != units.SystemSI {
-						altStr = fmt.Sprintf("Alt %.0f ft", t.PosLLA[2]*3.28084)
-					}
-					return components.StatusCell(gtx, th, altStr, color.NRGBA{})
+					return components.StatusCell(gtx, th, "Alt "+components.FormatAltitude(th, t.PosLLA[2]), color.NRGBA{})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return components.StatusCell(gtx, th, fmt.Sprintf("Alpha %+.1f°", alphaDeg), color.NRGBA{})
@@ -201,7 +196,7 @@ func (p *FlightPFDPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 					return components.StatusCell(gtx, th, fmt.Sprintf("Nz %.2fg", t.Nz), th.Pal.SelectionCAD)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return components.StatusCell(gtx, th, fmt.Sprintf("Thrust %.1f kN", t.Thrust/1000.0), th.Pal.TextSecondary)
+					return components.StatusCell(gtx, th, "Thrust "+components.FormatForce(th, t.Thrust), th.Pal.TextSecondary)
 				}),
 			)
 			return layout.Dimensions{Size: image.Pt(w, h)}

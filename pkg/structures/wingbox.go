@@ -207,12 +207,14 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 			}
 		}
 		yStation := finiteOr(bx.Y, 0)
-		w := math.Max(finiteOr(bx.BoxWidthM, 0.05), 0.05)
-		h := math.Max(finiteOr(bx.BoxHeightM, 0.02), 0.02)
-		tu := math.Max(finiteOr(bx.SkinUpperM, 0.0008), 0.0008)
-		tl := math.Max(finiteOr(bx.SkinLowerM, 0.0008), 0.0008)
-		twf := math.Max(finiteOr(bx.SparWebFrontM, 0.001), 0.001)
-		twr := math.Max(finiteOr(bx.SparWebRearM, 0.001), 0.001)
+		// Scale-aware minimums allowing realistic thin-gauge UAV composite/balsa/Al wings
+		// (down to 0.15 mm 1-ply CFRP skin, 0.20 mm web, 5 mm box width, 4 mm box height).
+		w := math.Max(finiteOr(bx.BoxWidthM, 0.005), 0.005)
+		h := math.Max(finiteOr(bx.BoxHeightM, 0.004), 0.004)
+		tu := math.Max(finiteOr(bx.SkinUpperM, 0.00015), 0.00015)
+		tl := math.Max(finiteOr(bx.SkinLowerM, 0.00015), 0.00015)
+		twf := math.Max(finiteOr(bx.SparWebFrontM, 0.0002), 0.0002)
+		twr := math.Max(finiteOr(bx.SparWebRearM, 0.0002), 0.0002)
 		stringerArea := math.Max(finiteOr(bx.StringerArea, 0), 0)
 
 		// Second moment of area Iyy about mid-height + enclosed cell area.
@@ -220,14 +222,16 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		aLower := w*tl + stringerArea
 		iSkin := (aUpper + aLower) * (0.5 * h) * (0.5 * h)
 		iWeb := (twf + twr) * h * h * h / 12.0
-		iTot := math.Max(iSkin+iWeb, 1e-12)
+		iTot := math.Max(iSkin+iWeb, 1e-14)
 		aCell := w * h
 
-		mUlt := math.Abs(finiteOr(loads.BendNm[i], 0)) * fs
+		mRaw := finiteOr(loads.BendNm[i], 0)
+		mUlt := math.Abs(mRaw) * fs
 		vUlt := math.Abs(finiteOr(loads.ShearN[i], 0)) * fs
 		tUlt := math.Abs(finiteOr(loads.TorsionNm[i], 0)) * fs
 
-		// Bending normal stress in upper (compression for +M) and lower (tension) skins.
+		// Bending normal stress in upper and lower skins.
+		// Positive bending (+M) compresses upper skin; negative bending (-M) compresses lower skin.
 		sigUpper := mUlt * (0.5 * h) / iTot
 		sigLower := sigUpper
 		mosBendU := mat.SigmaUlt/math.Max(sigUpper, 1.0) - 1.0
@@ -238,10 +242,19 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		if bPanel <= 0 {
 			bPanel = math.Min(w/3.0, 0.18)
 		}
+		bPanel = math.Max(bPanel, 0.005)
 		const kc = 4.0 // Simply-supported long compression plate
-		sigCr := kc * math.Pi * math.Pi * mat.EModPa / (12.0 * (1.0 - mat.Nu*mat.Nu)) * (tu / bPanel) * (tu / bPanel)
-		sigCr = math.Min(sigCr, mat.SigmaYield)
-		mosBuckleU := sigCr/math.Max(sigUpper, 1.0) - 1.0
+		sigCrU := kc * math.Pi * math.Pi * mat.EModPa / (12.0 * (1.0 - mat.Nu*mat.Nu)) * (tu / bPanel) * (tu / bPanel)
+		sigCrU = math.Min(sigCrU, mat.SigmaYield)
+		sigCrL := kc * math.Pi * math.Pi * mat.EModPa / (12.0 * (1.0 - mat.Nu*mat.Nu)) * (tl / bPanel) * (tl / bPanel)
+		sigCrL = math.Min(sigCrL, mat.SigmaYield)
+		mosBuckleU := mosBendU
+		mosBuckleL := mosBendL
+		if mRaw >= 0 {
+			mosBuckleU = sigCrU/math.Max(sigUpper, 1.0) - 1.0
+		} else {
+			mosBuckleL = sigCrL/math.Max(sigLower, 1.0) - 1.0
+		}
 
 		// Shear flow in spar webs: transverse shear + Bredt-Batho torsion.
 		qShear := vUlt / (2.0 * h)
@@ -253,21 +266,22 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 
 		res.Skins = append(res.Skins,
 			SkinPanelSizing{Side: "upper", StationY: yStation, GaugeM: tu, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigUpper, MoSBend: mosBendU, MoSBuckle: mosBuckleU},
-			SkinPanelSizing{Side: "lower", StationY: yStation, GaugeM: tl, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigLower, MoSBend: mosBendL, MoSBuckle: mosBendL},
+			SkinPanelSizing{Side: "lower", StationY: yStation, GaugeM: tl, MaterialAMS: mat.AMSSpec, SigmaAppPa: sigLower, MoSBend: mosBendL, MoSBuckle: mosBuckleL},
 		)
 		res.Spars = append(res.Spars,
 			SparSizing{Location: "front_spar", StationY: yStation, WebGaugeM: twf, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparF},
 			SparSizing{Location: "rear_spar", StationY: yStation, WebGaugeM: twr, CapAreaM2: 0.25 * stringerArea, MaterialAMS: mat.AMSSpec, MoSShear: mosSparR},
 		)
+		mosCripple := math.Min(mosBuckleU, mosBuckleL)
 		res.Stringers = append(res.Stringers, StringerSizing{
-			StationY: yStation, PitchM: bPanel, AreaM2: stringerArea, MaterialAMS: mat.AMSSpec, MoSCripple: mosBuckleU,
+			StationY: yStation, PitchM: bPanel, AreaM2: stringerArea, MaterialAMS: mat.AMSSpec, MoSCripple: mosCripple,
 		})
 		res.Ribs = append(res.Ribs, RibSizing{
-			Index: i, StationY: yStation, WebGaugeM: math.Max(0.0012, 0.6*twf),
-			FlangeWidthM: 0.025, LighteningDiaM: 0.45 * h, MaterialAMS: mat.AMSSpec, MoSCrush: mosSparF,
+			Index: i, StationY: yStation, WebGaugeM: math.Max(0.0002, 0.6*twf),
+			FlangeWidthM: math.Min(0.025, math.Max(0.004, 0.25*h)), LighteningDiaM: 0.45 * h, MaterialAMS: mat.AMSSpec, MoSCrush: mosSparF,
 		})
 
-		// Fastener sizing (skin-to-spar Hi-Lok / NAS, 4D pitch, >= 2D edge distance).
+		// Fastener sizing (scale-aware from UAV micro-fasteners/bonded joints to heavy transport Hi-Loks).
 		qTot := qShear + qTors
 		dia := 0.00476 // 3/16" standard Hi-Lok
 		specName := "HL18PB-6"
@@ -283,6 +297,9 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		} else if qTot > 1.5e5 {
 			dia = 0.00635 // 1/4"
 			specName = "HL18PB-8"
+		} else if qTot < 1.5e4 && h < 0.05 {
+			dia = 0.0024 // M2.4 / light UAV fastener
+			specName = "NAS1352-2"
 		}
 		pitch := 4.5 * dia
 		edgeDist := 2.2 * dia // Strictly >= 2.0*D per DFM gate
@@ -315,7 +332,9 @@ func EvaluateWingbox(rev model.RevisionID, boxes []WingboxStationSpec, loads Spa
 		}
 
 		updateMin(mosBendU)
+		updateMin(mosBendL)
 		updateMin(mosBuckleU)
+		updateMin(mosBuckleL)
 		updateMin(mosSparF)
 		updateMin(mosSparR)
 		updateMin(mosFastShear)

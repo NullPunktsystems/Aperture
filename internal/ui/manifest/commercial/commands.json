@@ -83,6 +83,7 @@
     "id": "view_studio",
     "category": "WORKSPACE",
     "title": "Workspace: Render Studio (PBR / Live RT)",
+    "shortcut": "Ctrl+2",
     "keywords": [
       "studio",
       "render",
@@ -132,7 +133,7 @@
     "id": "view_aero",
     "category": "WORKSPACE",
     "title": "Workspace: Aerodynamics (VLM / Polars)",
-    "shortcut": "Ctrl+2",
+    "shortcut": "Ctrl+3",
     "keywords": [
       "aero",
       "lift",
@@ -169,7 +170,7 @@
     "id": "view_fly",
     "category": "WORKSPACE",
     "title": "Workspace: Flight & FBW Control",
-    "shortcut": "Ctrl+3",
+    "shortcut": "Ctrl+4",
     "keywords": [
       "flight",
       "fbw",
@@ -181,7 +182,7 @@
     "id": "view_optimize",
     "category": "WORKSPACE",
     "title": "Workspace: Optimize (MAP-Elites Evo)",
-    "shortcut": "Ctrl+4",
+    "shortcut": "Ctrl+5",
     "keywords": [
       "optimize",
       "evo",
@@ -194,7 +195,7 @@
     "id": "view_blueprint",
     "category": "WORKSPACE",
     "title": "Workspace: Blueprints & DFM",
-    "shortcut": "Ctrl+5",
+    "shortcut": "Ctrl+6",
     "keywords": [
       "blueprint",
       "iso",
@@ -332,10 +333,23 @@
     "id": "toggle_loop_editor",
     "category": "GEOMETRY",
     "title": "Toggle 2D Cross-Section Loop Editor",
+    "shortcut": "Tab",
     "keywords": [
       "loop",
       "2d",
       "cross",
+      "section",
+      "station"
+    ]
+  },
+  {
+    "id": "extrude_selected",
+    "category": "GEOMETRY",
+    "title": "Extrude Selected Component",
+    "shortcut": "E",
+    "keywords": [
+      "extrude",
+      "extend",
       "section",
       "station"
     ]
@@ -444,6 +458,7 @@
     "id": "toggle_mirror_symmetry",
     "category": "GEOMETRY",
     "title": "Toggle Live Mirror Symmetry",
+    "shortcut": "B",
     "keywords": [
       "mirror",
       "symmetry",
@@ -888,6 +903,67 @@
     ]
   },
   {
+    "id": "duplicate_selected",
+    "category": "EDIT",
+    "title": "Duplicate Selected Part",
+    "shortcut": "Ctrl+D",
+    "keywords": [
+      "duplicate",
+      "clone",
+      "copy",
+      "selected"
+    ]
+  },
+  {
+    "id": "rename_selected",
+    "category": "EDIT",
+    "title": "Rename Selected Part",
+    "shortcut": "F2",
+    "keywords": [
+      "rename",
+      "label",
+      "name",
+      "selected"
+    ]
+  },
+  {
+    "id": "delete_selected",
+    "category": "EDIT",
+    "title": "Delete Selected Part",
+    "shortcut": "Del",
+    "keywords": [
+      "delete",
+      "remove",
+      "selected"
+    ]
+  },
+  {
+    "id": "toggle_isolate_selected",
+    "category": "VIEW",
+    "title": "Isolate Selected Part",
+    "shortcut": "Shift+I",
+    "keywords": [
+      "isolate",
+      "solo",
+      "focus",
+      "hide",
+      "selected"
+    ]
+  },
+  {
+    "id": "toggle_lock_selected",
+    "category": "EDIT",
+    "title": "Lock / Unlock Selected Part",
+    "shortcut": "Shift+L",
+    "keywords": [
+      "lock",
+      "unlock",
+      "freeze",
+      "protect",
+      "selected"
+    ]
+  },
+  {
     "id": "open_project",
     "category": "FILE",
     "title": "Open Project\u2026",
@@ -922,6 +998,29 @@
       "project",
       "file",
       "aperture"
+    ]
+  },
+  {
+    "id": "quit",
+    "category": "FILE",
+    "title": "Quit Aperture",
+    "shortcut": "Ctrl+Q",
+    "keywords": [
+      "quit",
+      "exit",
+      "close"
+    ]
+  },
+  {
+    "id": "open_cmd_palette",
+    "category": "TOOLS",
+    "title": "Open Command Palette",
+    "shortcut": "Ctrl+K",
+    "keywords": [
+      "command",
+      "palette",
+      "search",
+      "quick"
     ]
   },
   {

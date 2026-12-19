@@ -8,7 +8,6 @@ import (
 	"gioui.org/widget"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/prop"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
@@ -18,257 +17,80 @@ import (
 // ElectricUAVSizingParams holds editable inputs for the Electric UAV Propulsion
 // Sizing Card (#91, 0..200 N thrust range).
 type ElectricUAVSizingParams struct {
-	MotorKV         float64 // Motor velocity constant [RPM/V]
-	MotorRmOhm      float64 // Motor winding phase-to-phase resistance [Ohm]
-	MotorI0A        float64 // Motor no-load current [A]
-	BatteryCellsS   int     // LiPo series cell count (S)
-	BatteryCapAh    float64 // LiPo pack capacity [Ah]
-	BatteryMaxCRate float64 // LiPo continuous discharge rating [C]
-	PropDiamM       float64 // Propeller diameter D [m]
-	PropPitchM      float64 // Propeller geometric pitch P [m]
-	PropBlades      int     // Propeller blade count
-	Throttle        float64 // Throttle fraction [0.05..1.0]
-	CruiseMS        float64 // Reference cruise airspeed [m/s]
-	AltM            float64 // Operating altitude [m]
+	MotorKV          float64 // Motor velocity constant [RPM/V]
+	MotorRmOhm       float64 // Motor winding phase-to-phase resistance [Ohm]
+	MotorI0A         float64 // Motor no-load current [A]
+	ESCResistanceOhm float64 // ESC MOSFET + wiring resistance [Ohm]
+	BatteryCellsS    int     // LiPo series cell count (S)
+	BatteryCapAh     float64 // LiPo pack capacity [Ah]
+	BatteryMaxCRate  float64 // LiPo continuous discharge rating [C]
+	PropDiamM        float64 // Propeller diameter D [m]
+	PropPitchM       float64 // Propeller geometric pitch P [m]
+	PropBlades       int     // Propeller blade count
+	Throttle         float64 // Throttle fraction [0.05..1.0]
+	CruiseMS         float64 // Reference cruise airspeed [m/s]
+	AltM             float64 // Operating altitude [m]
 }
 
-// ElectricUAVSizingResult holds live physics-derived outputs for the Electric
-// UAV Sizing Card (#91).
-type ElectricUAVSizingResult struct {
-	PackNominalV       float64
-	PackOCVV           float64
-	TerminalVoltV      float64
-	StaticRPM          float64
-	CruiseRPM          float64
-	StaticCurrentA     float64
-	CruiseCurrentA     float64
-	ElecPowerW         float64
-	ShaftPowerW        float64
-	StaticThrustN      float64
-	CruiseThrustN      float64
-	MotorEfficiency    float64
-	PropEfficiency     float64
-	SystemEfficiency   float64
-	CRateLoad          float64
-	CRateWarning       bool
-	CRateOverLimit     bool
-	HoverEnduranceMin  float64
-	CruiseEnduranceMin float64
-	AdvanceRatioJ      float64
-	PitchToDiamRatio   float64
+// ElectricUAVSizingResult aliases the headless pkg/prop ElectricSizingResult
+// so UI readouts and headless CLI/mission evaluations share one source of truth.
+type ElectricUAVSizingResult = prop.ElectricSizingResult
+
+func (p ElectricUAVSizingParams) toPowertrainSpec() prop.ElectricPowertrainSpec {
+	rESC := p.ESCResistanceOhm
+	if rESC <= 0 || math.IsNaN(rESC) || math.IsInf(rESC, 0) {
+		rESC = 0.008
+	}
+	return prop.ElectricPowertrainSpec{
+		MotorKV:          p.MotorKV,
+		MotorRmOhm:       p.MotorRmOhm,
+		MotorI0A:         p.MotorI0A,
+		ESCResistanceOhm: rESC,
+		BatteryCellsS:    p.BatteryCellsS,
+		BatteryCapAh:     p.BatteryCapAh,
+		BatteryMaxCRate:  p.BatteryMaxCRate,
+		BatterySoC:       0.85,
+		PropDiamM:        p.PropDiamM,
+		PropPitchM:       p.PropPitchM,
+		PropBlades:       p.PropBlades,
+		Throttle:         p.Throttle,
+		CruiseMS:         p.CruiseMS,
+		AltM:             p.AltM,
+	}
+}
+
+func fromPowertrainSpec(s prop.ElectricPowertrainSpec) ElectricUAVSizingParams {
+	return ElectricUAVSizingParams{
+		MotorKV:          s.MotorKV,
+		MotorRmOhm:       s.MotorRmOhm,
+		MotorI0A:         s.MotorI0A,
+		ESCResistanceOhm: s.ESCResistanceOhm,
+		BatteryCellsS:    s.BatteryCellsS,
+		BatteryCapAh:     s.BatteryCapAh,
+		BatteryMaxCRate:  s.BatteryMaxCRate,
+		PropDiamM:        s.PropDiamM,
+		PropPitchM:       s.PropPitchM,
+		PropBlades:       s.PropBlades,
+		Throttle:         s.Throttle,
+		CruiseMS:         s.CruiseMS,
+		AltM:             s.AltM,
+	}
 }
 
 // DefaultElectricUAVParams derives sensible ElectricUAVSizingParams from a
-// PropulsionSpec (or defaults to a typical 2m UAV 6S 5Ah 14x7 setup).
+// PropulsionSpec via headless pkg/prop.DefaultElectricPowertrain.
 func DefaultElectricUAVParams(spec model.PropulsionSpec, cruiseMS, altM, throttle float64) ElectricUAVSizingParams {
-	cells := spec.BatteryCellsS
-	if cells < 2 {
-		cells = 6
-	}
-	capAh := spec.BatteryCapacityAh
-	if capAh <= 0 {
-		capAh = 5.0
-	}
-	diam := spec.PropDiamM
-	if diam <= 0 {
-		diam = 0.3556 // 14 in
-	}
-	blades := spec.PropBlades
-	if blades < 2 {
-		blades = 2
-	}
-	// Derive KV inversely with diameter and cell count so tip speed stays subsonic (~0.4M).
-	kv := math.Round(math.Max(180, math.Min(2400, 1250.0/(math.Max(diam, 0.12)*float64(cells)))))
-	if throttle <= 0 {
-		throttle = 0.75
-	}
-	if cruiseMS <= 0 {
-		cruiseMS = 18.0
-	}
-	return ElectricUAVSizingParams{
-		MotorKV:         kv,
-		MotorRmOhm:      0.045,
-		MotorI0A:        1.2,
-		BatteryCellsS:   cells,
-		BatteryCapAh:    capAh,
-		BatteryMaxCRate: 25.0,
-		PropDiamM:       diam,
-		PropPitchM:      diam * 0.50,
-		PropBlades:      blades,
-		Throttle:        clampF(throttle, 0.05, 1.0),
-		CruiseMS:        clampF(cruiseMS, 0.0, 90.0),
-		AltM:            clampF(altM, 0.0, 12000.0),
-	}
+	return fromPowertrainSpec(prop.DefaultElectricPowertrain(spec, cruiseMS, altM, throttle))
 }
 
 func buildPitchedBEMTProp(diamM, pitchM float64, blades int) prop.BEMTPropSpec {
-	if diamM <= 0.05 {
-		diamM = 0.3556
-	}
-	if pitchM <= 0.02 {
-		pitchM = diamM * 0.50
-	}
-	if blades < 2 {
-		blades = 2
-	}
-	rTip := 0.5 * diamM
-	rHub := 0.14 * rTip
-	const n = 14
-	stations := make([]prop.BladeStation, n)
-	for i := 0; i < n; i++ {
-		frac := 0.16 + 0.80*(float64(i)/float64(n-1))
-		r := frac * rTip
-		chord := rTip * (0.165 - 0.14*math.Pow(frac-0.45, 2))
-		if chord < 0.045*rTip {
-			chord = 0.045 * rTip
-		}
-		beta := math.Atan2(pitchM, 2.0*math.Pi*r)
-		stations[i] = prop.BladeStation{
-			RadiusM:  r,
-			ChordM:   chord,
-			TwistRad: beta,
-			ClAlpha:  5.73,
-			Alpha0L:  -0.035,
-			Cd0:      0.015,
-			ClMax:    1.30,
-		}
-	}
-	return prop.BEMTPropSpec{
-		NumBlades: blades,
-		RadiusM:   rTip,
-		HubRadius: rHub,
-		Stations:  stations,
-	}
+	return prop.BuildPitchedBEMTProp(diamM, pitchM, blades)
 }
 
-// ComputeElectricUAVSizing solves the coupled LiPo BatteryPack2RC + BLDC motor
-// (KV, Rm, I0) + Ning BEMT propeller (D x P) operating point at both static
-// (hover/takeoff) and cruise airspeeds.
+// ComputeElectricUAVSizing delegates coupled LiPo BatteryPack2RC + BLDC + ESC +
+// Ning BEMT propeller evaluation directly to headless pkg/prop.EvaluateElectricPowertrain.
 func ComputeElectricUAVSizing(p ElectricUAVSizingParams) ElectricUAVSizingResult {
-	kv := clampF(sanitizeFinite(p.MotorKV, 650.0), 80.0, 5000.0)
-	rm := clampF(sanitizeFinite(p.MotorRmOhm, 0.045), 0.002, 2.0)
-	i0 := clampF(sanitizeFinite(p.MotorI0A, 1.2), 0.05, 15.0)
-	cells := p.BatteryCellsS
-	if cells < 2 {
-		cells = 2
-	} else if cells > 24 {
-		cells = 24
-	}
-	capAh := clampF(sanitizeFinite(p.BatteryCapAh, 5.0), 0.3, 100.0)
-	maxC := clampF(sanitizeFinite(p.BatteryMaxCRate, 25.0), 2.0, 120.0)
-	diam := clampF(sanitizeFinite(p.PropDiamM, 0.3556), 0.08, 1.20)
-	pitch := clampF(sanitizeFinite(p.PropPitchM, diam*0.50), 0.03, 1.00)
-	blades := p.PropBlades
-	if blades < 2 {
-		blades = 2
-	} else if blades > 6 {
-		blades = 6
-	}
-	thr := clampF(sanitizeFinite(p.Throttle, 0.75), 0.05, 1.0)
-	vCruise := clampF(sanitizeFinite(p.CruiseMS, 18.0), 0.0, 90.0)
-	altM := clampF(sanitizeFinite(p.AltM, 150.0), 0.0, 12000.0)
-
-	atmoSt := atmo.DefaultISA().Sample(altM)
-	rho := atmoSt.Rho
-	if rho <= 0 {
-		rho = 1.225
-	}
-
-	rPack := 0.004 * float64(cells) * (5.0 / math.Max(capAh, 1.0))
-	batt := prop.BatteryPack2RC{
-		CapacityAh:  capAh,
-		CellsSeries: cells,
-		CellsPar:    1,
-		R0Ohm:       rPack,
-		MaxCRate:    maxC,
-		SoC:         0.85,
-		TempK:       atmoSt.T,
-	}
-	vOCV := batt.OpenCircuitVoltage()
-	vNom := 3.7 * float64(cells)
-
-	ke := 60.0 / (2.0 * math.Pi * kv)
-	kt := ke
-	rTotal := rm + rPack + 0.008
-	vBus := thr * vOCV
-	bemt := buildPitchedBEMTProp(diam, pitch, blades)
-
-	solvePoint := func(v0 float64) (omega, currentA, vTerm, elecW, shaftW, thrustN, propEff, advJ float64) {
-		omegaMax := vBus / math.Max(ke, 1e-6)
-		if omegaMax <= 1.0 {
-			return 0, 0, vOCV, 0, 0, 0, 0, 0
-		}
-		lo, hi := 1.0, omegaMax*0.995
-		for iter := 0; iter < 36; iter++ {
-			mid := 0.5 * (lo + hi)
-			iMid := (vBus - mid*ke) / rTotal
-			if iMid < i0 {
-				iMid = i0
-			}
-			qMotor := kt * math.Max(0, iMid-i0)
-			res := prop.SolveBEMT(bemt, v0, rho, mid, 0.0)
-			if qMotor > res.TorqueNm {
-				lo = mid
-			} else {
-				hi = mid
-			}
-		}
-		omega = 0.5 * (lo + hi)
-		currentA = (vBus - omega*ke) / rTotal
-		if currentA < i0 {
-			currentA = i0
-		}
-		vTerm = math.Max(0, vOCV-currentA*rPack)
-		elecW = vTerm * currentA
-		res := prop.SolveBEMT(bemt, v0, rho, omega, 0.0)
-		shaftW = res.PowerW
-		thrustN = math.Max(0, res.ThrustN)
-		propEff = res.Efficiency
-		advJ = res.AdvanceRatio
-		return
-	}
-
-	omegaStat, iStat, _, _, _, tStat, _, _ := solvePoint(0.0)
-	omegaCr, iCr, vTerm, elecW, shaftW, tCr, propEff, advJ := solvePoint(vCruise)
-
-	motorEff := 0.0
-	if elecW > 1e-3 {
-		motorEff = clampF(shaftW/elecW, 0, 0.96)
-	}
-	sysEff := clampF(motorEff*propEff, 0, 0.90)
-	cLoad := iCr / capAh
-	hoverMin := 0.0
-	if iStat > 1e-3 {
-		hoverMin = (0.80 * capAh / iStat) * 60.0
-	}
-	cruiseMin := 0.0
-	if iCr > 1e-3 {
-		cruiseMin = (0.80 * capAh / iCr) * 60.0
-	}
-
-	return ElectricUAVSizingResult{
-		PackNominalV:       vNom,
-		PackOCVV:           vOCV,
-		TerminalVoltV:      vTerm,
-		StaticRPM:          omegaStat * 30.0 / math.Pi,
-		CruiseRPM:          omegaCr * 30.0 / math.Pi,
-		StaticCurrentA:     iStat,
-		CruiseCurrentA:     iCr,
-		ElecPowerW:         elecW,
-		ShaftPowerW:        shaftW,
-		StaticThrustN:      tStat,
-		CruiseThrustN:      tCr,
-		MotorEfficiency:    motorEff,
-		PropEfficiency:     propEff,
-		SystemEfficiency:   sysEff,
-		CRateLoad:          cLoad,
-		CRateWarning:       cLoad > 0.80*maxC,
-		CRateOverLimit:     cLoad > maxC,
-		HoverEnduranceMin:  hoverMin,
-		CruiseEnduranceMin: cruiseMin,
-		AdvanceRatioJ:      advJ,
-		PitchToDiamRatio:   pitch / diam,
-	}
+	return prop.EvaluateElectricPowertrain(p.toPowertrainSpec())
 }
 
 // ElectricUAVCardState retains per-panel widget state for the Electric UAV
@@ -301,7 +123,7 @@ func (s *ElectricUAVCardState) Params(spec model.PropulsionSpec, pr app.LiveProp
 }
 
 // LayoutRows returns the collapsible Electric UAV Sizing Card rows using
-// Gongjang-core v1.28.2 inline numeric steppers (KV, Rm, I0, S, Ah, C-rate, D, P).
+// inline numeric steppers (KV, Rm, I0, S, Ah, C-rate, D, P) wired to headless pkg/prop.
 func (s *ElectricUAVCardState) LayoutRows(th *theme.Theme, ctrl *app.Controller, pr app.LivePropState, m *model.AircraftModel, selIdx int) []layout.Widget {
 	var spec model.PropulsionSpec
 	if m != nil && selIdx >= 0 && selIdx < len(m.Propulsion) {
@@ -322,15 +144,10 @@ func (s *ElectricUAVCardState) LayoutRows(th *theme.Theme, ctrl *app.Controller,
 		if ctrl == nil {
 			return
 		}
-		nextRes := ComputeElectricUAVSizing(next)
+		ptSpec := next.toPowertrainSpec()
+		nextRes := prop.EvaluateElectricPowertrain(ptSpec)
 		UpdatePropulsionUnit(ctrl, selIdx, func(ps *model.PropulsionSpec) {
-			ps.Type = "electric"
-			ps.BatteryCellsS = next.BatteryCellsS
-			ps.BatteryCapacityAh = next.BatteryCapAh
-			ps.PropDiamM = next.PropDiamM
-			ps.PropBlades = next.PropBlades
-			ps.PowerW = math.Max(50.0, nextRes.ElecPowerW)
-			ps.MaxThrustN = math.Max(1.0, nextRes.StaticThrustN)
+			prop.ApplyElectricPowertrainToSpec(ps, ptSpec, nextRes)
 		})
 	}
 
@@ -388,14 +205,14 @@ func (s *ElectricUAVCardState) LayoutRows(th *theme.Theme, ctrl *app.Controller,
 			next.BatteryMaxCRate = clampF(v, 5, 100)
 			syncToModel(next)
 		}},
-		{6, "Prop Diameter D", fmt.Sprintf("%.3f m (%.1f in)", p.PropDiamM, p.PropDiamM/0.0254), p.PropDiamM, 0.10, 0.90, 0.3556, 0.0254, "m", func(v float64) {
+		{6, "Prop Diameter D", components.FormatUnitValue(th.Units, components.QuantityLength, p.PropDiamM, 3), components.FromSI(th.Units, components.QuantityLength, p.PropDiamM), components.FromSI(th.Units, components.QuantityLength, 0.10), components.FromSI(th.Units, components.QuantityLength, 0.90), components.FromSI(th.Units, components.QuantityLength, 0.3556), components.FromSI(th.Units, components.QuantityLength, 0.0254), components.UnitSuffix(th.Units, components.QuantityLength), func(v float64) {
 			next := s.params
-			next.PropDiamM = clampF(v, 0.10, 0.90)
+			next.PropDiamM = clampF(components.ToSI(th.Units, components.QuantityLength, v), 0.10, 0.90)
 			syncToModel(next)
 		}},
-		{7, "Prop Pitch P", fmt.Sprintf("%.3f m (%.1f in)", p.PropPitchM, p.PropPitchM/0.0254), p.PropPitchM, 0.04, 0.60, 0.1778, 0.0127, "m", func(v float64) {
+		{7, "Prop Pitch P", components.FormatUnitValue(th.Units, components.QuantityLength, p.PropPitchM, 3), components.FromSI(th.Units, components.QuantityLength, p.PropPitchM), components.FromSI(th.Units, components.QuantityLength, 0.04), components.FromSI(th.Units, components.QuantityLength, 0.60), components.FromSI(th.Units, components.QuantityLength, 0.1778), components.FromSI(th.Units, components.QuantityLength, 0.0127), components.UnitSuffix(th.Units, components.QuantityLength), func(v float64) {
 			next := s.params
-			next.PropPitchM = clampF(v, 0.04, 0.60)
+			next.PropPitchM = clampF(components.ToSI(th.Units, components.QuantityLength, v), 0.04, 0.60)
 			syncToModel(next)
 		}},
 	}
@@ -422,7 +239,7 @@ func (s *ElectricUAVCardState) LayoutRows(th *theme.Theme, ctrl *app.Controller,
 	}
 
 	readouts := [][2]string{
-		{"Static / Cruise Thrust", fmt.Sprintf("%.1f N / %.1f N (P/D %.2f)", res.StaticThrustN, res.CruiseThrustN, res.PitchToDiamRatio)},
+		{"Static / Cruise Thrust", fmt.Sprintf("%s / %s (P/D %.2f)", components.FormatForce(th, res.StaticThrustN), components.FormatForce(th, res.CruiseThrustN), res.PitchToDiamRatio)},
 		{"Motor Current & Voltage", fmt.Sprintf("%.1f A @ %.1f V (%.0f RPM)", res.CruiseCurrentA, res.TerminalVoltV, res.CruiseRPM)},
 		{"Elec / Shaft Power", fmt.Sprintf("%.0f W / %.0f W (eta %.1f%%)", res.ElecPowerW, res.ShaftPowerW, res.SystemEfficiency*100.0)},
 		{"Battery C-Rate Load", cRateText},
