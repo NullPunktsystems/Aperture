@@ -734,6 +734,14 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 			outImg = p.fb.Image
 		}
 		p.cachedOp = paint.NewImageOp(outImg)
+		if p.zeroCopy == nil {
+			p.zeroCopy = viewport.NewZeroCopyBridge(nil, 0, nil)
+		}
+		if backend != nil {
+			_, _, _ = p.zeroCopy.UpdateFromBackend(backend, outImg)
+		} else {
+			_ = p.zeroCopy.UpdateFallback(outImg)
+		}
 		p.blurSeq++
 		p.cachedSharpImg = outImg
 		p.cachedBlurSize = image.Pt(physW, physH)
@@ -741,6 +749,7 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		p.cacheValid = true
 	}
 	cachedOp := p.cachedOp
+	zc := p.zeroCopy
 	liveRTHasGPU := backend != nil && !isBackendFallback(backend)
 	p.renderMu.Unlock()
 
@@ -748,8 +757,13 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 		gtx.Execute(op.InvalidateCmd{})
 	}
 
-	cachedOp.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
+	if zc == nil {
+		cachedOp.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+	} else if _, ok := zc.Present(gtx.Ops); !ok {
+		cachedOp.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+	}
 
 	// Draw translucent 2D marquee selection box while Shift+Dragging
 	if p.marqueeActive {

@@ -28,17 +28,16 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 		}
 		return
 	}
-	if s.boardImportOpen || s.bpModalOpen || s.pluginsModalOpen {
+	if s.boardImportModal.IsOpen() || s.bpModal.IsOpen() || s.pluginsModalOpen || s.pluginsModal.IsOpen() {
 		for {
 			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 			if !ok {
 				break
 			}
 			if ke, ok := ev.(key.Event); ok && ke.State == key.Press {
-				s.boardImportOpen = false
-				s.boardImportErr = ""
-				s.bpModalOpen = false
-				s.bpModalErr = ""
+				s.boardImportModal.Close()
+				s.bpModal.Close()
+				s.pluginsModal.Close()
 				s.pluginsModalOpen = false
 				s.ctrl.MarkDirty(uiapp.DirtyLayout)
 			}

@@ -64,6 +64,17 @@ type l3WorkBuf struct {
 	adjOff       []int
 	adjData      []int
 	seen         []int
+	emitHead     []int
+	emitNext     []int
+	emitOut      []uint32
+	emitNrm      []math3d.Vec3
+	fieldSlab    []float64
+	symHead      map[l3BucketKey]int
+}
+
+type l3BucketKey struct {
+	isTri      uint8
+	qx, qy, qz int64
 }
 
 var l3BufPool = sync.Pool{
@@ -245,6 +256,24 @@ func precomputeWakeEdges(pm *mesh.PanelMesh, vInf math3d.Vec3) []wakeEdgePrecomp
 	return out
 }
 
+func panelPairNearField(px, py, pz float64, soa *panelSoA, j int) (cij, bij float64) {
+	njx, njy, njz := soa.nx[j], soa.ny[j], soa.nz[j]
+	w := soa.qWeight[j]
+	base := 4 * j
+	qx, qy, qz := soa.qx[base:base+4], soa.qy[base:base+4], soa.qz[base:base+4]
+	qc := int(soa.qCount[j])
+	for q := 0; q < qc; q++ {
+		dx := px - qx[q]
+		dy := py - qy[q]
+		dz := pz - qz[q]
+		d2 := dx*dx + dy*dy + dz*dz + 1e-10
+		invR := 1.0 / math.Sqrt(d2)
+		cij += w * (dx*njx + dy*njy + dz*njz) * (invR * invR * invR)
+		bij -= w * invR
+	}
+	return cij, bij
+}
+
 func panelPairInfluence(px, py, pz float64, soa *panelSoA, i, j int) (cij, bij float64) {
 	if i == j {
 		return -0.5, soa.bii[j]
@@ -256,31 +285,15 @@ func panelPairInfluence(px, py, pz float64, soa *panelSoA, i, j int) (cij, bij f
 	ry := py - soa.cy[j]
 	rz := pz - soa.cz[j]
 	r2 := rx*rx + ry*ry + rz*rz
+	if r2 > soa.nearR2[j] {
+		invR := 1.0 / math.Sqrt(r2)
+		a4p := soa.areaInv4Pi[j]
+		return a4p * (rx*soa.nx[j] + ry*soa.ny[j] + rz*soa.nz[j]) * (invR * invR * invR), -a4p * invR
+	}
 	if r2 < 1e-24 {
 		return 0, 0
 	}
-	if r2 > soa.nearR2[j] {
-		invR := 1.0 / math.Sqrt(r2)
-		invR3 := invR * invR * invR
-		a4p := soa.areaInv4Pi[j]
-		rdotn := rx*soa.nx[j] + ry*soa.ny[j] + rz*soa.nz[j]
-		return a4p * rdotn * invR3, -a4p * invR
-	}
-	// Near-field precomputed 3-point (tri) or 4-point (quad) Gauss quadrature.
-	njx, njy, njz := soa.nx[j], soa.ny[j], soa.nz[j]
-	w := soa.qWeight[j]
-	base := 4 * j
-	qc := int(soa.qCount[j])
-	for q := 0; q < qc; q++ {
-		dx := px - soa.qx[base+q]
-		dy := py - soa.qy[base+q]
-		dz := pz - soa.qz[base+q]
-		d2 := dx*dx + dy*dy + dz*dz + 1e-10
-		invR := 1.0 / math.Sqrt(d2)
-		cij += w * (dx*njx + dy*njy + dz*njz) * (invR * invR * invR)
-		bij -= w * invR
-	}
-	return cij, bij
+	return panelPairNearField(px, py, pz, soa, j)
 }
 
 func wakeEdgeInfluence(pi math3d.Vec3, we *wakeEdgePrecomp) float64 {
@@ -336,11 +349,17 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 		return nil
 	}
 
-	type bKey struct {
-		isTri      uint8
-		qx, qy, qz int64
+	var head map[l3BucketKey]int
+	if wb != nil {
+		if wb.symHead == nil {
+			wb.symHead = make(map[l3BucketKey]int, m)
+		} else {
+			clear(wb.symHead)
+		}
+		head = wb.symHead
+	} else {
+		head = make(map[l3BucketKey]int, m)
 	}
-	head := make(map[bKey]int, m)
 	var next []int
 	var used []bool
 	var rightMatched, mirrorOf []int
@@ -361,7 +380,7 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 		mirrorOf = make([]int, n)
 	}
 	for pos, ri := range rightCand {
-		k := bKey{
+		k := l3BucketKey{
 			isTri: soa.qCount[ri],
 			qx:    int64(math.Round(soa.cx[ri] * invQ)),
 			qy:    int64(math.Round(soa.cy[ri] * invQ)),
@@ -375,7 +394,7 @@ func detectL3YSymmetry(pm *mesh.PanelMesh, soa *panelSoA, wakes []wakeEdgePrecom
 		head[k] = pos
 	}
 	for idx, li := range leftCand {
-		k := bKey{
+		k := l3BucketKey{
 			isTri: soa.qCount[li],
 			qx:    int64(math.Round(soa.cx[li] * invQ)),
 			qy:    int64(math.Round(-soa.cy[li] * invQ)),
@@ -473,10 +492,14 @@ func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wak
 		isRight[rightIdx[ii]] = true
 	}
 
+	cx, cy, cz := soa.cx, soa.cy, soa.cz
+	nx, ny, nz := soa.nx, soa.ny, soa.nz
+	area, areaInv4Pi, nearR2, bii := soa.area, soa.areaInv4Pi, soa.nearR2, soa.bii
+
 	linalg.ParallelFor(ctx, 0, m, maxWorkers, func(iStart, iEnd int) {
 		for ii := iStart; ii < iEnd; ii++ {
 			i := leftIdx[ii]
-			px, py, pz := soa.cx[i], soa.cy[i], soa.cz[i]
+			px, py, pz := cx[i], cy[i], cz[i]
 			pi := math3d.Vec3{X: px, Y: py, Z: pz}
 			symRow := cSym[ii*m : (ii+1)*m]
 			var antiRow []float64
@@ -487,8 +510,38 @@ func solveL3Sym(ctx context.Context, soa *panelSoA, sigma []float64, wakes []wak
 			for jj := 0; jj < m; jj++ {
 				lj := leftIdx[jj]
 				rj := rightIdx[jj]
-				cLL, bLL := panelPairInfluence(px, py, pz, soa, i, lj)
-				cLR, bLR := panelPairInfluence(px, py, pz, soa, i, rj)
+				var cLL, bLL float64
+				if i == lj {
+					cLL, bLL = -0.5, bii[lj]
+				} else if area[lj] >= 1e-14 {
+					rx := px - cx[lj]
+					ry := py - cy[lj]
+					rz := pz - cz[lj]
+					r2 := rx*rx + ry*ry + rz*rz
+					if r2 > nearR2[lj] {
+						invR := 1.0 / math.Sqrt(r2)
+						a4p := areaInv4Pi[lj]
+						cLL = a4p * (rx*nx[lj] + ry*ny[lj] + rz*nz[lj]) * (invR * invR * invR)
+						bLL = -a4p * invR
+					} else if r2 >= 1e-24 {
+						cLL, bLL = panelPairNearField(px, py, pz, soa, lj)
+					}
+				}
+				var cLR, bLR float64
+				if area[rj] >= 1e-14 {
+					rx := px - cx[rj]
+					ry := py - cy[rj]
+					rz := pz - cz[rj]
+					r2 := rx*rx + ry*ry + rz*rz
+					if r2 > nearR2[rj] {
+						invR := 1.0 / math.Sqrt(r2)
+						a4p := areaInv4Pi[rj]
+						cLR = a4p * (rx*nx[rj] + ry*ny[rj] + rz*nz[rj]) * (invR * invR * invR)
+						bLR = -a4p * invR
+					} else if r2 >= 1e-24 {
+						cLR, bLR = panelPairNearField(px, py, pz, soa, rj)
+					}
+				}
 				symRow[jj] = cLL + cLR
 				if isPureSym {
 					biSigmaL += (bLL + bLR) * sigma[lj]

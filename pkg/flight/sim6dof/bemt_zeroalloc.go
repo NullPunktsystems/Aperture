@@ -25,10 +25,28 @@ func bemtDefaultIfZero(v, def float64) float64 {
 	return v
 }
 
+func bemtPrandtlFactor(f float64) float64 {
+	const invPi2 = 2.0 / math.Pi
+	if f >= 37.0 {
+		return 1.0
+	}
+	if f <= 0 {
+		return 0.0
+	}
+	e := math.Exp(-f)
+	if f >= 3.0 {
+		e2 := e * e
+		return 1.0 - invPi2*e*(1.0+e2*(1.0/6.0+e2*(3.0/40.0+e2*(5.0/112.0))))
+	}
+	if e > 1.0 {
+		e = 1.0
+	}
+	return invPi2 * math.Acos(e)
+}
+
 func bemtEvalResidual(
 	phi, beta, alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR float64,
 ) (res, F, sPhi, cPhi, cn, ct float64) {
-	const invPi2 = 2.0 / math.Pi
 	sPhi, cPhi = math.Sincos(phi)
 	if sPhi < 1e-6 {
 		sPhi = 1e-6
@@ -36,15 +54,7 @@ func bemtEvalResidual(
 	if cPhi < 1e-6 {
 		cPhi = 1e-6
 	}
-	fTip := tipCoef / sPhi
-	fHub := hubCoef / sPhi
-	F = 1.0
-	if fTip < 37.0 {
-		F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fTip)))
-	}
-	if fHub < 37.0 {
-		F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fHub)))
-	}
+	F = bemtPrandtlFactor(tipCoef/sPhi) * bemtPrandtlFactor(hubCoef/sPhi)
 	if F < 1e-4 {
 		F = 1e-4
 	}
@@ -83,7 +93,8 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 	for i := 0; i < n; i++ {
 		st := spec.Stations[i]
 		if !isFinite(st.RadiusM) || !isFinite(st.ChordM) || st.ChordM <= 0 ||
-			!isFinite(st.TwistRad) || !isFinite(st.Alpha0L) {
+			!isFinite(st.TwistRad) || !isFinite(st.Alpha0L) ||
+			!isFinite(st.ClAlpha) || !isFinite(st.Cd0) || !isFinite(st.ClMax) {
 			return BEMTScalarResult{}
 		}
 	}
@@ -95,6 +106,10 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 
 	var thrust, torque float64
 	var prevDT, prevDQ, prevR float64
+	const phiMin = 1e-4
+	const phiMax = 0.5*math.Pi - 1e-4
+	hasPrevPhi := false
+	prevPhiSol := 0.0
 
 	for i := 0; i < n; i++ {
 		st := spec.Stations[i]
@@ -110,44 +125,65 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 			hubCoef := (0.5 * b) * (r - rHub) / rHub
 			lambdaR := vAxial / (omega * r)
 
-			const phiMin = 1e-4
-			const phiMax = 0.5*math.Pi - 1e-4
-			lo, hi := phiMin, phiMax
-			rLo, _, _, _, _, _ := bemtEvalResidual(lo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-			rHi, _, _, _, _, _ := bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-			hasBracket := (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
-			if !hasBracket {
-				const scanN = 24
-				prevPhi := phiMin
-				prevR := rLo
-				bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
-				bestAbs := math.Inf(1)
-				for s := 1; s <= scanN; s++ {
-					curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
-					curR, _, _, _, _, _ := bemtEvalResidual(curPhi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
-					if math.Abs(curR) < bestAbs {
-						bestAbs = math.Abs(curR)
-						bestPhi = curPhi
-					}
-					if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
-						lo, rLo = prevPhi, prevR
-						hi, rHi = curPhi, curR
-						hasBracket = true
-						break
-					}
-					prevPhi, prevR = curPhi, curR
-				}
+			var lo, hi, rLo, rHi float64
+			hasBracket := false
+			var guess float64
+			if hasPrevPhi {
+				guess = prevPhiSol
+			} else if lambdaR > 0 {
+				guess = math.Atan(lambdaR) + 0.06
+			} else {
+				guess = math.Min(0.25, math.Max(0.05, 0.5*beta))
+			}
+			if guess < phiMin+0.02 {
+				guess = phiMin + 0.02
+			} else if guess > phiMax-0.02 {
+				guess = phiMax - 0.02
+			}
+			gLo := math.Max(phiMin, guess-0.14)
+			gHi := math.Min(phiMax, guess+0.14)
+			rGLo, _, _, _, _, _ := bemtEvalResidual(gLo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			rGHi, _, _, _, _, _ := bemtEvalResidual(gHi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			if (rGLo <= 0 && rGHi >= 0) || (rGLo >= 0 && rGHi <= 0) {
+				lo, hi, rLo, rHi = gLo, gHi, rGLo, rGHi
+				hasBracket = true
+			} else {
+				lo, hi = phiMin, phiMax
+				rLo, _, _, _, _, _ = bemtEvalResidual(lo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+				rHi, _, _, _, _, _ = bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+				hasBracket = (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
 				if !hasBracket {
-					lo, hi = bestPhi, bestPhi
+					const scanN = 24
+					prevPhi := phiMin
+					prevR := rLo
+					bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
+					bestAbs := math.Inf(1)
+					for s := 1; s <= scanN; s++ {
+						curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
+						curR, _, _, _, _, _ := bemtEvalResidual(curPhi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+						if math.Abs(curR) < bestAbs {
+							bestAbs = math.Abs(curR)
+							bestPhi = curPhi
+						}
+						if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
+							lo, rLo = prevPhi, prevR
+							hi, rHi = curPhi, curR
+							hasBracket = true
+							break
+						}
+						prevPhi, prevR = curPhi, curR
+					}
+					if !hasBracket {
+						lo, hi = bestPhi, bestPhi
+					}
 				}
 			}
+			var F, sPhi, cPhi, cn, ct float64
+			haveFinal := false
 			if hasBracket {
-				// Safeguarded Illinois / secant-bisection hybrid: guaranteed bracketed
-				// convergence to 1e-11 rad in ~7-10 evaluations instead of 48 bisections.
 				if !isFinite(rHi) {
 					rHi, _, _, _, _, _ = bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
 				}
-				// Re-verify rHi if bracket came from scanN loop.
 				lastSide := 0
 				for iter := 0; iter < 48; iter++ {
 					if hi-lo <= 1e-11 {
@@ -165,9 +201,11 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 					if useBisect {
 						mid = 0.5 * (lo + hi)
 					}
-					rMid, _, _, _, _, _ := bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+					var rMid float64
+					rMid, F, sPhi, cPhi, cn, ct = bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
 					if math.Abs(rMid) <= 1e-11 {
 						lo, hi = mid, mid
+						haveFinal = true
 						break
 					}
 					if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
@@ -186,7 +224,11 @@ func SolveBEMTZeroAlloc(spec prop.BEMTPropSpec, v0, rho, omega, deltaBetaRad flo
 				}
 			}
 			phi := 0.5 * (lo + hi)
-			_, F, sPhi, cPhi, cn, ct := bemtEvalResidual(phi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			prevPhiSol = phi
+			hasPrevPhi = true
+			if !haveFinal {
+				_, F, sPhi, cPhi, cn, ct = bemtEvalResidual(phi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			}
 			kp := sigma * ct / (4.0 * F * sPhi * cPhi)
 			if kp > 5.0 {
 				kp = 5.0

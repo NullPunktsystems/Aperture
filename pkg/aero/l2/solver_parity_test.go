@@ -3,6 +3,7 @@ package l2
 import (
 	"context"
 	"math"
+	"sync"
 	"testing"
 )
 
@@ -34,7 +35,7 @@ func TestSymSolverExactParityWithFullSolver(t *testing.T) {
 	}
 	fullSolver.sym = nil
 	fullSolver.luSym = nil
-	fullSolver.luAnti = nil
+	fullSolver.luAnti.Store(nil)
 	if err := fullSolver.assembleAndFactorFull(context.Background()); err != nil {
 		t.Fatalf("assembleAndFactorFull: %v", err)
 	}
@@ -64,4 +65,40 @@ func TestSymSolverExactParityWithFullSolver(t *testing.T) {
 	check("Cmq", symSol.Derivs.Cmq, fullSol.Derivs.Cmq)
 	check("Clp", symSol.Derivs.Clp, fullSol.Derivs.Clp)
 	check("Cnr", symSol.Derivs.Cnr, fullSol.Derivs.Cnr)
+}
+
+func TestSolverConcurrentLazyAntiRace(t *testing.T) {
+	mesh := buildONERAM6Mesh(8, 3)
+	cfg := Config{Mach: 0.25, Alpha: 4.0 * math.Pi / 180.0}
+	solver, err := newSolverInternal(context.Background(), mesh, cfg, false)
+	if err != nil {
+		t.Fatalf("newSolverInternal: %v", err)
+	}
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			c := cfg
+			c.Beta = float64(id+1) * 0.01
+			c.ComputeDerivs = id%2 == 0
+			sol, err := solver.SolveConfig(c)
+			if err != nil {
+				t.Errorf("goroutine %d SolveConfig: %v", id, err)
+				return
+			}
+			if math.IsNaN(sol.CL) || math.IsInf(sol.CL, 0) {
+				t.Errorf("goroutine %d non-finite CL: %v", id, sol.CL)
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestSolverRejectsNonFiniteRefGeometry(t *testing.T) {
+	mesh := buildONERAM6Mesh(4, 2)
+	mesh.Ref.SRef = math.NaN()
+	if _, err := NewSolver(context.Background(), mesh, Config{Mach: 0.2}); err == nil {
+		t.Fatal("expected error for NaN SRef")
+	}
 }

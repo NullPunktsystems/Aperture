@@ -237,14 +237,19 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 	}
 	switch cmdID {
 	case "import_np_board":
-		s.boardImportOpen = true
-		s.boardImportErr = ""
+		s.boardImportModal.Open()
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 		s.ensureWorkbench().CloseMenu()
 		s.aircraftPickerOpen = false
+		s.aircraftPicker.Close()
 		return
 	case "open_aircraft_picker":
 		s.aircraftPickerOpen = !s.aircraftPickerOpen
+		if s.aircraftPickerOpen {
+			s.aircraftPicker.Open()
+		} else {
+			s.aircraftPicker.Close()
+		}
 		s.ensureWorkbench().CloseMenu()
 		return
 	case "start_screen":
@@ -444,8 +449,7 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.Viewport.AttachSnapNodes = !s.ctrl.Viewport.AttachSnapNodes
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 	case "import_blueprint_plane":
-		s.bpModalOpen = true
-		s.bpModalErr = ""
+		s.bpModal.Open()
 	case "toggle_left_dock":
 		s.ctrl.ShowLeftDock = !s.ctrl.ShowLeftDock
 		if s.ctrl.ShowLeftDock {
@@ -520,6 +524,11 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.setDocTabByID("plm")
 	case "plugins_manage":
 		s.pluginsModalOpen = !s.pluginsModalOpen
+		if s.pluginsModalOpen {
+			s.pluginsModal.Open()
+		} else {
+			s.pluginsModal.Close()
+		}
 		s.ctrl.MarkDirty(uiapp.DirtyLayout)
 	case "shade_solid":
 		panels.SetViewportShading(s.ctrl, panels.UnifiedShadingShaded)

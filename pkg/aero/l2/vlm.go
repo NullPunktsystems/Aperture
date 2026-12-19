@@ -89,11 +89,13 @@ func packSoA(mesh *aero.VLMMesh, betaScale, coreFrac float64) horseshoeSoA {
 	return soa
 }
 
-func packSoAWithBuf(mesh *aero.VLMMesh, betaScale, coreFrac float64, pooled bool) (horseshoeSoA, []float64) {
+func packSoAWithBuf(mesh *aero.VLMMesh, betaScale, coreFrac float64, pooled bool) (horseshoeSoA, *floatSlab) {
 	n := len(mesh.Panels)
+	var slab *floatSlab
 	var buf []float64
 	if pooled {
-		buf = getFloatSlab(19 * n)
+		slab = getFloatSlab(19 * n)
+		buf = slab.buf[:19*n]
 	} else {
 		buf = make([]float64, 19*n)
 	}
@@ -156,7 +158,7 @@ func packSoAWithBuf(mesh *aero.VLMMesh, betaScale, coreFrac float64, pooled bool
 		s.rcCross2[i] = rcCross2
 		s.rcCross2r02[i] = rcCross2 * r02
 	}
-	return s, buf
+	return s, slab
 }
 
 // biotSavartSegment computes unit-circulation velocity induced at P by straight filament A->B
@@ -751,12 +753,13 @@ func isPlanarMesh(mesh *aero.VLMMesh, bRef float64) bool {
 
 func extractSpanLoadFromPlan(mesh *aero.VLMMesh, plan *trefftzPlan, gamma []float64) aero.SpanLoad {
 	ns := len(plan.strips)
+	slab := make([]float64, 4*ns)
 	sl := aero.SpanLoad{
 		SurfaceID: mesh.Name,
-		Y:         make([]float64, ns),
-		Chord:     make([]float64, ns),
-		Cl:        make([]float64, ns),
-		Gamma:     make([]float64, ns),
+		Y:         slab[0*ns : 1*ns],
+		Chord:     slab[1*ns : 2*ns],
+		Cl:        slab[2*ns : 3*ns],
+		Gamma:     slab[3*ns : 4*ns],
 	}
 	for i, g := range gamma {
 		sl.Gamma[plan.panelStripIdx[i]] += g
