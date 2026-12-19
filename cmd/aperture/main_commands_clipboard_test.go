@@ -7,8 +7,43 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
+
+func TestCloneFuselageDeepIsolatesVertexMeta(t *testing.T) {
+	t.Parallel()
+	src := model.FuselageSpec{
+		ID: "fus_src",
+		Sections: []model.FuselageSection{
+			{
+				StationX:      0.5,
+				Width:         0.4,
+				Height:        0.3,
+				SmoothContour: true,
+				ContourYZ:     [][2]float64{{0, 0.15}, {0.2, 0}},
+				VertexMeta: []model.ContourVertexMeta{
+					{HardCorner: false, HasOutTangent: true, TangentOut: [2]float64{0.05, 0.01}},
+					{HardCorner: true},
+				},
+			},
+		},
+	}
+	cloned := cloneFuselageDeep(src)
+	cloned.Sections[0].VertexMeta[0].HardCorner = true
+	cloned.Sections[0].VertexMeta[0].TangentOut[0] = 0.99
+	cloned.Sections[0].ContourYZ[0][0] = 9.99
+
+	if src.Sections[0].VertexMeta[0].HardCorner {
+		t.Fatalf("mutating cloned VertexMeta mutated source HardCorner")
+	}
+	if src.Sections[0].VertexMeta[0].TangentOut[0] != 0.05 {
+		t.Fatalf("mutating cloned VertexMeta mutated source TangentOut: got %.2f, want 0.05", src.Sections[0].VertexMeta[0].TangentOut[0])
+	}
+	if src.Sections[0].ContourYZ[0][0] != 0 {
+		t.Fatalf("mutating cloned ContourYZ mutated source")
+	}
+}
 
 func TestClipboardCopyPasteUndoAndKeyShortcuts(t *testing.T) {
 	s := newTestShell(t)

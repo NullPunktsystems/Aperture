@@ -331,7 +331,9 @@ func (p *TutorialsPanel) SetPreferencesPath(path string) {
 	if p == nil {
 		return
 	}
+	p.asyncMu.Lock()
 	p.prefsPath = strings.TrimSpace(path)
+	p.asyncMu.Unlock()
 }
 
 // SelectScenario activates the requested walkthrough scenario and clears Dismissed.
@@ -343,6 +345,7 @@ func (p *TutorialsPanel) SelectScenario(id WalkthroughID) bool {
 	if idx < 0 {
 		return false
 	}
+	p.asyncMu.Lock()
 	p.ActiveScenario = id
 	p.Active = true
 	p.Dismissed = false
@@ -352,6 +355,7 @@ func (p *TutorialsPanel) SelectScenario(id WalkthroughID) bool {
 		p.StepIndex = 0
 	}
 	p.lastStatus = ""
+	p.asyncMu.Unlock()
 	p.captureBaselineRevision()
 	p.persistBestEffort()
 	p.markDirty()
@@ -363,6 +367,7 @@ func (p *TutorialsPanel) ResetScenario() {
 	if p == nil {
 		return
 	}
+	p.asyncMu.Lock()
 	id := p.ActiveScenario
 	p.stepProgress[id] = 0
 	p.completedScenarios[id] = false
@@ -371,6 +376,7 @@ func (p *TutorialsPanel) ResetScenario() {
 	p.Active = true
 	p.Dismissed = false
 	p.lastStatus = ""
+	p.asyncMu.Unlock()
 	p.captureBaselineRevision()
 	p.persistBestEffort()
 	p.markDirty()
@@ -381,8 +387,10 @@ func (p *TutorialsPanel) Dismiss() {
 	if p == nil {
 		return
 	}
+	p.asyncMu.Lock()
 	p.Dismissed = true
 	p.Active = false
+	p.asyncMu.Unlock()
 	p.persistBestEffort()
 	p.markDirty()
 }
@@ -392,8 +400,10 @@ func (p *TutorialsPanel) Reopen() {
 	if p == nil {
 		return
 	}
+	p.asyncMu.Lock()
 	p.Dismissed = false
 	p.Active = true
+	p.asyncMu.Unlock()
 	p.persistBestEffort()
 	p.markDirty()
 }
@@ -403,7 +413,10 @@ func (p *TutorialsPanel) IsScenarioCompleted(id WalkthroughID) bool {
 	if p == nil {
 		return false
 	}
-	return p.completedScenarios[id]
+	p.asyncMu.Lock()
+	done := p.completedScenarios[id]
+	p.asyncMu.Unlock()
+	return done
 }
 
 // CurrentScenario returns the active WalkthroughScenario definition.
@@ -411,7 +424,10 @@ func (p *TutorialsPanel) CurrentScenario() (WalkthroughScenario, bool) {
 	if p == nil {
 		return WalkthroughScenario{}, false
 	}
-	idx := p.scenarioIndex(p.ActiveScenario)
+	p.asyncMu.Lock()
+	activeID := p.ActiveScenario
+	p.asyncMu.Unlock()
+	idx := p.scenarioIndex(activeID)
 	if idx < 0 {
 		return WalkthroughScenario{}, false
 	}
@@ -425,6 +441,9 @@ func (p *TutorialsPanel) CurrentSnapshot() ModelSnapshot {
 	}
 	p.asyncMu.Lock()
 	verified := p.exportVerified[p.ActiveScenario]
+	baseline := p.baselineRev
+	localModel := p.localModel
+	localAero := p.localAero
 	p.asyncMu.Unlock()
 	if p.ctrl != nil {
 		m, _ := p.ctrl.ModelAndHardwareSnapshot()
@@ -433,23 +452,30 @@ func (p *TutorialsPanel) CurrentSnapshot() ModelSnapshot {
 			verified = true
 		}
 		a, _ := p.ctrl.LiveAeroMassSnapshot()
-		return SnapshotFromModelAndAero(m, a, p.baselineRev, verified)
+		return SnapshotFromModelAndAero(m, a, baseline, verified)
 	}
-	return SnapshotFromModelAndAero(p.localModel, p.localAero, p.baselineRev, verified)
+	return SnapshotFromModelAndAero(localModel, localAero, baseline, verified)
 }
 
 // EvaluateSnapshot inspects snap against the active scenario's step predicates and
 // auto-advances through all consecutively satisfied steps. Returns true if progress changed.
 func (p *TutorialsPanel) EvaluateSnapshot(snap ModelSnapshot) bool {
-	if p == nil || p.Dismissed || !p.Active {
+	if p == nil {
+		return false
+	}
+	p.asyncMu.Lock()
+	if p.Dismissed || !p.Active {
+		p.asyncMu.Unlock()
 		return false
 	}
 	idx := p.scenarioIndex(p.ActiveScenario)
 	if idx < 0 {
+		p.asyncMu.Unlock()
 		return false
 	}
 	sc := p.scenarios[idx]
 	if p.completedScenarios[sc.ID] {
+		p.asyncMu.Unlock()
 		return false
 	}
 
@@ -468,6 +494,7 @@ func (p *TutorialsPanel) EvaluateSnapshot(snap ModelSnapshot) bool {
 		p.lastStatus = fmt.Sprintf("Completed %s walkthrough", sc.Title)
 		advanced = true
 	}
+	p.asyncMu.Unlock()
 	if advanced {
 		p.persistBestEffort()
 		p.markDirty()
@@ -477,7 +504,13 @@ func (p *TutorialsPanel) EvaluateSnapshot(snap ModelSnapshot) bool {
 
 // SyncFromController evaluates the live controller snapshot for canvas auto-advance.
 func (p *TutorialsPanel) SyncFromController() bool {
-	if p == nil || p.Dismissed || !p.Active {
+	if p == nil {
+		return false
+	}
+	p.asyncMu.Lock()
+	skip := p.Dismissed || !p.Active
+	p.asyncMu.Unlock()
+	if skip {
 		return false
 	}
 	return p.EvaluateSnapshot(p.CurrentSnapshot())
@@ -528,28 +561,37 @@ func (p *TutorialsPanel) ApplyCurrentStep() error {
 	if p == nil {
 		return errors.New("tutorials: nil panel")
 	}
-	idx := p.scenarioIndex(p.ActiveScenario)
+	p.asyncMu.Lock()
+	activeID := p.ActiveScenario
+	idx := p.scenarioIndex(activeID)
 	if idx < 0 {
-		return fmt.Errorf("tutorials: unknown scenario %q", p.ActiveScenario)
+		p.asyncMu.Unlock()
+		return fmt.Errorf("tutorials: unknown scenario %q", activeID)
 	}
 	sc := p.scenarios[idx]
 	if p.completedScenarios[sc.ID] || p.StepIndex >= len(sc.Steps) {
 		p.completedScenarios[sc.ID] = true
+		p.asyncMu.Unlock()
 		p.persistBestEffort()
 		return nil
 	}
-
 	step := sc.Steps[p.StepIndex]
+	p.asyncMu.Unlock()
+
 	if step.Apply != nil {
 		if err := step.Apply(p); err != nil {
+			p.asyncMu.Lock()
 			p.lastStatus = err.Error()
+			p.asyncMu.Unlock()
 			return err
 		}
 	}
 	snap := p.CurrentSnapshot()
 	if step.Predicate != nil && !step.Predicate(snap) {
 		err := fmt.Errorf("tutorials: step %q predicate not yet satisfied (CLAlpha=%.3f SM=%.2f%% aero=%v)", step.Title, snap.CLAlpha, snap.StaticMarginPct, snap.AeroConverged)
+		p.asyncMu.Lock()
 		p.lastStatus = err.Error()
+		p.asyncMu.Unlock()
 		return err
 	}
 	p.EvaluateSnapshot(snap)
@@ -563,7 +605,9 @@ func (p *TutorialsPanel) SavePreferences(path string) error {
 	}
 	target := strings.TrimSpace(path)
 	if target == "" {
+		p.asyncMu.Lock()
 		target = p.prefsPath
+		p.asyncMu.Unlock()
 	}
 	if target == "" {
 		return errors.New("tutorials: empty preferences path")
@@ -589,7 +633,9 @@ func (p *TutorialsPanel) SavePreferences(path string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("tutorials: commit preferences: %w", err)
 	}
+	p.asyncMu.Lock()
 	p.prefsPath = clean
+	p.asyncMu.Unlock()
 	return nil
 }
 
@@ -600,7 +646,9 @@ func (p *TutorialsPanel) LoadPreferences(path string) error {
 	}
 	target := strings.TrimSpace(path)
 	if target == "" {
+		p.asyncMu.Lock()
 		target = p.prefsPath
+		p.asyncMu.Unlock()
 	}
 	if target == "" {
 		return errors.New("tutorials: empty preferences path")
@@ -617,13 +665,17 @@ func (p *TutorialsPanel) LoadPreferences(path string) error {
 	if err := json.Unmarshal(raw, &prefs); err != nil {
 		return fmt.Errorf("tutorials: decode preferences: %w", err)
 	}
+	p.asyncMu.Lock()
 	p.prefsPath = clean
+	p.asyncMu.Unlock()
 	p.ApplyPreferences(prefs)
 	return nil
 }
 
 // ExportPreferences snapshots the panel's persistence state.
 func (p *TutorialsPanel) ExportPreferences() TutorialPreferences {
+	p.asyncMu.Lock()
+	defer p.asyncMu.Unlock()
 	prog := make(map[WalkthroughID]int, len(p.stepProgress))
 	for k, v := range p.stepProgress {
 		prog[k] = v
@@ -647,6 +699,8 @@ func (p *TutorialsPanel) ApplyPreferences(prefs TutorialPreferences) {
 	if p == nil {
 		return
 	}
+	p.asyncMu.Lock()
+	defer p.asyncMu.Unlock()
 	p.Dismissed = prefs.Dismissed
 	p.Active = prefs.Active && !prefs.Dismissed
 	if p.scenarioIndex(prefs.ActiveScenario) >= 0 {
@@ -675,26 +729,37 @@ func (p *TutorialsPanel) ApplyPreferences(prefs TutorialPreferences) {
 // HARD INVARIANT: When Dismissed == true or Active == false, returns zero layout.Dimensions{}
 // immediately with 0 allocations and 0 redraw scheduling.
 func (p *TutorialsPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if p == nil || p.Dismissed || !p.Active || th == nil {
+	if p == nil || th == nil {
+		return layout.Dimensions{}
+	}
+	p.asyncMu.Lock()
+	hidden := p.Dismissed || !p.Active
+	p.asyncMu.Unlock()
+	if hidden {
 		return layout.Dimensions{}
 	}
 
 	p.SyncFromController()
-	scIdx := p.scenarioIndex(p.ActiveScenario)
+	p.asyncMu.Lock()
+	activeID := p.ActiveScenario
+	stepIndex := p.StepIndex
+	scIdx := p.scenarioIndex(activeID)
 	if scIdx < 0 {
+		p.asyncMu.Unlock()
 		return layout.Dimensions{}
 	}
 	sc := p.scenarios[scIdx]
 	totalSteps := len(sc.Steps)
-	done := p.completedScenarios[sc.ID] || p.StepIndex >= totalSteps
+	done := p.completedScenarios[sc.ID] || stepIndex >= totalSteps
+	p.asyncMu.Unlock()
 
 	stepLabel := fmt.Sprintf("COMPLETE %d/%d", totalSteps, totalSteps)
 	stepTitle := sc.Title + " Ready"
 	stepHint := "All guided verification checks passed. Switch scenarios, reset, or dismiss."
 	ctaLabel := "Done"
-	if !done && totalSteps > 0 {
-		cur := sc.Steps[p.StepIndex]
-		stepLabel = fmt.Sprintf("STEP %d/%d", p.StepIndex+1, totalSteps)
+	if !done && totalSteps > 0 && stepIndex >= 0 && stepIndex < totalSteps {
+		cur := sc.Steps[stepIndex]
+		stepLabel = fmt.Sprintf("STEP %d/%d", stepIndex+1, totalSteps)
 		stepTitle = cur.Title
 		stepHint = cur.Instruction
 		ctaLabel = "Apply Step"
@@ -804,9 +869,12 @@ func (p *TutorialsPanel) layoutScenarioButton(gtx layout.Context, th *theme.Them
 		return layout.Dimensions{}
 	}
 	sc := p.scenarios[idx]
+	p.asyncMu.Lock()
 	active := p.ActiveScenario == sc.ID
+	completed := p.completedScenarios[sc.ID]
+	p.asyncMu.Unlock()
 	label := sc.Title
-	if p.completedScenarios[sc.ID] {
+	if completed {
 		label += " [OK]"
 	}
 	return components.Button(gtx, th, &p.scenarioClks[idx], label, components.ButtonSecondary, components.ButtonCompact, active, func() {
@@ -826,18 +894,25 @@ func (p *TutorialsPanel) scenarioIndex(id WalkthroughID) int {
 func (p *TutorialsPanel) captureBaselineRevision() {
 	if p.ctrl != nil {
 		if m, _ := p.ctrl.ModelAndHardwareSnapshot(); m != nil {
+			p.asyncMu.Lock()
 			p.baselineRev = m.Revision
+			p.asyncMu.Unlock()
 			return
 		}
 	}
+	p.asyncMu.Lock()
 	if p.localModel != nil {
 		p.baselineRev = p.localModel.Revision
 	}
+	p.asyncMu.Unlock()
 }
 
 func (p *TutorialsPanel) persistBestEffort() {
-	if p.prefsPath != "" {
-		_ = p.SavePreferences(p.prefsPath)
+	p.asyncMu.Lock()
+	path := p.prefsPath
+	p.asyncMu.Unlock()
+	if path != "" {
+		_ = p.SavePreferences(path)
 	}
 }
 

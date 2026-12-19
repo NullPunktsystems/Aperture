@@ -29,6 +29,9 @@ func cloneFuselageDeep(src model.FuselageSpec) model.FuselageSpec {
 			if len(sec.ContourYZ) > 0 {
 				sCopy.ContourYZ = append([][2]float64(nil), sec.ContourYZ...)
 			}
+			if len(sec.VertexMeta) > 0 {
+				sCopy.VertexMeta = append([]model.ContourVertexMeta(nil), sec.VertexMeta...)
+			}
 			dst.Sections[i] = sCopy
 		}
 	}

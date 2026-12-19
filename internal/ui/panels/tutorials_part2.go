@@ -22,12 +22,21 @@ func (p *TutorialsPanel) currentOrBlankModel(name, classification string) (*mode
 			return m.Clone()
 		}
 	}
-	if p.localModel != nil {
-		return p.localModel.Clone()
+	p.asyncMu.Lock()
+	lm := p.localModel
+	p.asyncMu.Unlock()
+	if lm != nil {
+		return lm.Clone()
 	}
 	m := kinematics.NewBlankAircraft(name, classification)
 	_ = m.Finalize()
 	return m, nil
+}
+
+func (p *TutorialsPanel) setLocalAero(st app.LiveAeroState) {
+	p.asyncMu.Lock()
+	p.localAero = st
+	p.asyncMu.Unlock()
 }
 
 func (p *TutorialsPanel) commitModel(m *model.AircraftModel, refreshPhysics bool) error {
@@ -47,8 +56,12 @@ func (p *TutorialsPanel) commitModel(m *model.AircraftModel, refreshPhysics bool
 		if err != nil {
 			return err
 		}
+		p.asyncMu.Lock()
+		activeScenario := p.ActiveScenario
+		stepIndex := p.StepIndex
+		p.asyncMu.Unlock()
 		cmd := &model.FuncCommand{
-			CmdID: fmt.Sprintf("tutorial-step-%s-%d", p.ActiveScenario, p.StepIndex),
+			CmdID: fmt.Sprintf("tutorial-step-%s-%d", activeScenario, stepIndex),
 			Desc:  "Guided Walkthrough: " + m.Meta.Name,
 			Paths: []string{"meta", "ref", "geometry", "propulsion", "mass_items", "structure", "fcs"},
 			DoFn: func(dst *model.AircraftModel) error {
@@ -94,7 +107,9 @@ func (p *TutorialsPanel) commitModel(m *model.AircraftModel, refreshPhysics bool
 		}
 		return nil
 	}
+	p.asyncMu.Lock()
 	p.localModel = m
+	p.asyncMu.Unlock()
 	return nil
 }
 
@@ -121,7 +136,7 @@ func buildUAV2MScenario() WalkthroughScenario {
 				},
 				Apply: func(p *TutorialsPanel) error {
 					m := kinematics.NewBlankAircraft("Explorer-2M UAV", "uav")
-					p.localAero = app.LiveAeroState{}
+					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
 				},
 			},
@@ -262,12 +277,12 @@ func buildUAV2MScenario() WalkthroughScenario {
 						p.ctrl.RefreshLivePhysics(context.Background())
 						return nil
 					}
-					p.localAero = app.LiveAeroState{
+					p.setLocalAero(app.LiveAeroState{
 						CLAlpha:         5.1,
 						LDMax:           16.4,
 						StaticMarginPct: 16.5,
 						TrimConverged:   true,
-					}
+					})
 					return nil
 				},
 			},
@@ -316,7 +331,7 @@ func buildFlyingWingScenario() WalkthroughScenario {
 				},
 				Apply: func(p *TutorialsPanel) error {
 					m := kinematics.NewBlankAircraft("Tailless-180 Flying Wing", "flying_wing")
-					p.localAero = app.LiveAeroState{}
+					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
 				},
 			},
@@ -428,13 +443,13 @@ func buildFlyingWingScenario() WalkthroughScenario {
 						p.ctrl.RefreshLivePhysics(context.Background())
 						return nil
 					}
-					p.localAero = app.LiveAeroState{
+					p.setLocalAero(app.LiveAeroState{
 						CLAlpha:         4.2,
 						LDMax:           15.1,
 						StaticMarginPct: 11.4,
 						Cm0:             0.012,
 						TrimConverged:   true,
-					}
+					})
 					return nil
 				},
 			},
@@ -457,7 +472,7 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 				},
 				Apply: func(p *TutorialsPanel) error {
 					m := kinematics.NewBlankAircraft("SoundingRocket-4Fin", "rocket")
-					p.localAero = app.LiveAeroState{}
+					p.setLocalAero(app.LiveAeroState{})
 					return p.commitModel(m, false)
 				},
 			},
@@ -561,10 +576,10 @@ func buildSoundingRocketScenario() WalkthroughScenario {
 						p.ctrl.RefreshLivePhysics(context.Background())
 						return nil
 					}
-					p.localAero = app.LiveAeroState{
+					p.setLocalAero(app.LiveAeroState{
 						RocketMode:               true,
 						RocketStaticMarginWetCal: 2.45,
-					}
+					})
 					return nil
 				},
 			},
