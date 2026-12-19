@@ -2,7 +2,6 @@ package layout
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -279,18 +278,21 @@ func GenerateInternalStructure(m *model.AircraftModel, cfg StructureLayoutConfig
 		}
 		wingID := strings.TrimSpace(w.ID)
 		if wingID == "" {
-			wingID = fmt.Sprintf("wing_%d", wi+1)
+			wingID = formatIDInt("wing_", wi+1)
 		}
-		sides := []float64{1.0}
+		secCache := buildWingSectionCache(w)
+		sides := [2]float64{1.0, -1.0}
+		nSides := 1
 		if w.Symmetric {
-			sides = []float64{1.0, -1.0}
+			nSides = 2
 		}
-		for _, sign := range sides {
+		for si := 0; si < nSides; si++ {
+			sign := sides[si]
 			sideName := "right"
 			if sign < 0 {
 				sideName = "left"
 			}
-			spars, ribs, stringers, wMinD, wMaxD, wVol := generateWingStructure(w, wingID, sideName, sign, cfg)
+			spars, ribs, stringers, wMinD, wMaxD, wVol := generateWingStructure(w, wingID, sideName, sign, cfg, secCache)
 			out.Spars = append(out.Spars, spars...)
 			out.Ribs = append(out.Ribs, ribs...)
 			out.Stringers = append(out.Stringers, stringers...)
@@ -310,7 +312,7 @@ func GenerateInternalStructure(m *model.AircraftModel, cfg StructureLayoutConfig
 		}
 		fusID := strings.TrimSpace(f.ID)
 		if fusID == "" {
-			fusID = fmt.Sprintf("fuselage_%d", fi+1)
+			fusID = formatIDInt("fuselage_", fi+1)
 		}
 		bhs, strs, fVol := generateFuselageStructure(f, fusID, cfg)
 		out.Bulkheads = append(out.Bulkheads, bhs...)
@@ -349,9 +351,10 @@ type wingStationSample struct {
 	thickFrac float64
 	twistRad  float64
 	sec       *airfoil.Section
+	entry     *cachedAirfoilEntry
 }
 
-func sampleWingStation(w model.WingSpec, eta, sideSign float64) wingStationSample {
+func sampleWingStation(w model.WingSpec, eta, sideSign float64, secCache []*cachedAirfoilEntry) wingStationSample {
 	eta = clampFloat(eta, 0, 1)
 	n := len(w.Sections)
 	s0, sLast := w.Sections[0], w.Sections[n-1]
@@ -380,14 +383,16 @@ func sampleWingStation(w model.WingSpec, eta, sideSign float64) wingStationSampl
 			ds := dy * segT
 			accX += ds * math.Tan(clampFloat(finiteOr(a.SweepRad, 0), -1.35, 1.35))
 			dih := finiteOr(a.Dihedral, 0)
-			accY += ds * math.Cos(dih)
-			accZ += ds * math.Sin(dih)
+			sD, cD := math.Sincos(dih)
+			accY += ds * cD
+			accZ += ds * sD
 			break
 		}
 		accX += dy * math.Tan(clampFloat(finiteOr(a.SweepRad, 0), -1.35, 1.35))
 		dih := finiteOr(a.Dihedral, 0)
-		accY += dy * math.Cos(dih)
-		accZ += dy * math.Sin(dih)
+		sD, cD := math.Sincos(dih)
+		accY += dy * cD
+		accZ += dy * sD
 		prevY = yb
 	}
 
@@ -405,7 +410,14 @@ func sampleWingStation(w model.WingSpec, eta, sideSign float64) wingStationSampl
 		accX += sweepFrac * (rootC - chord)
 	}
 
-	sec := resolveAirfoilSection(a.Airfoil)
+	var entry *cachedAirfoilEntry
+	var sec *airfoil.Section
+	if segIdx < len(secCache) && secCache[segIdx] != nil {
+		entry = secCache[segIdx]
+		sec = entry.sec
+	} else {
+		sec = resolveAirfoilSection(a.Airfoil)
+	}
 	thickFrac := 0.12
 	if sec != nil && isFinite(sec.ThicknessRatio) && sec.ThicknessRatio > 0.02 {
 		thickFrac = sec.ThicknessRatio
@@ -418,6 +430,7 @@ func sampleWingStation(w model.WingSpec, eta, sideSign float64) wingStationSampl
 		thickFrac: thickFrac,
 		twistRad:  twist,
 		sec:       sec,
+		entry:     entry,
 	}
 }
 
@@ -435,9 +448,10 @@ func generateWingStructure(
 	wingID, sideName string,
 	sideSign float64,
 	cfg StructureLayoutConfig,
+	secCache []*cachedAirfoilEntry,
 ) ([]SparMember, []RibMember, []StringerMember, float64, float64, float64) {
-	rootS := sampleWingStation(w, 0, sideSign)
-	tipS := sampleWingStation(w, 1, sideSign)
+	rootS := sampleWingStation(w, 0, sideSign, secCache)
+	tipS := sampleWingStation(w, 1, sideSign, secCache)
 	spanM := tipS.leCAD.Sub(rootS.leCAD).Norm()
 	if !isFinite(spanM) || spanM < 0.02 {
 		return nil, nil, nil, math.Inf(1), 0, 0
@@ -451,7 +465,7 @@ func generateWingStructure(
 	sparDefs := make([]sparDef, 0, 2+len(cfg.AuxSparFracs))
 	sparDefs = append(sparDefs, sparDef{role: "front_spar", frac: cfg.FrontSparFrac})
 	for i, f := range cfg.AuxSparFracs {
-		sparDefs = append(sparDefs, sparDef{role: fmt.Sprintf("aux_spar_%d", i+1), frac: f})
+		sparDefs = append(sparDefs, sparDef{role: formatIDInt("aux_spar_", i+1), frac: f})
 	}
 	sparDefs = append(sparDefs, sparDef{role: "rear_spar", frac: cfg.RearSparFrac})
 
@@ -497,7 +511,7 @@ func generateWingStructure(
 		volM3 += length * webThickM * 0.5 * (rootH + tipH)
 
 		spars = append(spars, SparMember{
-			ID:             fmt.Sprintf("%s_%s_%s", wingID, sideName, sd.role),
+			ID:             wingID + "_" + sideName + "_" + sd.role,
 			WingID:         wingID,
 			Side:           sideName,
 			Role:           sd.role,
@@ -523,23 +537,54 @@ func generateWingStructure(
 	ribs := make([]RibMember, 0, nRibs)
 	ribThickM := cfg.RibThicknessMM / 1000.0
 
+	maxPts := 0
+	for _, e := range secCache {
+		if e != nil && len(e.finitePts) > maxPts {
+			maxPts = len(e.finitePts)
+		}
+	}
+	profileSlab := make([]math3d.Vec2, 0, nRibs*maxPts)
+	notchSlab := make([]SparNotch2D, 0, nRibs*len(sparDefs))
+	var holeSlab []LighteningHole2D
+	if cfg.LighteningHoles {
+		holeSlab = make([]LighteningHole2D, 0, nRibs*4)
+	}
+
 	for ri := 0; ri < nRibs; ri++ {
 		eta := float64(ri) / float64(nRibs-1)
-		st := sampleWingStation(w, eta, sideSign)
+		st := sampleWingStation(w, eta, sideSign, secCache)
 		chordMM := st.chord * 1000.0
 		maxThickM := st.thickFrac * st.chord
 
-		profileMM := make([]math3d.Vec2, 0, len(st.sec.Points))
-		for _, pt := range st.sec.Points {
-			if isFinite(pt.X) && isFinite(pt.Y) {
-				profileMM = append(profileMM, math3d.Vec2{X: pt.X * chordMM, Y: pt.Y * chordMM})
+		profStart := len(profileSlab)
+		if st.entry != nil {
+			for _, pt := range st.entry.finitePts {
+				profileSlab = append(profileSlab, math3d.Vec2{X: pt.X * chordMM, Y: pt.Y * chordMM})
+			}
+		} else {
+			for _, pt := range st.sec.Points {
+				if isFinite(pt.X) && isFinite(pt.Y) {
+					profileSlab = append(profileSlab, math3d.Vec2{X: pt.X * chordMM, Y: pt.Y * chordMM})
+				}
 			}
 		}
+		profileMM := profileSlab[profStart:len(profileSlab):len(profileSlab)]
 
-		notches := make([]SparNotch2D, 0, len(sparDefs))
+		if st.entry != nil && len(st.entry.sparLocalT) != len(sparDefs) {
+			st.entry.sparLocalT = make([]float64, len(sparDefs))
+			for si, sd := range sparDefs {
+				_, st.entry.sparLocalT[si] = st.sec.CamberAt(sd.frac)
+			}
+		}
+		notchStart := len(notchSlab)
 		for si, sd := range sparDefs {
-			_, localT := st.sec.CamberAt(sd.frac)
-			notches = append(notches, SparNotch2D{
+			var localT float64
+			if st.entry != nil {
+				localT = st.entry.sparLocalT[si]
+			} else {
+				_, localT = st.sec.CamberAt(sd.frac)
+			}
+			notchSlab = append(notchSlab, SparNotch2D{
 				SparID:    spars[si].ID,
 				ChordFrac: sd.frac,
 				CenterXMM: sd.frac * chordMM,
@@ -547,10 +592,15 @@ func generateWingStructure(
 				DepthMM:   math.Max(localT*chordMM*0.35, 3.0),
 			})
 		}
+		notches := notchSlab[notchStart:len(notchSlab):len(notchSlab)]
 
 		var holes []LighteningHole2D
 		if cfg.LighteningHoles {
-			holes = computeRibLighteningHoles(st.sec, chordMM, cfg.FrontSparFrac, cfg.RearSparFrac, cfg)
+			holeStart := len(holeSlab)
+			holeSlab = appendRibLighteningHoles(holeSlab, st.sec, st.entry, chordMM, cfg.FrontSparFrac, cfg.RearSparFrac, cfg)
+			if len(holeSlab) > holeStart {
+				holes = holeSlab[holeStart:len(holeSlab):len(holeSlab)]
+			}
 		}
 
 		halfT := 0.5 * maxThickM
@@ -571,7 +621,7 @@ func generateWingStructure(
 		volM3 += ribAreaM2 * ribThickM
 
 		ribs = append(ribs, RibMember{
-			ID:              fmt.Sprintf("%s_%s_rib_%02d", wingID, sideName, ri+1),
+			ID:              formatID2Digit(wingID, sideName, "rib", ri+1),
 			WingID:          wingID,
 			Side:            sideName,
 			StationIdx:      ri,
@@ -598,7 +648,7 @@ func generateWingStructure(
 		cFrac := cfg.FrontSparFrac + u*(cfg.RearSparFrac-cfg.FrontSparFrac)
 		rYC, rT := rootS.sec.CamberAt(cFrac)
 		tYC, tT := tipS.sec.CamberAt(cFrac)
-		for _, surf := range []struct {
+		for _, surf := range [2]struct {
 			kind string
 			sign float64
 		}{{"wing_upper", 1.0}, {"wing_lower", -1.0}} {
@@ -615,7 +665,7 @@ func generateWingStructure(
 			length := p1.Sub(p0).Norm()
 			volM3 += length * strAreaM2
 			stringers = append(stringers, StringerMember{
-				ID:          fmt.Sprintf("%s_%s_%s_str_%02d", wingID, sideName, surf.kind, si+1),
+				ID:          formatID2Digit(wingID+"_"+sideName, surf.kind, "str", si+1),
 				ParentID:    wingID,
 				Kind:        surf.kind,
 				Side:        sideName,
@@ -632,16 +682,18 @@ func generateWingStructure(
 	return spars, ribs, stringers, minDepthMM, maxDepthMM, volM3
 }
 
-func computeRibLighteningHoles(
+func appendRibLighteningHoles(
+	dst []LighteningHole2D,
 	sec *airfoil.Section,
+	entry *cachedAirfoilEntry,
 	chordMM, frontFrac, rearFrac float64,
 	cfg StructureLayoutConfig,
 ) []LighteningHole2D {
 	boxSpanMM := (rearFrac - frontFrac) * chordMM
 	if boxSpanMM < 3.0*cfg.LighteningHoleEdgeMarginMM {
-		return nil
+		return dst
 	}
-	// Try placing 1..3 evenly spaced circular lightening holes inside the wingbox.
+	// Try placing 1..4 evenly spaced circular lightening holes inside the wingbox.
 	nHoles := int(math.Floor(boxSpanMM / math.Max(cfg.LighteningHoleEdgeMarginMM*4.0, 45.0)))
 	if nHoles < 1 {
 		nHoles = 1
@@ -649,25 +701,37 @@ func computeRibLighteningHoles(
 	if nHoles > 4 {
 		nHoles = 4
 	}
-	holes := make([]LighteningHole2D, 0, nHoles)
+	if entry != nil && !entry.holeReady[nHoles] {
+		for i := 0; i < nHoles; i++ {
+			u := (float64(i) + 0.5) / float64(nHoles)
+			cf := frontFrac + u*(rearFrac-frontFrac)
+			entry.holeYC[nHoles][i], entry.holeT[nHoles][i] = sec.CamberAt(cf)
+		}
+		entry.holeReady[nHoles] = true
+	}
+	cellWidthMM := boxSpanMM / float64(nHoles)
+	maxRByWidth := 0.5 * (cellWidthMM - 2.0*cfg.LighteningHoleEdgeMarginMM)
 	for i := 0; i < nHoles; i++ {
 		u := (float64(i) + 0.5) / float64(nHoles)
 		cf := frontFrac + u*(rearFrac-frontFrac)
-		yc, t := sec.CamberAt(cf)
+		var yc, t float64
+		if entry != nil {
+			yc, t = entry.holeYC[nHoles][i], entry.holeT[nHoles][i]
+		} else {
+			yc, t = sec.CamberAt(cf)
+		}
 		localHMM := t * chordMM
 		maxRByHeight := 0.5 * math.Min(localHMM*cfg.LighteningHoleMaxDiaFrac, localHMM-2.0*cfg.LighteningHoleEdgeMarginMM)
-		cellWidthMM := boxSpanMM / float64(nHoles)
-		maxRByWidth := 0.5 * (cellWidthMM - 2.0*cfg.LighteningHoleEdgeMarginMM)
 		r := math.Min(maxRByHeight, maxRByWidth)
 		if r >= 4.0 {
-			holes = append(holes, LighteningHole2D{
+			dst = append(dst, LighteningHole2D{
 				CenterXMM: cf * chordMM,
 				CenterYMM: yc * chordMM,
 				RadiusMM:  r,
 			})
 		}
 	}
-	return holes
+	return dst
 }
 
 func generateFuselageStructure(
@@ -696,6 +760,11 @@ func generateFuselageStructure(
 	}
 
 	bulkheads := make([]BulkheadMember, 0, nBH)
+	ringSlab := make([]math3d.Vec2, 0, nBH*88)
+	var bhHoleSlab []LighteningHole2D
+	if cfg.LighteningHoles {
+		bhHoleSlab = make([]LighteningHole2D, 0, nBH*4)
+	}
 	var volM3 float64
 	bhDepthM := cfg.RibThicknessMM / 1000.0
 	wallM := cfg.BulkheadWallThicknessMM / 1000.0
@@ -712,26 +781,37 @@ func generateFuselageStructure(
 		worldY := finiteOr(f.OriginCAD.Y, 0) + oyM
 		worldZ := finiteOr(f.OriginCAD.Z, 0) + czM
 
-		outerMM := buildEllipseRingMM(0, 0, 0.5*wM*1000.0, 0.5*hM*1000.0, 48)
+		outStart := len(ringSlab)
+		rxOut, ryOut := 0.5*wM*1000.0, 0.5*hM*1000.0
+		for k := 0; k < 48; k++ {
+			ringSlab = append(ringSlab, math3d.Vec2{X: rxOut * unitCircle48[k][0], Y: ryOut * unitCircle48[k][1]})
+		}
+		outerMM := ringSlab[outStart:len(ringSlab):len(ringSlab)]
+
 		var innerMM []math3d.Vec2
 		var holes []LighteningHole2D
-		inRx := 0.5*wM*1000.0 - cfg.BulkheadWallThicknessMM
-		inRy := 0.5*hM*1000.0 - cfg.BulkheadWallThicknessMM
+		inRx := rxOut - cfg.BulkheadWallThicknessMM
+		inRy := ryOut - cfg.BulkheadWallThicknessMM
 		if inRx >= 10.0 && inRy >= 10.0 {
-			innerMM = buildEllipseRingMM(0, 0, inRx, inRy, 40)
+			inStart := len(ringSlab)
+			for k := 0; k < 40; k++ {
+				ringSlab = append(ringSlab, math3d.Vec2{X: inRx * unitCircle40[k][0], Y: inRy * unitCircle40[k][1]})
+			}
+			innerMM = ringSlab[inStart:len(ringSlab):len(ringSlab)]
 			if cfg.LighteningHoles {
 				// Place up to 4 small lightening holes around the bulkhead frame web if wall is wide enough.
 				holeR := math.Min(cfg.BulkheadWallThicknessMM*0.28, 14.0)
 				if holeR >= 4.0 && cfg.BulkheadWallThicknessMM >= 2.0*holeR+6.0 {
-					midRx := 0.5*wM*1000.0 - 0.5*cfg.BulkheadWallThicknessMM
-					midRy := 0.5*hM*1000.0 - 0.5*cfg.BulkheadWallThicknessMM
-					for _, ang := range []float64{0, 0.5 * math.Pi, math.Pi, 1.5 * math.Pi} {
-						holes = append(holes, LighteningHole2D{
-							CenterXMM: midRx * math.Cos(ang),
-							CenterYMM: midRy * math.Sin(ang),
-							RadiusMM:  holeR,
-						})
-					}
+					midRx := rxOut - 0.5*cfg.BulkheadWallThicknessMM
+					midRy := ryOut - 0.5*cfg.BulkheadWallThicknessMM
+					hStart := len(bhHoleSlab)
+					bhHoleSlab = append(bhHoleSlab,
+						LighteningHole2D{CenterXMM: midRx, CenterYMM: 0, RadiusMM: holeR},
+						LighteningHole2D{CenterXMM: 0, CenterYMM: midRy, RadiusMM: holeR},
+						LighteningHole2D{CenterXMM: -midRx, CenterYMM: 0, RadiusMM: holeR},
+						LighteningHole2D{CenterXMM: 0, CenterYMM: -midRy, RadiusMM: holeR},
+					)
+					holes = bhHoleSlab[hStart:len(bhHoleSlab):len(bhHoleSlab)]
 				}
 			}
 		}
@@ -749,7 +829,7 @@ func generateFuselageStructure(
 			Max: math3d.Vec3{X: worldX + halfT, Y: worldY + 0.5*wM, Z: worldZ + 0.5*hM},
 		}
 		bulkheads = append(bulkheads, BulkheadMember{
-			ID:              fmt.Sprintf("%s_bh_%02d", fusID, len(bulkheads)+1),
+			ID:              formatID2Digit(fusID, "", "bh", len(bulkheads)+1),
 			FuselageID:      fusID,
 			StationIdx:      len(bulkheads),
 			StationXM:       worldX,
@@ -773,7 +853,7 @@ func generateFuselageStructure(
 		strPad := 0.5 * (cfg.StringerHeightMM / 1000.0)
 		for si := 0; si < cfg.FuselageStringerCount; si++ {
 			ang := 2.0 * math.Pi * float64(si) / float64(cfg.FuselageStringerCount)
-			c, s := math.Cos(ang), math.Sin(ang)
+			s, c := math.Sincos(ang)
 			p0 := math3d.Vec3{
 				X: firstBH.StationXM,
 				Y: finiteOr(f.OriginCAD.Y, 0) + 0.48*firstBH.WidthM*c,
@@ -793,7 +873,7 @@ func generateFuselageStructure(
 				side = "left"
 			}
 			stringers = append(stringers, StringerMember{
-				ID:          fmt.Sprintf("%s_longeron_%02d", fusID, si+1),
+				ID:          formatID2Digit(fusID, "", "longeron", si+1),
 				ParentID:    fusID,
 				Kind:        "fuselage_longeron",
 				Side:        side,

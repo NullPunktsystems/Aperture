@@ -274,7 +274,8 @@ func SolveElectricPoint(p ElectricPowertrainSpec, v0, rho float64, batt *Battery
 	}
 
 	lo, hi := 1.0, omegaMax*0.998
-	for iter := 0; iter < 42; iter++ {
+	tol := 1e-5 * math.Max(1.0, omegaMax)
+	for iter := 0; iter < 42 && (hi-lo) > tol; iter++ {
 		mid := 0.5 * (lo + hi)
 		iMid := (vBus - mid*ke) / rTotal
 		if iMid < s.MotorI0A {

@@ -72,11 +72,66 @@ type BEMTResult struct {
 	RadialDQdR   []float64 `json:"radial_dq_dr"`
 }
 
+func bemtPrandtlFactor(f float64) float64 {
+	const invPi2 = 2.0 / math.Pi
+	if f >= 37.0 {
+		return 1.0
+	}
+	if f <= 0 {
+		return 0.0
+	}
+	e := math.Exp(-f)
+	if f >= 3.0 {
+		// e <= exp(-3) ~= 0.0498: 4-term arcsin series is accurate to < 6e-14.
+		e2 := e * e
+		return 1.0 - invPi2*e*(1.0+e2*(1.0/6.0+e2*(3.0/40.0+e2*(5.0/112.0))))
+	}
+	if e > 1.0 {
+		e = 1.0
+	}
+	return invPi2 * math.Acos(e)
+}
+
+func bemtEvalResidual(
+	phi, beta, alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR float64,
+) (res, F, sPhi, cPhi, cn, ct float64) {
+	sPhi, cPhi = math.Sincos(phi)
+	if sPhi < 1e-6 {
+		sPhi = 1e-6
+	}
+	if cPhi < 1e-6 {
+		cPhi = 1e-6
+	}
+	F = bemtPrandtlFactor(tipCoef/sPhi) * bemtPrandtlFactor(hubCoef/sPhi)
+	if F < 1e-4 {
+		F = 1e-4
+	}
+	alpha := beta - phi
+	clLin := clAlpha * (alpha - alpha0L)
+	var cl, cd float64
+	if math.Abs(clLin) <= clMax {
+		cl = clLin
+		cd = cd0 + 0.015*cl*cl
+	} else {
+		sign := 1.0
+		if clLin < 0 {
+			sign = -1.0
+		}
+		cl = sign * (0.85*clMax + 0.3*math.Sin(2.0*alpha))
+		sa := math.Sin(alpha)
+		cd = cd0 + 1.1*sa*sa
+	}
+	cn = cl*cPhi - cd*sPhi
+	ct = cl*sPhi + cd*cPhi
+	res = 4.0*F*sPhi*(sPhi-lambdaR*cPhi) - sigma*(cn+lambdaR*ct)
+	return res, F, sPhi, cPhi, cn, ct
+}
+
 // SolveBEMT evaluates propeller thrust, torque, power, and efficiency at flight speed v0 [m/s],
 // air density rho [kg/m^3], angular speed omega [rad/s], and collective pitch offset deltaBetaRad [rad].
 func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResult {
 	n := len(spec.Stations)
-	for _, v := range []float64{v0, rho, omega, deltaBetaRad, spec.RadiusM, spec.HubRadius} {
+	for _, v := range [6]float64{v0, rho, omega, deltaBetaRad, spec.RadiusM, spec.HubRadius} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return BEMTResult{}
 		}
@@ -88,7 +143,10 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 		if math.IsNaN(st.RadiusM) || math.IsInf(st.RadiusM, 0) ||
 			math.IsNaN(st.ChordM) || math.IsInf(st.ChordM, 0) || st.ChordM <= 0 ||
 			math.IsNaN(st.TwistRad) || math.IsInf(st.TwistRad, 0) ||
-			math.IsNaN(st.Alpha0L) || math.IsInf(st.Alpha0L, 0) {
+			math.IsNaN(st.Alpha0L) || math.IsInf(st.Alpha0L, 0) ||
+			math.IsNaN(st.ClAlpha) || math.IsInf(st.ClAlpha, 0) ||
+			math.IsNaN(st.Cd0) || math.IsInf(st.Cd0, 0) ||
+			math.IsNaN(st.ClMax) || math.IsInf(st.ClMax, 0) {
 			return BEMTResult{}
 		}
 	}
@@ -96,10 +154,15 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 	rTip := spec.RadiusM
 	rHub := math.Max(spec.HubRadius, 0.05*rTip)
 	vAxial := math.Max(v0, 0.0)
-	const invPi2 = 2.0 / math.Pi
 
-	dtDr := make([]float64, n)
-	dqDr := make([]float64, n)
+	radialSlab := make([]float64, 2*n)
+	dtDr := radialSlab[0:n]
+	dqDr := radialSlab[n : 2*n]
+
+	const phiMin = 1e-4
+	const phiMax = 0.5*math.Pi - 1e-4
+	hasPrevPhi := false
+	prevPhiSol := 0.0
 
 	for i, st := range spec.Stations {
 		r := st.RadiusM
@@ -115,89 +178,64 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 		hubCoef := (0.5 * b) * (r - rHub) / rHub
 		lambdaR := vAxial / (omega * r)
 
-		// Eval airfoil Cl, Cd with smooth post-stall Viterna blend.
-		aero2D := func(alpha float64) (cl, cd float64) {
-			clLin := clAlpha * (alpha - st.Alpha0L)
-			if math.Abs(clLin) <= clMax {
-				cl = clLin
-				cd = cd0 + 0.015*cl*cl
-			} else {
-				sign := 1.0
-				if clLin < 0 {
-					sign = -1.0
-				}
-				cl = sign * (0.85*clMax + 0.3*math.Sin(2.0*alpha))
-				sa := math.Sin(alpha)
-				cd = cd0 + 1.1*sa*sa
-			}
-			return cl, cd
+		// Try a tight warm-started bracket first (from previous station or atan(lambdaR))
+		// to cut root-finding evaluations by ~2-3x while falling back to the full [phiMin, phiMax] bracket.
+		var lo, hi, rLo, rHi float64
+		hasBracket := false
+		var guess float64
+		if hasPrevPhi {
+			guess = prevPhiSol
+		} else if lambdaR > 0 {
+			guess = math.Atan(lambdaR) + 0.06
+		} else {
+			guess = math.Min(0.25, math.Max(0.05, 0.5*beta))
 		}
-
-		// Ning's (2014) propeller momentum-BEMT residual multiplied by 4*F*sin(phi) > 0:
-		//   R(phi) = 4*F*sin(phi)*(sin(phi) - lambdaR*cos(phi)) - sigma*(cn + lambdaR*ct) = 0
-		// Works uniformly from static hover (v0 = 0 => 4*F*sin^2(phi) = sigma*cn) through
-		// forward flight (v0 > 0) with zero division by v0 and no artificial vAx clamp.
-		resFn := func(phi float64) (res, F, sPhi, cPhi, cn, ct float64) {
-			sPhi, cPhi = math.Sincos(phi)
-			if sPhi < 1e-6 {
-				sPhi = 1e-6
-			}
-			if cPhi < 1e-6 {
-				cPhi = 1e-6
-			}
-			fTip := tipCoef / sPhi
-			fHub := hubCoef / sPhi
-			F = 1.0
-			if fTip < 37.0 {
-				F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fTip)))
-			}
-			if fHub < 37.0 {
-				F *= invPi2 * math.Acos(math.Min(1.0, math.Exp(-fHub)))
-			}
-			if F < 1e-4 {
-				F = 1e-4
-			}
-			alpha := beta - phi
-			cl, cd := aero2D(alpha)
-			// Propeller thrust coefficient normal to disk (cn) and torque coefficient tangential (ct).
-			cn = cl*cPhi - cd*sPhi
-			ct = cl*sPhi + cd*cPhi
-			res = 4.0*F*sPhi*(sPhi-lambdaR*cPhi) - sigma*(cn+lambdaR*ct)
-			return res, F, sPhi, cPhi, cn, ct
+		if guess < phiMin+0.02 {
+			guess = phiMin + 0.02
+		} else if guess > phiMax-0.02 {
+			guess = phiMax - 0.02
 		}
-
-		// Bracket and bisect phi in (1e-4, pi/2 - 1e-4).
-		const phiMin = 1e-4
-		const phiMax = 0.5*math.Pi - 1e-4
-		lo, hi := phiMin, phiMax
-		rLo, _, _, _, _, _ := resFn(lo)
-		rHi, _, _, _, _, _ := resFn(hi)
-		hasBracket := (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
-		if !hasBracket {
-			const scanN = 24
-			prevPhi := phiMin
-			prevR := rLo
-			bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
-			bestAbs := math.Inf(1)
-			for s := 1; s <= scanN; s++ {
-				curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
-				curR, _, _, _, _, _ := resFn(curPhi)
-				if math.Abs(curR) < bestAbs {
-					bestAbs = math.Abs(curR)
-					bestPhi = curPhi
-				}
-				if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
-					lo, rLo = prevPhi, prevR
-					hi, rHi = curPhi, curR
-					hasBracket = true
-					break
-				}
-				prevPhi, prevR = curPhi, curR
-			}
+		gLo := math.Max(phiMin, guess-0.14)
+		gHi := math.Min(phiMax, guess+0.14)
+		rGLo, _, _, _, _, _ := bemtEvalResidual(gLo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+		rGHi, _, _, _, _, _ := bemtEvalResidual(gHi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+		if (rGLo <= 0 && rGHi >= 0) || (rGLo >= 0 && rGHi <= 0) {
+			lo, hi, rLo, rHi = gLo, gHi, rGLo, rGHi
+			hasBracket = true
+		} else {
+			lo, hi = phiMin, phiMax
+			rLo, _, _, _, _, _ = bemtEvalResidual(lo, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			rHi, _, _, _, _, _ = bemtEvalResidual(hi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+			hasBracket = (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
 			if !hasBracket {
-				lo, hi = bestPhi, bestPhi
+				const scanN = 24
+				prevPhi := phiMin
+				prevR := rLo
+				bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
+				bestAbs := math.Inf(1)
+				for s := 1; s <= scanN; s++ {
+					curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
+					curR, _, _, _, _, _ := bemtEvalResidual(curPhi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+					if math.Abs(curR) < bestAbs {
+						bestAbs = math.Abs(curR)
+						bestPhi = curPhi
+					}
+					if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
+						lo, rLo = prevPhi, prevR
+						hi, rHi = curPhi, curR
+						hasBracket = true
+						break
+					}
+					prevPhi, prevR = curPhi, curR
+				}
+				if !hasBracket {
+					lo, hi = bestPhi, bestPhi
+				}
 			}
 		}
+
+		var F, sPhi, cPhi, cn, ct float64
+		haveFinal := false
 		if hasBracket {
 			lastSide := 0
 			for iter := 0; iter < 48; iter++ {
@@ -216,9 +254,11 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 				if useBisect {
 					mid = 0.5 * (lo + hi)
 				}
-				rMid, _, _, _, _, _ := resFn(mid)
+				var rMid float64
+				rMid, F, sPhi, cPhi, cn, ct = bemtEvalResidual(mid, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
 				if math.Abs(rMid) <= 1e-11 {
 					lo, hi = mid, mid
+					haveFinal = true
 					break
 				}
 				if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
@@ -237,7 +277,11 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			}
 		}
 		phi := 0.5 * (lo + hi)
-		_, F, sPhi, cPhi, cn, ct := resFn(phi)
+		prevPhiSol = phi
+		hasPrevPhi = true
+		if !haveFinal {
+			_, F, sPhi, cPhi, cn, ct = bemtEvalResidual(phi, beta, st.Alpha0L, clAlpha, cd0, clMax, sigma, tipCoef, hubCoef, lambdaR)
+		}
 		kp := sigma * ct / (4.0 * F * sPhi * cPhi)
 		if kp > 5.0 {
 			kp = 5.0

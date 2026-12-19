@@ -100,7 +100,8 @@ func (w *Workbench) SolveCoupledFlutter(cfg FlutterSweepConfig) (*CoupledFlutter
 	}
 
 	// Finite-span 3D aerodynamic lift attenuation factor kappa_i = (sum_j C_sym[i,j]) / (2*pi/beta)
-	betaPG := math.Sqrt(1.0 - w.spec.Mach*w.spec.Mach)
+	mach := math.Min(0.85, math.Max(0.0, finiteOr(w.spec.Mach, 0.0)))
+	betaPG := math.Sqrt(1.0 - mach*mach)
 	twoPiBeta := 2.0 * math.Pi / betaPG
 	kappa3D := make([]float64, m)
 	for i := 0; i < m; i++ {

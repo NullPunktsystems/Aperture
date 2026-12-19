@@ -51,7 +51,11 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	if pm == nil || len(pm.Faces) == 0 {
 		return nil, errors.New("l3: empty PanelMesh")
 	}
-	for _, v := range [5]float64{cfg.Mach, cfg.Alpha, cfg.Beta, cfg.Re, cfg.GMRESTol} {
+	for _, v := range [11]float64{
+		cfg.Mach, cfg.Alpha, cfg.Beta, cfg.Re, cfg.GMRESTol,
+		cfg.Ref.SRef, cfg.Ref.BRef, cfg.Ref.CRef,
+		cfg.Ref.MRCCAD.X, cfg.Ref.MRCCAD.Y, cfg.Ref.MRCCAD.Z,
+	} {
 		if math.IsNaN(v) || math.IsInf(v, 0) {
 			return nil, errors.New("l3: non-finite aerodynamic input parameter")
 		}
@@ -110,17 +114,45 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 		}
 		iters = 1
 	} else {
-		C := make([]float64, n*n)
-		rhs := make([]float64, n)
+		var C, rhs []float64
+		if !cfg.UseGMRES && n <= 1200 {
+			wb.cSym = growFloat64(wb.cSym, n*n)
+			wb.rhsSym = growFloat64(wb.rhsSym, n)
+			C = wb.cSym
+			rhs = wb.rhsSym
+		} else {
+			C = make([]float64, n*n)
+			rhs = make([]float64, n)
+		}
+
+		cx, cy, cz := soa.cx, soa.cy, soa.cz
+		nx, ny, nz := soa.nx, soa.ny, soa.nz
+		area, areaInv4Pi, nearR2, bii := soa.area, soa.areaInv4Pi, soa.nearR2, soa.bii
 
 		linalg.ParallelFor(ctx, 0, n, o.MaxWorkers, func(iStart, iEnd int) {
 			for i := iStart; i < iEnd; i++ {
-				px, py, pz := soa.cx[i], soa.cy[i], soa.cz[i]
+				px, py, pz := cx[i], cy[i], cz[i]
 				pi := math3d.Vec3{X: px, Y: py, Z: pz}
 				row := C[i*n : (i+1)*n]
 				var biSigma float64
 				for j := 0; j < n; j++ {
-					cij, bij := panelPairInfluence(px, py, pz, &soa, i, j)
+					var cij, bij float64
+					if i == j {
+						cij, bij = -0.5, bii[j]
+					} else if area[j] >= 1e-14 {
+						rx := px - cx[j]
+						ry := py - cy[j]
+						rz := pz - cz[j]
+						r2 := rx*rx + ry*ry + rz*rz
+						if r2 > nearR2[j] {
+							invR := 1.0 / math.Sqrt(r2)
+							a4p := areaInv4Pi[j]
+							cij = a4p * (rx*nx[j] + ry*ny[j] + rz*nz[j]) * (invR * invR * invR)
+							bij = -a4p * invR
+						} else if r2 >= 1e-24 {
+							cij, bij = panelPairNearField(px, py, pz, &soa, j)
+						}
+					}
 					row[j] = cij
 					biSigma += bij * sigma[j]
 				}
@@ -142,10 +174,8 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 			if err != nil {
 				return nil, err
 			}
-			mu, err = lu.Solve(rhs)
-			if err != nil {
-				return nil, err
-			}
+			mu = make([]float64, n)
+			lu.SolveInto(rhs, mu)
 			condEst = lu.CondEst
 			iters = 1
 		} else {
@@ -198,9 +228,10 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	}
 	cfBase, _ := l0.EckertSkinFriction(reRef, mach, math.Max(1.0, cfg.Ref.CRef), 6.3e-6, 0.1)
 
-	cp := make([]float64, n)
-	cf := make([]float64, n)
-	machLoc := make([]float64, n)
+	outSlab := make([]float64, 3*n)
+	cp := outSlab[0:n]
+	cf := outSlab[n : 2*n]
+	machLoc := outSlab[2*n : 3*n]
 
 	var sumArea float64
 	for i := 0; i < n; i++ {
@@ -299,7 +330,7 @@ func Solve(ctx context.Context, pm *mesh.PanelMesh, cfg Config, opts ...aero.Sol
 	}
 
 	// Build flat []float32 SoA AeroFieldMesh for pkg/render/gpu & pkg/render/swrast
-	field := buildAeroFieldMesh(pm, cp, cf, mu, machLoc, cfg)
+	field := buildAeroFieldMesh(pm, cp, cf, mu, machLoc, cfg, wb)
 
 	return &Solution{
 		CL:        fTot.Dot(eLift) / sRef,
@@ -339,39 +370,151 @@ func triSolidAngle(pi, a, b, c math3d.Vec3) float64 {
 	return 2.0 * math.Atan2(num, den)
 }
 
-func buildAeroFieldMesh(pm *mesh.PanelMesh, cp, cf, mu, machLoc []float64, cfg Config) *aero.AeroFieldMesh {
-	rb := pm.ToRenderBuffers()
+func buildAeroFieldMesh(pm *mesh.PanelMesh, cp, cf, mu, machLoc []float64, cfg Config, wb *l3WorkBuf) *aero.AeroFieldMesh {
 	nv := len(pm.Vertices)
-	cpV := make([]float64, nv)
-	cfV := make([]float64, nv)
-	muV := make([]float64, nv)
-	mV := make([]float64, nv)
-	cnt := make([]float64, nv)
+	nf := len(pm.Faces)
+
+	// Build crease-split render buffers directly using the vertex->face CSR
+	// already computed in wb.vDeg / wb.vFaces by buildFaceAdjacencyCSR.
+	const creaseAngleDeg = 42.0
+	cosCrease := math.Cos(creaseAngleDeg * math.Pi / 180.0)
+
+	var vDeg, vFaces []int
+	var emitHead, emitNext []int
+	var emitOut []uint32
+	var emitNrm []math3d.Vec3
+	var fieldSlab []float64
+	if wb != nil && len(wb.vDeg) >= nv+1 {
+		vDeg = wb.vDeg
+		vFaces = wb.vFaces
+		wb.emitHead = growInt(wb.emitHead, nv)
+		for i := 0; i < nv; i++ {
+			wb.emitHead[i] = -1
+		}
+		wb.emitNext = wb.emitNext[:0]
+		wb.emitOut = wb.emitOut[:0]
+		wb.emitNrm = wb.emitNrm[:0]
+		emitHead = wb.emitHead
+		emitNext = wb.emitNext
+		emitOut = wb.emitOut
+		emitNrm = wb.emitNrm
+		wb.fieldSlab = growFloat64(wb.fieldSlab, 5*nv)
+		clear(wb.fieldSlab)
+		fieldSlab = wb.fieldSlab
+	} else {
+		rb := pm.ToRenderBuffers()
+		fieldSlab = make([]float64, 5*nv)
+		return finalizeAeroFieldMesh(pm, rb.Positions, rb.Normals, rb.Indices, rb.PanelID, cp, cf, mu, machLoc, cfg, fieldSlab)
+	}
+
+	pos := make([]float32, 0, nv*3)
+	nrm := make([]float32, 0, nv*3)
+	indices := make([]uint32, 0, nf*6)
+	panelID := make([]uint32, 0, nf*2)
+
+	verts := pm.Vertices
+	normals := pm.Normals
+	areas := pm.Areas
+	isTri := pm.FaceIsTri
+
+	emitCorner := func(v uint32, fi int) uint32 {
+		fn := normals[fi]
+		var ax, ay, az float64
+		for idx := vDeg[v]; idx < vDeg[v+1]; idx++ {
+			nb := vFaces[idx]
+			nbN := normals[nb]
+			if fn.X*nbN.X+fn.Y*nbN.Y+fn.Z*nbN.Z >= cosCrease {
+				w := areas[nb]
+				if w > 1e-12 {
+					ax += nbN.X * w
+					ay += nbN.Y * w
+					az += nbN.Z * w
+				}
+			}
+		}
+		sn := math3d.Vec3{X: ax, Y: ay, Z: az}.Normalized()
+		if sn.NormSq() == 0 {
+			sn = fn
+		}
+		for cur := emitHead[v]; cur >= 0; cur = emitNext[cur] {
+			en := emitNrm[cur]
+			if en.X*sn.X+en.Y*sn.Y+en.Z*sn.Z > 0.9999 {
+				return emitOut[cur]
+			}
+		}
+		outIdx := uint32(len(pos) / 3)
+		p := verts[v]
+		pos = append(pos, float32(p.X), float32(p.Y), float32(p.Z))
+		nrm = append(nrm, float32(sn.X), float32(sn.Y), float32(sn.Z))
+		nodeIdx := len(emitOut)
+		emitOut = append(emitOut, outIdx)
+		emitNrm = append(emitNrm, sn)
+		emitNext = append(emitNext, emitHead[v])
+		emitHead[v] = nodeIdx
+		return outIdx
+	}
+
+	for fi, f := range pm.Faces {
+		o0 := emitCorner(f[0], fi)
+		o1 := emitCorner(f[1], fi)
+		o2 := emitCorner(f[2], fi)
+		indices = append(indices, o0, o1, o2)
+		panelID = append(panelID, uint32(fi))
+		if !isTri[fi] {
+			o3 := emitCorner(f[3], fi)
+			indices = append(indices, o0, o2, o3)
+			panelID = append(panelID, uint32(fi))
+		}
+	}
+
+	wb.emitNext = emitNext
+	wb.emitOut = emitOut
+	wb.emitNrm = emitNrm
+
+	return finalizeAeroFieldMesh(pm, pos, nrm, indices, panelID, cp, cf, mu, machLoc, cfg, fieldSlab)
+}
+
+func finalizeAeroFieldMesh(
+	pm *mesh.PanelMesh,
+	pos, nrm []float32,
+	indices, panelID []uint32,
+	cp, cf, mu, machLoc []float64,
+	cfg Config,
+	fieldSlab []float64,
+) *aero.AeroFieldMesh {
+	nv := len(pm.Vertices)
+	cpV := fieldSlab[0*nv : 1*nv]
+	cfV := fieldSlab[1*nv : 2*nv]
+	muV := fieldSlab[2*nv : 3*nv]
+	mV := fieldSlab[3*nv : 4*nv]
+	cnt := fieldSlab[4*nv : 5*nv]
 
 	for i, f := range pm.Faces {
 		lim := 4
 		if pm.FaceIsTri[i] {
 			lim = 3
 		}
+		cpi, cfi, mui, mli := cp[i], cf[i], mu[i], machLoc[i]
 		for k := 0; k < lim; k++ {
 			v := f[k]
-			cpV[v] += cp[i]
-			cfV[v] += cf[i]
-			muV[v] += mu[i]
-			mV[v] += machLoc[i]
+			cpV[v] += cpi
+			cfV[v] += cfi
+			muV[v] += mui
+			mV[v] += mli
 			cnt[v]++
 		}
 	}
 
+	f32Slab := make([]float32, 4*nv)
 	out := &aero.AeroFieldMesh{
-		Positions: rb.Positions,
-		Normals:   rb.Normals,
-		Indices:   rb.Indices,
-		PanelID:   rb.PanelID,
-		Cp:        make([]float32, nv),
-		Cf:        make([]float32, nv),
-		Gamma:     make([]float32, nv),
-		MachLocal: make([]float32, nv),
+		Positions: pos,
+		Normals:   nrm,
+		Indices:   indices,
+		PanelID:   panelID,
+		Cp:        f32Slab[0*nv : 1*nv],
+		Cf:        f32Slab[1*nv : 2*nv],
+		Gamma:     f32Slab[2*nv : 3*nv],
+		MachLocal: f32Slab[3*nv : 4*nv],
 	}
 	var heat []float32
 	if cfg.Mach > 1.2 && cfg.Atmo.T > 0 {

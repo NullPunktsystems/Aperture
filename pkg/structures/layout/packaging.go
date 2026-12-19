@@ -812,21 +812,24 @@ func pointWingOMLMargin(w model.WingSpec, pt math3d.Vec3) float64 {
 	if len(w.Sections) < 2 {
 		return math.Inf(-1)
 	}
-	sides := []float64{1.0}
+	secCache := buildWingSectionCache(w)
+	sides := [2]float64{1.0, -1.0}
+	nSides := 1
 	if w.Symmetric {
-		sides = []float64{1.0, -1.0}
+		nSides = 2
 	}
 	best := math.Inf(-1)
 	skinM := w.EffectiveSkinThicknessMM() / 1000.0
-	for _, sign := range sides {
-		rootS := sampleWingStation(w, 0, sign)
-		tipS := sampleWingStation(w, 1, sign)
+	for si := 0; si < nSides; si++ {
+		sign := sides[si]
+		rootS := sampleWingStation(w, 0, sign, secCache)
+		tipS := sampleWingStation(w, 1, sign, secCache)
 		yLo := math.Min(rootS.leCAD.Y, tipS.leCAD.Y)
 		yHi := math.Max(rootS.leCAD.Y, tipS.leCAD.Y)
 		spanY := math.Max(yHi-yLo, 1e-4)
 		spanMargin := math.Min(pt.Y-yLo, yHi-pt.Y)
 		eta := clampFloat(math.Abs(pt.Y-rootS.leCAD.Y)/spanY, 0, 1)
-		st := sampleWingStation(w, eta, sign)
+		st := sampleWingStation(w, eta, sign, secCache)
 		xMargin := math.Min(pt.X-st.leCAD.X, (st.leCAD.X+st.chord)-pt.X)
 		cFrac := clampFloat((pt.X-st.leCAD.X)/math.Max(st.chord, 1e-4), 0, 1)
 		yc, t := st.sec.CamberAt(cFrac)
