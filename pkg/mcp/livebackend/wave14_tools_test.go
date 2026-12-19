@@ -116,6 +116,15 @@ func TestWave14StudioMCPToolsParity(t *testing.T) {
 	if content, _ := rep["content"].(string); !strings.Contains(content, "Aperture Engineering Report") {
 		t.Fatalf("unexpected report content: %q", content)
 	}
+	for _, badPath := range []string{"/tmp/../etc/evil.md", "/etc/evil.md", "../escape.md"} {
+		ctrBad, respBad := execRPC("report_export", map[string]any{
+			"format":      "markdown",
+			"output_path": badPath,
+		})
+		if respBad.Error == nil && (ctrBad == nil || !ctrBad.IsError) {
+			t.Fatalf("expected report_export to reject unsafe output_path %q", badPath)
+		}
+	}
 	evalgate.EnforceInTests(true)
 	ctr, resp := execRPC("report_export", map[string]any{"format": "markdown"})
 	if resp.Error == nil && (ctr == nil || !ctr.IsError) {

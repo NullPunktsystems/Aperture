@@ -392,13 +392,17 @@ func (lb *LiveBackend) handleReportExport(ctx context.Context, m *model.Aircraft
 
 	outPath := strings.TrimSpace(strArg(args, "output_path", ""))
 	if outPath != "" {
-		clean := filepath.Clean(outPath)
-		if strings.Contains(clean, "..") {
-			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "report_export: path traversal rejected"}
+		safeOut, err := resolveSafeExportPath(outPath)
+		if err != nil {
+			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "report_export: " + err.Error()}
 		}
-		if err := os.WriteFile(clean, []byte(content), 0o600); err != nil {
+		if err := os.MkdirAll(filepath.Dir(safeOut), 0o750); err != nil {
 			return nil, err
 		}
+		if err := os.WriteFile(safeOut, []byte(content), 0o600); err != nil {
+			return nil, err
+		}
+		outPath = safeOut
 	}
 
 	return map[string]any{
