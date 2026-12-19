@@ -370,7 +370,7 @@ func (p *AeroPolarPanel) MergePolarSeries(chartKind int) []plot.SeriesData {
 	if p == nil || p.ctrl == nil {
 		return nil
 	}
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	var live []plot.SeriesData
 	switch chartKind {
 	case 1:

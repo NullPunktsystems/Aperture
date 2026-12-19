@@ -77,7 +77,7 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 		p.perfOpen = true
 		p.inited = true
 	}
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	components.SetSliderNorm(&p.slAlt, a.AltM, 0.0, 25000.0)
 	components.SetSliderNorm(&p.slVel, a.VelocityMS, 5.0, 1500.0)
 	components.SetSliderNorm(&p.slMach, a.Mach, 0.02, 5.00)
@@ -256,7 +256,7 @@ func (p *AeroPolarPanel) ID() dock.PanelID { return "aero_polars" }
 func (p *AeroPolarPanel) Title() string    { return "Aero Polars" }
 
 func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	a := p.ctrl.LiveAero
+	a, _ := p.ctrl.LiveAeroMassSnapshot()
 	tabs := [8]string{
 		"CL vs Alpha", "Drag Polar", "Spanload Cl(y)", "Airfoil Lab",
 		"Cm vs Alpha", "Stall Cl_max(Re)", "Rocket CN/CD/Xcp", "Slipstream/Strip",
@@ -514,7 +514,7 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 			}
 			selSpec = m.Propulsion[idx]
 		}
-		up := p.uavCard.Params(selSpec, pr, p.ctrl.LiveAero.VelocityMS)
+		up := p.uavCard.Params(selSpec, pr, snap.LiveAero.VelocityMS)
 		uavParams = &up
 	}
 	chartBundle := BuildPropulsionCharts(pr, m, p.propList.Selected, uavParams)
