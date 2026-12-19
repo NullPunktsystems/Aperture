@@ -11,22 +11,9 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
-// FairingSpec configures a parametric wing-body Karman fairing and fillet loft.
-type FairingSpec struct {
-	ID                string  `json:"id"`
-	WingID            string  `json:"wing_id"`
-	FuselageID        string  `json:"fuselage_id"`
-	Side              int     `json:"side,omitempty"`                // +1 starboard, -1 port, 0 both if symmetric
-	ForwardExtensionM float64 `json:"forward_extension_m"`           // Forward nose blend ahead of wing root LE (m)
-	AftExtensionM     float64 `json:"aft_extension_m"`               // Aft tail blend behind wing root TE (m)
-	FilletRadiusM     float64 `json:"fillet_radius_m"`               // Outboard fillet blend radius onto wing (m)
-	VerticalBlendM    float64 `json:"vertical_blend_m"`              // Vertical blend height on fuselage wall (m)
-	AxialStations     int     `json:"axial_stations,omitempty"`      // Longitudinal loft rings (default 24)
-	ProfilePoints     int     `json:"profile_points,omitempty"`      // Points per cross-section ring (default 20)
-	BlendPower        float64 `json:"blend_power,omitempty"`         // Cross-section fillet fullness exponent (default 2.0)
-	ComponentID       uint32  `json:"component_id,omitempty"`        // Mesh component ID tag
-	SurfaceID         uint32  `json:"surface_id,omitempty"`          // Mesh surface ID tag
-}
+// FairingSpec aliases model.KarmanFairingSpec so persisted Geometry.Fairings
+// specs bind directly to Karman fairing lofting with zero conversion overhead.
+type FairingSpec = model.KarmanFairingSpec
 
 // FairingResult holds the generated Karman fairing loft rings, watertight PanelMeshes,
 // geometric integrals, and axial smoothness diagnostics.
@@ -127,6 +114,15 @@ func BuildAllKarmanFairings(m *model.AircraftModel, specs []FairingSpec) ([]*Fai
 		}
 	}
 	return results, meshes, errors.Join(errs...)
+}
+
+// BuildModelKarmanFairings builds all Karman fairings persisted directly on
+// m.Geometry.Fairings.
+func BuildModelKarmanFairings(m *model.AircraftModel) ([]*FairingResult, []*mesh.PanelMesh, error) {
+	if m == nil || len(m.Geometry.Fairings) == 0 {
+		return nil, nil, nil
+	}
+	return BuildAllKarmanFairings(m, m.Geometry.Fairings)
 }
 
 // BuildKarmanFairingDirect builds a smooth C1/C2-blended Karman wing-body

@@ -29,7 +29,8 @@ func main() {
 	seedRefs := flag.Bool("seed-refs", true, "Seed built-in reference aircraft (c172, b747, hale, uav)")
 	tlsCert := flag.String("tls-cert", "", "Optional TLS certificate PEM path")
 	tlsKey := flag.String("tls-key", "", "Optional TLS private key PEM path")
-	licensePath := flag.String("license", "", "Path to signed Nullpunkt Enterprise .nplic license file (server_enabled=true)")
+	licensePath := flag.String("license", "", "Path to signed Nullpunkt .nplic license file (Enterprise for hosted; Pro/Enterprise for --local-peer)")
+	localPeer := flag.Bool("local-peer", false, "Enable Pro 3-peer local LAN/SSH-tunnel collaboration mode (loopback/LAN bind only; Enterprise-only endpoints disabled)")
 	showVersion := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
 
@@ -38,6 +39,13 @@ func main() {
 		return
 	}
 
+	listenExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "listen" {
+			listenExplicit = true
+		}
+	})
+
 	evalgate.InitFromDiscovery(*licensePath)
 
 	users, err := parseDevUsers(*devUsers)
@@ -45,15 +53,8 @@ func main() {
 		log.Fatalf("aperture-server: invalid --dev-users: %v", err)
 	}
 
-	srv, err := server.New(server.Config{
-		ListenAddr:     *listenAddr,
-		DataDir:        *dataDir,
-		Users:          users,
-		SeedRefs:       *seedRefs,
-		Integrated:     false,
-		RequireLicense: true,
-		LicensePath:    *licensePath,
-	})
+	cfg := buildServerConfig(*listenAddr, listenExplicit, *dataDir, users, *seedRefs, *localPeer, *licensePath)
+	srv, err := server.New(cfg)
 	if err != nil {
 		log.Fatalf("aperture-server: init failed: %v", err)
 	}
@@ -61,10 +62,15 @@ func main() {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 
+	mode := "enterprise"
+	if cfg.LocalPeerMode {
+		mode = "local-peer"
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("aperture-server %s listening on %s (data=%s, users=%d, seed-refs=%v)",
-			server.ServerVersion, *listenAddr, *dataDir, len(users), *seedRefs)
+		log.Printf("aperture-server %s listening on %s (mode=%s, data=%s, users=%d, seed-refs=%v)",
+			server.ServerVersion, cfg.ListenAddr, mode, cfg.DataDir, len(users), cfg.SeedRefs)
 		errCh <- srv.ListenAndServeTLS(*tlsCert, *tlsKey)
 	}()
 
@@ -115,4 +121,21 @@ func parseDevUsers(spec string) ([]server.UserSeed, error) {
 		})
 	}
 	return out, nil
+}
+
+func buildServerConfig(listenAddr string, listenExplicit bool, dataDir string, users []server.UserSeed, seedRefs, localPeer bool, licensePath string) server.Config {
+	addr := strings.TrimSpace(listenAddr)
+	if localPeer && !listenExplicit && (addr == "" || addr == ":8443") {
+		addr = "127.0.0.1:8443"
+	}
+	return server.Config{
+		ListenAddr:     addr,
+		DataDir:        dataDir,
+		Users:          users,
+		SeedRefs:       seedRefs,
+		Integrated:     false,
+		LocalPeerMode:  localPeer,
+		RequireLicense: true,
+		LicensePath:    licensePath,
+	}
 }

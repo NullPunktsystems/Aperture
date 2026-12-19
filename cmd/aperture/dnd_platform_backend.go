@@ -1,9 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -497,6 +499,13 @@ func canonicalFileAssociations() []FileAssociationSpec {
 			Role:        "Viewer",
 			Description: "Stereolithography Triangle Mesh",
 		},
+		{
+			Extension:   ".vsp3",
+			MIMEType:    "application/vnd.openvsp.vsp3+xml",
+			UTIType:     "systems.nullpunkt.aperture.vsp3",
+			Role:        "Viewer",
+			Description: "OpenVSP Aircraft Geometry",
+		},
 	}
 }
 
@@ -566,6 +575,7 @@ func ValidatePackagingManifest(m PackagingManifest) error {
 		".aperture": false,
 		".dat":      false,
 		".step":     false,
+		".vsp3":     false,
 	}
 	for _, a := range m.Associations {
 		if _, ok := requiredExts[a.Extension]; ok {
@@ -691,12 +701,17 @@ func renderMacOSInfoPlist(m PackagingManifest) string {
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
 	b.WriteString(`<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">` + "\n")
 	b.WriteString("<plist version=\"1.0\">\n<dict>\n")
+	b.WriteString("  <key>CFBundleDevelopmentRegion</key>\n  <string>en</string>\n")
 	fmt.Fprintf(&b, "  <key>CFBundleIdentifier</key>\n  <string>%s</string>\n", m.BundleID)
 	fmt.Fprintf(&b, "  <key>CFBundleName</key>\n  <string>%s</string>\n", m.AppName)
 	fmt.Fprintf(&b, "  <key>CFBundleDisplayName</key>\n  <string>%s</string>\n", m.AppName)
 	fmt.Fprintf(&b, "  <key>CFBundleExecutable</key>\n  <string>%s</string>\n", m.Executable)
+	b.WriteString("  <key>CFBundleIconFile</key>\n  <string>Aperture.icns</string>\n")
+	b.WriteString("  <key>CFBundleInfoDictionaryVersion</key>\n  <string>6.0</string>\n")
 	fmt.Fprintf(&b, "  <key>CFBundleShortVersionString</key>\n  <string>%s</string>\n", m.Version)
+	fmt.Fprintf(&b, "  <key>CFBundleVersion</key>\n  <string>%s</string>\n", m.Version)
 	b.WriteString("  <key>CFBundlePackageType</key>\n  <string>APPL</string>\n")
+	b.WriteString("  <key>LSMinimumSystemVersion</key>\n  <string>12.0</string>\n")
 	b.WriteString("  <key>NSHighResolutionCapable</key>\n  <true/>\n")
 	b.WriteString("  <key>CFBundleDocumentTypes</key>\n  <array>\n")
 	for _, uti := range order {
@@ -765,4 +780,45 @@ func renderWindowsAppxManifest(m PackagingManifest) string {
 	b.WriteString("  </Applications>\n")
 	b.WriteString("</Package>\n")
 	return b.String()
+}
+
+// EmitPackagingManifestFiles generates the single-source packaging manifest for
+// goos/goarch/version and writes the OS integration files into outDir.
+func EmitPackagingManifestFiles(goos, goarch, version, outDir string) (PackagingManifest, error) {
+	m, err := PackagingManifestForTarget(goos, goarch, version)
+	if err != nil {
+		return PackagingManifest{}, err
+	}
+	if strings.TrimSpace(outDir) == "" {
+		return PackagingManifest{}, errors.New("packaging: outDir must not be empty")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return PackagingManifest{}, fmt.Errorf("packaging: mkdir %s: %w", outDir, err)
+	}
+	rawJSON, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return PackagingManifest{}, fmt.Errorf("packaging: marshal manifest: %w", err)
+	}
+	rawJSON = append(rawJSON, '\n')
+	if err := os.WriteFile(filepath.Join(outDir, "packaging-manifest.json"), rawJSON, 0o644); err != nil {
+		return PackagingManifest{}, err
+	}
+	switch m.TargetOS {
+	case "linux":
+		if err := os.WriteFile(filepath.Join(outDir, "systems.nullpunkt.aperture.desktop"), []byte(m.LinuxDesktopEntry), 0o644); err != nil {
+			return PackagingManifest{}, err
+		}
+		if err := os.WriteFile(filepath.Join(outDir, "systems.nullpunkt.aperture.xml"), []byte(m.LinuxMimeXML), 0o644); err != nil {
+			return PackagingManifest{}, err
+		}
+	case "darwin":
+		if err := os.WriteFile(filepath.Join(outDir, "Info.plist"), []byte(m.MacOSInfoPlist), 0o644); err != nil {
+			return PackagingManifest{}, err
+		}
+	case "windows":
+		if err := os.WriteFile(filepath.Join(outDir, "AppxManifest.xml"), []byte(m.WindowsAppxManifest), 0o644); err != nil {
+			return PackagingManifest{}, err
+		}
+	}
+	return m, nil
 }

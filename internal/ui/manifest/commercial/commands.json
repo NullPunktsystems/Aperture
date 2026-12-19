@@ -1100,5 +1100,12 @@
   { "id": "toggle_intent_bar", "category": "TOOLS", "title": "Toggle Aero Intent Bar", "shortcut": "Ctrl+I", "keywords": ["aero", "intent", "bar", "ai", "prompt", "diff"] },
   { "id": "open_enterprise_reviews", "category": "TOOLS", "title": "Enterprise: Collab Reviews & Audit Log...", "keywords": ["enterprise", "collab", "rbac", "reviews", "approval", "audit"] },
   { "id": "open_enterprise_signoff", "category": "TOOLS", "title": "Enterprise: Cryptographic Design Sign-Off...", "keywords": ["enterprise", "signoff", "ed25519", "signature", "tdp", "verify"] },
-  { "id": "open_enterprise_library", "category": "TOOLS", "title": "Enterprise: Org Component & Airfoil Library...", "keywords": ["enterprise", "library", "org", "airfoil", "catalog", "components"] }
+  { "id": "open_enterprise_library", "category": "TOOLS", "title": "Enterprise: Org Component & Airfoil Library...", "keywords": ["enterprise", "library", "org", "airfoil", "catalog", "components"] },
+  { "id": "copy_selected", "category": "EDIT", "title": "Copy Selected Part / Hardware", "shortcut": "Ctrl+C", "keywords": ["copy", "clipboard", "selected"] },
+  { "id": "paste_clipboard", "category": "EDIT", "title": "Paste from Clipboard", "shortcut": "Ctrl+V", "keywords": ["paste", "clipboard", "duplicate"] },
+  { "id": "add_pylon", "category": "GEOMETRY", "title": "Add Under-Wing Pylon", "keywords": ["add", "pylon", "store", "multi-body", "preset"] },
+  { "id": "add_pod", "category": "GEOMETRY", "title": "Add External Sensor Pod", "keywords": ["add", "pod", "nacelle", "multi-body", "preset"] },
+  { "id": "add_twin_boom", "category": "GEOMETRY", "title": "Add Twin-Boom Tail Assembly", "keywords": ["add", "twin-boom", "boom", "multi-body", "preset"] },
+  { "id": "add_biplane", "category": "GEOMETRY", "title": "Add Biplane Upper Wing", "keywords": ["add", "biplane", "wing", "multi-body", "preset"] },
+  { "id": "add_tandem_wing", "category": "GEOMETRY", "title": "Add Tandem Aft Wing", "keywords": ["add", "tandem", "wing", "multi-body", "preset"] }
 ]

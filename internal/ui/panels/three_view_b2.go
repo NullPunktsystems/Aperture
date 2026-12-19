@@ -56,8 +56,9 @@ type ThreeViewState struct {
 }
 
 type threeViewCachedOp struct {
-	img *image.NRGBA
-	op  paint.ImageOp
+	key    threeViewQuadKey
+	hasKey bool
+	op     paint.ImageOp
 }
 
 func defaultThreeViewState() ThreeViewState {

@@ -97,6 +97,7 @@ type ideShell struct {
 	toolRail     *panels.ToolRail
 	bottomDrawer *panels.BottomDrawer
 	cmdPalette   *panels.CommandPalette
+	clipboard    componentClipboard
 
 	smoothedFPS float64
 	fps         fpsTracker
@@ -515,6 +516,16 @@ func run(w *gioapp.Window, opts launchOpts) error {
 	s.initWave4Seams()
 	s.initWave5Seams()
 	defer s.closeWave5Seams()
+	startScreen.SetOnStartWalkthrough(func(id panels.WalkthroughID) {
+		switch id {
+		case panels.WalkthroughUAV2M:
+			s.dispatchCommand("start_tutorial_uav")
+		case panels.WalkthroughFlyingWing:
+			s.dispatchCommand("start_tutorial_flying_wing")
+		case panels.WalkthroughSoundingRocket:
+			s.dispatchCommand("start_tutorial_rocket")
+		}
+	})
 	startScreen.SetHeaderRight(func(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 		if s.licenseModal == nil {
 			return layout.Dimensions{}

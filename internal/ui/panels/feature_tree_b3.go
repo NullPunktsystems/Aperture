@@ -209,6 +209,7 @@ func (p *FeatureTreePanel) DismissPopups() bool {
 }
 
 func (p *FeatureTreePanel) selectRow(row featureRow) {
+	p.anchorKey = row.key
 	if row.hwID != "" {
 		p.ctrl.SetSelection(0, row.hwID, true)
 	} else if row.compID > 0 {
@@ -216,6 +217,68 @@ func (p *FeatureTreePanel) selectRow(row featureRow) {
 	} else {
 		p.ctrl.SetSelection(0, row.key, true)
 	}
+}
+
+// SelectRowWithModifiers applies single click, Ctrl/Cmd+Click toggle, or Shift+Click
+// range multi-selection in the Feature Tree synchronized with 3D marquee selection.
+func (p *FeatureTreePanel) SelectRowWithModifiers(rows []featureRow, row featureRow, mods key.Modifiers) {
+	if p == nil || p.ctrl == nil {
+		return
+	}
+	isToggle := mods.Contain(key.ModCtrl) || mods.Contain(key.ModShortcut)
+	isRange := mods.Contain(key.ModShift)
+
+	if isRange && p.anchorKey != "" {
+		anchorIdx, targetIdx := -1, -1
+		for i, r := range rows {
+			if r.kind != featureRowItem {
+				continue
+			}
+			if r.key == p.anchorKey {
+				anchorIdx = i
+			}
+			if r.key == row.key {
+				targetIdx = i
+			}
+		}
+		if anchorIdx >= 0 && targetIdx >= 0 {
+			startIdx, endIdx := anchorIdx, targetIdx
+			if startIdx > endIdx {
+				startIdx, endIdx = endIdx, startIdx
+			}
+			var compIDs []uint32
+			var hwIDs []string
+			for i := startIdx; i <= endIdx; i++ {
+				r := rows[i]
+				if r.kind != featureRowItem {
+					continue
+				}
+				if r.hwID != "" {
+					hwIDs = append(hwIDs, r.hwID)
+				} else if r.compID > 0 {
+					compIDs = append(compIDs, r.compID)
+				}
+			}
+			if len(compIDs) > 0 || len(hwIDs) > 0 {
+				p.ctrl.SetMultiSelection(compIDs, hwIDs, isToggle, true)
+				return
+			}
+		}
+	}
+
+	if isToggle {
+		if row.hwID != "" {
+			p.ctrl.ToggleSelection(0, row.hwID, true)
+		} else if row.compID > 0 {
+			p.ctrl.ToggleSelection(row.compID, "", true)
+		} else {
+			p.ctrl.ToggleSelection(0, row.key, true)
+		}
+		p.anchorKey = row.key
+		return
+	}
+
+	p.selectRow(row)
 }
 
 func (p *FeatureTreePanel) handleRowRightClick(gtx layout.Context, row featureRow, rowRect image.Rectangle) {
