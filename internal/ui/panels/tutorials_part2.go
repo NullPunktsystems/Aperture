@@ -10,6 +10,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -37,9 +38,56 @@ func (p *TutorialsPanel) commitModel(m *model.AircraftModel, refreshPhysics bool
 	if err := m.Finalize(); err != nil {
 		return err
 	}
-	if p.ctrl != nil {
-		if err := p.ctrl.SetModel(m); err != nil {
+	if p.ctrl != nil && p.ctrl.Store != nil {
+		var prevSnap *model.AircraftModel
+		if cur, _ := p.ctrl.ModelAndHardwareSnapshot(); cur != nil {
+			prevSnap, _ = cur.Clone()
+		}
+		nextSnap, err := m.Clone()
+		if err != nil {
 			return err
+		}
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("tutorial-step-%s-%d", p.ActiveScenario, p.StepIndex),
+			Desc:  "Guided Walkthrough: " + m.Meta.Name,
+			Paths: []string{"meta", "ref", "geometry", "propulsion", "mass_items", "structure", "fcs"},
+			DoFn: func(dst *model.AircraftModel) error {
+				cloned, cErr := nextSnap.Clone()
+				if cErr != nil {
+					return cErr
+				}
+				*dst = *cloned
+				app.RecomputeReferenceGeom(dst)
+				return nil
+			},
+			UndoFn: func(dst *model.AircraftModel) error {
+				if prevSnap == nil {
+					return nil
+				}
+				cloned, cErr := prevSnap.Clone()
+				if cErr != nil {
+					return cErr
+				}
+				*dst = *cloned
+				app.RecomputeReferenceGeom(dst)
+				return nil
+			},
+		}
+		isBlankCanvas := len(m.Geometry.Wings) == 0 && len(m.Geometry.Fuselages) == 0 && len(m.Propulsion) == 0
+		if isBlankCanvas {
+			if err := p.ctrl.CommitCombinedEditInteractive(cmd, cmd.Desc, func(hl *hardware.HardwareLayout) bool {
+				if hl == nil || len(hl.Items) == 0 {
+					return false
+				}
+				hl.Items = nil
+				return true
+			}); err != nil {
+				return err
+			}
+		} else {
+			if err := p.ctrl.CommitEditInteractive(cmd); err != nil {
+				return err
+			}
 		}
 		if refreshPhysics {
 			p.ctrl.RefreshLivePhysics(context.Background())
@@ -243,7 +291,9 @@ func buildUAV2MScenario() WalkthroughScenario {
 					if err != nil || len(stepBytes) == 0 {
 						return fmt.Errorf("tutorials: STEP AP242 verification failed: %w", err)
 					}
+					p.asyncMu.Lock()
 					p.exportVerified[WalkthroughUAV2M] = true
+					p.asyncMu.Unlock()
 					return nil
 				},
 			},

@@ -128,7 +128,8 @@ func (s *ideShell) handleGlobalKeys(gtx layout.Context) {
 				key.Filter{Name: "Q", Required: key.ModShift},
 				key.Filter{Name: "B"},
 				key.Filter{Name: key.NameTab},
-				key.Filter{Name: "V"},
+				key.Filter{Name: "C", Required: key.ModShortcut},
+				key.Filter{Name: "V", Optional: key.ModShortcut},
 				key.Filter{Name: "G"},
 				key.Filter{Name: "R"},
 				key.Filter{Name: "F"},
@@ -256,8 +257,14 @@ func (s *ideShell) dispatchKeyEvent(gtx layout.Context, ke key.Event, textFocuse
 		if ke.Modifiers == 0 && !textFocused {
 			s.dispatchCommand("rename_selected")
 		}
+	case "C":
+		if ke.Modifiers.Contain(key.ModShortcut) && !textFocused {
+			s.dispatchCommand("copy_selected")
+		}
 	case "V":
-		if ke.Modifiers == 0 && !textFocused {
+		if ke.Modifiers.Contain(key.ModShortcut) && !textFocused {
+			s.dispatchCommand("paste_clipboard")
+		} else if ke.Modifiers == 0 && !textFocused {
 			s.dispatchCommand("tool_select")
 		}
 	case "G":

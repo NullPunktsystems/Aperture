@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gioui.org/font"
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -62,6 +63,7 @@ type FeatureTreePanel struct {
 	cmtClicks     map[string]*widget.Clickable
 	rowMenuTags   map[string]*uint8
 	lastFilter    string
+	anchorKey     string
 	lastClickKey  string
 	lastClickTime time.Time
 
@@ -156,7 +158,7 @@ func (p *FeatureTreePanel) Layout(gtx layout.Context, th *theme.Theme) layout.Di
 							if row.kind == featureRowSection {
 								return p.layoutSectionHeader(gtx, th, row.label)
 							}
-							return p.layoutFeatureRow(gtx, th, row)
+							return p.layoutFeatureRow(gtx, th, rows, row)
 						})
 					})
 				}),
@@ -254,7 +256,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 			massKg:     app.EstimateFuselageMassKg(f),
 			compID:     compID,
 			anchor:     anchor,
-			selected:   p.ctrl.SelectedComp == compID && p.ctrl.SelectedHardwareID == "",
+			selected:   p.ctrl.IsComponentSelected(compID),
 			hidden:     p.ctrl.IsFeatureHidden(key),
 			suppressed: p.ctrl.IsFeatureSuppressed(key),
 			locked:     p.ctrl.IsFeatureLocked(key),
@@ -276,7 +278,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 			massKg:     app.EstimateWingMassKg(w),
 			compID:     compID,
 			anchor:     w.OriginCAD,
-			selected:   p.ctrl.SelectedComp == compID && p.ctrl.SelectedHardwareID == "",
+			selected:   p.ctrl.IsComponentSelected(compID),
 			hidden:     p.ctrl.IsFeatureHidden(key),
 			suppressed: p.ctrl.IsFeatureSuppressed(key),
 			locked:     p.ctrl.IsFeatureLocked(key),
@@ -318,7 +320,7 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 				massKg:     massKg,
 				hwID:       it.ID,
 				anchor:     it.PositionCAD,
-				selected:   p.ctrl.SelectedHardwareID == it.ID,
+				selected:   p.ctrl.IsHardwareSelected(it.ID),
 				hidden:     p.ctrl.IsFeatureHidden(key),
 				suppressed: p.ctrl.IsFeatureSuppressed(key),
 				locked:     p.ctrl.IsFeatureLocked(key),
@@ -379,25 +381,26 @@ func (p *FeatureTreePanel) layoutSectionHeader(gtx layout.Context, th *theme.The
 	})
 }
 
-func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme, row featureRow) layout.Dimensions {
+func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme, rows []featureRow, row featureRow) layout.Dimensions {
 	rowClk := p.clickFor(p.rowClicks, row.key)
 	visClk := p.clickFor(p.visClicks, row.key)
 	supClk := p.clickFor(p.supClicks, row.key)
 	lockClk := p.clickFor(p.lockClicks, row.key)
 
-	if rowClk.Clicked(gtx) {
+	for click, ok := rowClk.Update(gtx); ok; click, ok = rowClk.Update(gtx) {
 		now := gtx.Now
 		if now.IsZero() {
 			now = time.Now()
 		}
-		if p.lastClickKey == row.key && now.Sub(p.lastClickTime) < 450*time.Millisecond {
+		hasMultiMod := click.Modifiers.Contain(key.ModShift) || click.Modifiers.Contain(key.ModCtrl) || click.Modifiers.Contain(key.ModShortcut)
+		if !hasMultiMod && p.lastClickKey == row.key && now.Sub(p.lastClickTime) < 450*time.Millisecond {
 			p.lastClickKey = ""
-			p.selectRow(row)
+			p.SelectRowWithModifiers(rows, row, 0)
 			p.StartRename(row.key, row.label)
 		} else {
 			p.lastClickKey = row.key
 			p.lastClickTime = now
-			p.selectRow(row)
+			p.SelectRowWithModifiers(rows, row, click.Modifiers)
 		}
 		p.ctrl.MarkDirty(app.DirtyLayout)
 	}
@@ -463,9 +466,9 @@ func (p *FeatureTreePanel) layoutFeatureRow(gtx layout.Context, th *theme.Theme,
 			)
 			return dims
 		}),
-		// Quick inline actions strip (Focus | Isolate | Comment) shown directly under the selected feature.
+		// Quick inline actions strip (Focus | Isolate | Comment) shown directly under a single selected feature.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !row.selected {
+			if !row.selected || p.ctrl.HasMultiSelection() {
 				return layout.Dimensions{}
 			}
 			focClk := p.clickFor(p.focClicks, row.key)

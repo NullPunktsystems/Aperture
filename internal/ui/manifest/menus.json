@@ -3,31 +3,44 @@
     "label": "File",
     "items": [
       { "label": "Start Screen / New Project", "command_id": "start_screen" },
+      { "label": "New Blank Aircraft", "shortcut": "Ctrl+N", "command_id": "new_blank" },
       { "label": "Open Project…", "shortcut": "Ctrl+O", "command_id": "open_project" },
       { "label": "Save Project (.aperture)", "shortcut": "Ctrl+S", "command_id": "save_project" },
       { "label": "Save Project As…", "shortcut": "Ctrl+Shift+S", "command_id": "save_project_as" },
-      { "label": "Lock / Change Vault Password", "command_id": "lock_vault_password" },
-      { "label": "Lock Vault & Return to Start", "command_id": "lock_and_return_start" },
       { "divider": true },
-      { "label": "New Blank Aircraft", "shortcut": "Ctrl+N", "command_id": "new_blank" },
-      { "divider": true },
-      { "label": "Export Technical Data Package (TDP)", "shortcut": "Ctrl+E", "command_id": "export_tdp" },
-      { "label": "Export NURBS STEP AP242…", "command_id": "export_step_nurbs" },
-      { "label": "Export OpenVSP (.vsp3)…", "command_id": "export_vsp3" },
-      { "label": "Export DLR CPACS (.xml)…", "command_id": "export_cpacs" },
-      { "label": "Export 1:1 CNC/Laser Nested Kit (.dxf/.svg)…", "command_id": "export_cnc_nesting" },
-      { "label": "Export Printable LW-PLA Shell (.3mf)…", "command_id": "export_lwpla_3mf" },
-      { "label": "Export PX4 Control Allocation Script…", "command_id": "export_px4" },
-      { "label": "Export ArduPilot Parameters (.param)…", "command_id": "export_ardupilot" },
-      { "label": "Export JSBSim v2.0 Flight Model (.xml)…", "command_id": "export_jsbsim" },
-      { "label": "Export ASME Y14.5 Composite Ply-Book (.json)…", "command_id": "export_ply_book" },
-      { "divider": true },
-      { "label": "Import DLR CPACS (.xml)…", "command_id": "import_cpacs" },
-      { "label": "Import Keep-In Reference (STEP/STL)…", "command_id": "import_ref_keepin" },
-      { "label": "Import Keep-Out Reference (STEP/STL)…", "command_id": "import_ref_keepout" },
-      { "label": "Import Rocket Motor (.eng/.rse)…", "command_id": "import_rocket_motor" },
-      { "label": "Import PCB (.np-board)…", "command_id": "import_np_board" },
-      { "label": "Import & Audit Trace Avionics (.np-board)…", "command_id": "import_trace_board" }
+      {
+        "label": "Vault Security",
+        "submenu": [
+          { "label": "Lock / Change Vault Password", "command_id": "lock_vault_password" },
+          { "label": "Lock Vault & Return to Start", "command_id": "lock_and_return_start" }
+        ]
+      },
+      {
+        "label": "Export",
+        "submenu": [
+          { "label": "Export Technical Data Package (TDP)", "shortcut": "Ctrl+E", "command_id": "export_tdp" },
+          { "label": "Export NURBS STEP AP242…", "command_id": "export_step_nurbs" },
+          { "label": "Export OpenVSP (.vsp3)…", "command_id": "export_vsp3" },
+          { "label": "Export DLR CPACS (.xml)…", "command_id": "export_cpacs" },
+          { "label": "Export 1:1 CNC/Laser Nested Kit (.dxf/.svg)…", "command_id": "export_cnc_nesting" },
+          { "label": "Export Printable LW-PLA Shell (.3mf)…", "command_id": "export_lwpla_3mf" },
+          { "label": "Export PX4 Control Allocation Script…", "command_id": "export_px4" },
+          { "label": "Export ArduPilot Parameters (.param)…", "command_id": "export_ardupilot" },
+          { "label": "Export JSBSim v2.0 Flight Model (.xml)…", "command_id": "export_jsbsim" },
+          { "label": "Export ASME Y14.5 Composite Ply-Book (.json)…", "command_id": "export_ply_book" }
+        ]
+      },
+      {
+        "label": "Import",
+        "submenu": [
+          { "label": "Import DLR CPACS (.xml)…", "command_id": "import_cpacs" },
+          { "label": "Import Keep-In Reference (STEP/STL)…", "command_id": "import_ref_keepin" },
+          { "label": "Import Keep-Out Reference (STEP/STL)…", "command_id": "import_ref_keepout" },
+          { "label": "Import Rocket Motor (.eng/.rse)…", "command_id": "import_rocket_motor" },
+          { "label": "Import PCB (.np-board)…", "command_id": "import_np_board" },
+          { "label": "Import & Audit Trace Avionics (.np-board)…", "command_id": "import_trace_board" }
+        ]
+      }
     ]
   },
   {
@@ -36,6 +49,9 @@
       { "label": "Undo", "shortcut": "Ctrl+Z", "command_id": "undo" },
       { "label": "Redo", "shortcut": "Ctrl+Y", "command_id": "redo" },
       { "divider": true },
+      { "label": "Copy Selected", "shortcut": "Ctrl+C", "command_id": "copy_selected" },
+      { "label": "Paste", "shortcut": "Ctrl+V", "command_id": "paste_clipboard" },
+      { "label": "Duplicate", "shortcut": "Ctrl+D", "command_id": "duplicate_selected" },
       { "label": "Delete Selected", "shortcut": "Del", "command_id": "delete_selected" },
       { "label": "Lock / Unlock Selected", "shortcut": "Shift+L", "command_id": "toggle_lock_selected" },
       { "divider": true },
@@ -45,40 +61,73 @@
   {
     "label": "View",
     "items": [
-      { "label": "Precision Dark Theme", "command_id": "theme_dark" },
-      { "label": "Technical Daylight Theme", "command_id": "theme_light" },
-      { "divider": true },
-      { "label": "Units: SI (m, kg, m/s)", "command_id": "units_si" },
-      { "label": "Units: Aviation (ft, kt)", "command_id": "units_aviation" },
-      { "label": "Units: Imperial (ft, lbm)", "command_id": "units_imperial" },
-      { "divider": true },
-      { "label": "Shading: Solid Matte", "command_id": "shade_solid" },
-      { "label": "Shading: Wireframe HLR", "command_id": "shade_wire" },
-      { "label": "Shading: Cp Pressure Colormap", "command_id": "shade_cp" },
-      { "label": "Shading: RCS Hotspot Map", "command_id": "shade_rcs" },
-      { "label": "Shading: X-Ray Cutaway", "command_id": "shade_xray" },
-      { "divider": true },
-      { "label": "Camera: Isometric", "command_id": "cam_iso" },
-      { "label": "Camera: Top Planform", "command_id": "cam_top" },
-      { "label": "Camera: Front", "command_id": "cam_front" },
-      { "label": "Camera: Side Profile", "command_id": "cam_side" },
-      { "label": "Camera: Fit to Aircraft", "shortcut": "F", "command_id": "cam_fit" },
+      {
+        "label": "Theme",
+        "submenu": [
+          { "label": "Precision Dark Theme", "command_id": "theme_dark" },
+          { "label": "Technical Daylight Theme", "command_id": "theme_light" }
+        ]
+      },
+      {
+        "label": "Units",
+        "submenu": [
+          { "label": "Units: SI (m, kg, m/s)", "command_id": "units_si" },
+          { "label": "Units: Aviation (ft, kt)", "command_id": "units_aviation" },
+          { "label": "Units: Imperial (ft, lbm)", "command_id": "units_imperial" }
+        ]
+      },
+      {
+        "label": "Shading",
+        "submenu": [
+          { "label": "Shading: Solid Matte", "command_id": "shade_solid" },
+          { "label": "Shading: Wireframe HLR", "shortcut": "W", "command_id": "shade_wire" },
+          { "label": "Shading: Cp Pressure Colormap", "command_id": "shade_cp" },
+          { "label": "Shading: RCS Hotspot Map", "command_id": "shade_rcs" },
+          { "label": "Shading: X-Ray Cutaway", "shortcut": "X", "command_id": "shade_xray" }
+        ]
+      },
+      {
+        "label": "Camera",
+        "submenu": [
+          { "label": "Camera: Isometric", "command_id": "cam_iso" },
+          { "label": "Camera: Top Planform", "command_id": "cam_top" },
+          { "label": "Camera: Front", "command_id": "cam_front" },
+          { "label": "Camera: Side Profile", "command_id": "cam_side" },
+          { "label": "Camera: Fit to Aircraft", "shortcut": "F", "command_id": "cam_fit" }
+        ]
+      },
       { "label": "Isolate Selected Part", "shortcut": "Shift+I", "command_id": "toggle_isolate_selected" },
-      { "divider": true },
-      { "label": "Toggle X-Slice Plane", "command_id": "toggle_slice" },
-      { "label": "Toggle Supersonic Mach Cone", "command_id": "toggle_mach" },
-      { "divider": true },
-      { "label": "Toggle Left Dock (Explorer)", "command_id": "toggle_left_dock" },
-      { "label": "Toggle Loop 2D (Cross-Section Editor)", "shortcut": "Tab", "command_id": "toggle_loop_editor" },
-      { "label": "Toggle Bottom Dock (Utility)", "command_id": "toggle_bottom_dock" },
-      { "label": "Toggle Right Dock (Inspector)", "command_id": "toggle_right_dock" },
-      { "divider": true },
-      { "label": "Gizmo Frame: Local / Global", "command_id": "toggle_local_frame" },
-      { "label": "Cycle Angle Snap", "command_id": "cycle_angle_snap" },
-      { "label": "Attachment Snap Nodes", "command_id": "toggle_attach_snap" },
-      { "divider": true },
-      { "label": "Workspace: Standard (Clean)", "command_id": "workspace_standard" },
-      { "label": "Workspace: Expert (Full Dock)", "command_id": "workspace_expert" },
+      {
+        "label": "Overlays",
+        "submenu": [
+          { "label": "Toggle X-Slice Plane", "command_id": "toggle_slice" },
+          { "label": "Toggle Supersonic Mach Cone", "command_id": "toggle_mach" }
+        ]
+      },
+      {
+        "label": "Panels & Docks",
+        "submenu": [
+          { "label": "Toggle Left Dock (Explorer)", "command_id": "toggle_left_dock" },
+          { "label": "Toggle Loop 2D (Cross-Section Editor)", "shortcut": "Tab", "command_id": "toggle_loop_editor" },
+          { "label": "Toggle Bottom Dock (Utility)", "command_id": "toggle_bottom_dock" },
+          { "label": "Toggle Right Dock (Inspector)", "command_id": "toggle_right_dock" }
+        ]
+      },
+      {
+        "label": "Gizmo & Snap",
+        "submenu": [
+          { "label": "Gizmo Frame: Local / Global", "command_id": "toggle_local_frame" },
+          { "label": "Cycle Angle Snap", "command_id": "cycle_angle_snap" },
+          { "label": "Attachment Snap Nodes", "command_id": "toggle_attach_snap" }
+        ]
+      },
+      {
+        "label": "Workspace",
+        "submenu": [
+          { "label": "Workspace: Standard (Clean)", "command_id": "workspace_standard" },
+          { "label": "Workspace: Expert (Full Dock)", "command_id": "workspace_expert" }
+        ]
+      },
       { "divider": true },
       { "label": "Reload UI Schema", "command_id": "reload_schema" }
     ]
@@ -95,6 +144,16 @@
       { "label": "Add Horizontal Stabilator", "command_id": "add_hstab" },
       { "label": "Add Twin V-Tail", "command_id": "add_vtail" },
       { "label": "Add Forward Canard", "command_id": "add_canard" },
+      {
+        "label": "Multi-Body Presets",
+        "submenu": [
+          { "label": "Add Under-Wing Pylon", "command_id": "add_pylon" },
+          { "label": "Add External Sensor Pod", "command_id": "add_pod" },
+          { "label": "Add Twin-Boom Tail Assembly", "command_id": "add_twin_boom" },
+          { "label": "Add Biplane Upper Wing", "command_id": "add_biplane" },
+          { "label": "Add Tandem Aft Wing", "command_id": "add_tandem_wing" }
+        ]
+      },
       { "divider": true },
       { "label": "Mirror Selected Y (L<->R)", "shortcut": "Shift+M", "command_id": "mirror_selected_y" },
       { "label": "Mirror Selected X (Fore<->Aft)", "command_id": "mirror_selected_x" },
