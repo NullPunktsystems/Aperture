@@ -263,27 +263,34 @@ var airfoilPresetLabels = []string{"NACA 2412", "Reflex Plank", "Laminar 15%", "
 
 // AirfoilEditorPanel renders the 2D Airfoil CST/Spline Editor with async L1 polar feedback (#129).
 type AirfoilEditorPanel struct {
-	ctrl    *app.Controller
-	OnApply func(model.AirfoilSpec)
+	ctrl              *app.Controller
+	OnApply           func(model.AirfoilSpec)
+	OnPolarImported   func(*l1.MultiRePolarSet)
+	OnRequestPolarDoc func(apply func(path string))
 
-	mu           sync.Mutex
-	params       AirfoilCSTParams
-	section      *airfoil.Section
-	spec         model.AirfoilSpec
-	feedback     *AirfoilPolarFeedback
-	evalRunning  bool
-	evalErr      string
-	cancelEval   context.CancelFunc
-	activePreset int
+	mu            sync.Mutex
+	params        AirfoilCSTParams
+	section       *airfoil.Section
+	spec          model.AirfoilSpec
+	feedback      *AirfoilPolarFeedback
+	evalRunning   bool
+	evalErr       string
+	cancelEval    context.CancelFunc
+	activePreset  int
+	importedPolar *l1.MultiRePolarSet
+	polarStatus   string
+	polarErr      string
 
-	presetClicks [4]widget.Clickable
-	slThick      widget.Float
-	slCamber     widget.Float
-	slReflex     widget.Float
-	slTEGap      widget.Float
-	slMach       widget.Float
-	btnApply     widget.Clickable
-	list         widget.List
+	presetClicks   [4]widget.Clickable
+	slThick        widget.Float
+	slCamber       widget.Float
+	slReflex       widget.Float
+	slTEGap        widget.Float
+	slMach         widget.Float
+	btnApply       widget.Clickable
+	btnImportPolar widget.Clickable
+	btnClearPolar  widget.Clickable
+	list           widget.List
 }
 
 // NewAirfoilEditorPanel initializes an AirfoilEditorPanel with default CST parameters.
@@ -496,6 +503,9 @@ func (p *AirfoilEditorPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 					}),
 				)
 			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return p.layoutImportedPolarCard(gtx, th, params, fb)
 		},
 	}
 

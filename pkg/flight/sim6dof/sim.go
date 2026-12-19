@@ -560,8 +560,8 @@ func (s *Simulator) evaluateDerivLocked(st *State, cmd ControlCommand) rk4Deriv 
 			tCmd = 0
 		}
 	}
-	fProp := s.cfg.Propulsion.ThrustAxisBody.Scale(thrust)
-	mProp := s.cfg.Propulsion.ThrustOffsetBody.Cross(fProp)
+	qbarProp := 0.5 * atmoSt.Rho * va * va
+	fProp, mProp := s.evalMultiEnginePropulsionLocked(qbarProp, thrust)
 
 	fTotal := fAero.Add(fProp)
 	mTotal := mAeroCG.Add(mProp)
@@ -633,7 +633,8 @@ func (s *Simulator) evalAircraftAeroLocked(
 	qHat := st.OmegaBody.Y * ref.CRef * inv2V
 	rHat := st.OmegaBody.Z * ref.BRef * inv2V
 	re := atmoSt.Rho * va * ref.CRef / math.Max(atmoSt.Mu, 1e-9)
-	slots := s.mapControlsToSlotsLocked(cmd)
+	qbar := 0.5 * atmoSt.Rho * va * va
+	slots := s.mapControlsWithMixerZeroAlloc(cmd, qbar, alpha)
 
 	s.aeroQ = db.AeroQuery{
 		Mach:      mach,
@@ -655,20 +656,26 @@ func (s *Simulator) evalAircraftAeroLocked(
 	cPitch := s.aeroC.Cm + s.cfg.CmTrimBias
 	cYaw := s.aeroC.Cn
 
-	// Apply flap/speedbrake/gear drag & lift increments if those slots were unpopulated in AeroDB.
-	if len(adb.Controls.CLDelta[model.SlotFlap]) == 0 && cmd.Flaps > 0 {
+	// Couple Wave-5/6 runtime increments (highlift, spoilers, installation/gear drag, slipstream).
+	dCL56, dCD56, dCm56, dAlphaStall56, slipQFac := s.evalWave56RuntimeIncrementsLocked(cmd, qbar, st.ThrustN)
+	cl = cl*slipQFac + dCL56
+	cd += dCD56
+	cPitch += dCm56
+
+	// Apply fallback flap/speedbrake/gear increments only if both AeroDB and AeroCoupling left them unset.
+	if len(adb.Controls.CLDelta[model.SlotFlap]) == 0 && s.cfg.AeroCoupling.FlapDeltaCL == 0 && cmd.Flaps > 0 {
 		cl += 0.50 * cmd.Flaps
 		cd += 0.035 * cmd.Flaps
 	}
-	if len(adb.Controls.CDDelta[model.SlotSpeedbrake]) == 0 && cmd.Airbrake > 0 {
+	if len(adb.Controls.CDDelta[model.SlotSpeedbrake]) == 0 && s.cfg.AeroCoupling.SpoilerDeltaCD0 == 0 && cmd.Airbrake > 0 {
 		cd += 0.095 * cmd.Airbrake
 	}
-	if len(adb.Controls.CDDelta[model.SlotGear]) == 0 && cmd.Gear > 0 {
+	if len(adb.Controls.CDDelta[model.SlotGear]) == 0 && s.cfg.AeroCoupling.GearDeltaCD0 == 0 && cmd.Gear > 0 {
 		cd += 0.025 * cmd.Gear
 	}
 
 	// Honest Post-Stall & Asymmetric Wing-Drop Departure Coupling.
-	aStall := s.cfg.Stall.AlphaStallRad
+	aStall := math.Max(0.08, s.cfg.Stall.AlphaStallRad+dAlphaStall56)
 	s.lastDep = false
 	if math.Abs(alpha) > aStall {
 		aOnset := math.Copysign(aStall, alpha)
@@ -717,7 +724,6 @@ func (s *Simulator) evalAircraftAeroLocked(
 	cyB := -cd*sb + cy*cb
 	cz := -cd*sa*cb - cy*sa*sb - cl*ca
 
-	qbar := 0.5 * atmoSt.Rho * va * va
 	qS := qbar * ref.SRef
 	fAero = math3d.Vec3{X: qS * cx, Y: qS * cyB, Z: qS * cz}
 	mMRC := math3d.Vec3{
