@@ -48,8 +48,9 @@ func finitePositive(v float64) float64 {
 	return v
 }
 
+//syubil:no_nan
 func clampFinite(v, lo, hi float64) float64 {
-	if !isFinite(v) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return lo
 	}
 	if v < lo {

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
-	"github.com/NullPunktsystems/Aperture/pkg/evo/neural"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/compute"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/optim"
@@ -150,15 +149,11 @@ func cachedLocalGPUProbe(ctx context.Context) compute.GPUProbe {
 }
 
 type ensembleSurrogate struct {
-	ens *neural.Ensemble
+	ens *fastMLPEnsemble
 }
 
 func (e ensembleSurrogate) Fit(x, y [][]float64, epochs int) (float64, error) {
-	m, err := e.ens.Fit(x, y, epochs)
-	if err != nil {
-		return 0, err
-	}
-	return m.R2, nil
+	return e.ens.Fit(x, y, epochs)
 }
 
 func (e ensembleSurrogate) Predict(x []float64) (mean, std []float64) {
@@ -225,16 +220,7 @@ func RunMAPElites(
 	gpuProbe := cachedLocalGPUProbe(ctx)
 	axisXLabel, axisYLabel, bxMin, bxMax, byMin, byMax := behaviorAxesForPart(cfg.Part, meCfg.BehaviorAxes)
 
-	ens := neural.NewEnsemble(neural.Config{
-		InputDim:     nVars,
-		OutputDim:    3,
-		HiddenDims:   []int{32, 32},
-		EnsembleSize: 5,
-		Activation:   "silu",
-		LearningRate: 0.012,
-		WeightDecay:  1e-4,
-		Seed:         cfg.Seed + 4099,
-	})
+	ens := newFastMLPEnsemble(nVars, 3, []int{32, 32}, 5, 0.012, 1e-4, cfg.Seed+4099)
 
 	coreCfg := optim.HybridMAPElitesConfig{
 		MAPElitesConfig: optim.MAPElitesConfig{

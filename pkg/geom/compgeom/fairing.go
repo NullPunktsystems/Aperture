@@ -345,8 +345,9 @@ func validateFairingSpec(spec FairingSpec) error {
 
 // karmanEnvelope evaluates a C1/C2-smooth longitudinal blending envelope over
 // [xStart .. xLE .. xTE .. xEnd] with zero value and zero slope at both ends.
+//syubil:no_nan
 func karmanEnvelope(x, xStart, xLE, xTE, xEnd float64) float64 {
-	if x <= xStart || x >= xEnd {
+	if math.IsNaN(x) || math.IsInf(x, 0) || x <= xStart || x >= xEnd {
 		return 0
 	}
 	if x < xLE {

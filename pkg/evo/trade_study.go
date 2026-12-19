@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
@@ -137,33 +139,70 @@ func RunTradeStudy(ctx context.Context, baseModel *model.AircraftModel, cfg Trad
 	st := atmo.DefaultISA().Sample(cfg.AltitudeM)
 	points := make([]TradeStudyPoint, rows*cols)
 
+	totalPts := rows * cols
+	workers := runtime.GOMAXPROCS(0)
+	if workers <= 1 || totalPts < 4 {
+		for r := 0; r < rows; r++ {
+			for c := 0; c < cols; c++ {
+				if ctx != nil && ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				xv := xVals[c]
+				yv := 0.0
+				if is2D {
+					yv = yVals[r]
+				}
+				points[r*cols+c] = evaluateTradePoint(ctx, baseModel, baseFuses, st, cfg, r, c, xv, yv, is2D)
+			}
+		}
+	} else {
+		if workers > totalPts {
+			workers = totalPts
+		}
+		jobs := make(chan int, totalPts)
+		for idx := 0; idx < totalPts; idx++ {
+			jobs <- idx
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for w := 0; w < workers; w++ {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					if ctx != nil && ctx.Err() != nil {
+						continue
+					}
+					r := idx / cols
+					c := idx % cols
+					xv := xVals[c]
+					yv := 0.0
+					if is2D {
+						yv = yVals[r]
+					}
+					points[idx] = evaluateTradePoint(ctx, baseModel, baseFuses, st, cfg, r, c, xv, yv, is2D)
+				}
+			}()
+		}
+		wg.Wait()
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+
 	bestLDIdx := -1
 	bestLD := math.Inf(-1)
 	minStallIdx := -1
 	minStall := math.Inf(1)
-
-	for r := 0; r < rows; r++ {
-		for c := 0; c < cols; c++ {
-			if ctx != nil && ctx.Err() != nil {
-				return nil, ctx.Err()
+	for idx, pt := range points {
+		if pt.Valid {
+			if pt.LD > bestLD {
+				bestLD = pt.LD
+				bestLDIdx = idx
 			}
-			xv := xVals[c]
-			yv := 0.0
-			if is2D {
-				yv = yVals[r]
-			}
-			pt := evaluateTradePoint(ctx, baseModel, baseFuses, st, cfg, r, c, xv, yv, is2D)
-			idx := r*cols + c
-			points[idx] = pt
-			if pt.Valid {
-				if pt.LD > bestLD {
-					bestLD = pt.LD
-					bestLDIdx = idx
-				}
-				if pt.StallSpeedMS > 0 && pt.StallSpeedMS < minStall {
-					minStall = pt.StallSpeedMS
-					minStallIdx = idx
-				}
+			if pt.StallSpeedMS > 0 && pt.StallSpeedMS < minStall {
+				minStall = pt.StallSpeedMS
+				minStallIdx = idx
 			}
 		}
 	}

@@ -850,7 +850,11 @@ func GenerateInverseDesignerDataset(ctx context.Context, n int, seed int64, work
 	})
 }
 
+//syubil:no_nan
 func clampVal(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

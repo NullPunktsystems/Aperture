@@ -347,7 +347,11 @@ func ringPerimeter3D(ring []math3d.Vec3) float64 {
 	return sum
 }
 
+//syubil:no_nan
 func clampF64(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

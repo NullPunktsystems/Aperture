@@ -681,7 +681,9 @@ func (p *ViewportPanel) CachedBackdropSources() (sharp, frosted *image.RGBA, ver
 		return nil, nil, 0, image.Point{}
 	}
 	p.renderMu.Lock()
-	p.ensureFrostedBackdropLocked()
+	if !p.dragging || p.cachedBlurImg == nil {
+		p.ensureFrostedBackdropLocked()
+	}
 	sharp = p.cachedSharpImg
 	frosted = p.cachedBlurImg
 	version = p.blurSeq
