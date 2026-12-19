@@ -630,15 +630,6 @@ func (p *IDEPropertyGridPanel) bindProperty(th *theme.Theme, m *model.AircraftMo
 	return "—", 0, false, nil, nil, nil
 }
 
-func formatNACA4Code(camberPct, thickPct float64) string {
-	return FormatNACA4CodeWithPos(camberPct, 40.0, thickPct)
-}
-
-func parseNACA4Params(af model.AirfoilSpec) (thickPct, camberPct float64) {
-	t, c, _ := ParseNACA4ParamsFull(af)
-	return t, c
-}
-
 func (p *IDEPropertyGridPanel) layoutAirfoil(gtx layout.Context, th *theme.Theme, m *model.AircraftModel) layout.Dimensions {
 	return p.layoutAirfoilLab(gtx, th, m)
 }

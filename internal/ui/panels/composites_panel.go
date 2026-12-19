@@ -1,342 +1,177 @@
 package panels
 
 import (
-	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
-	"gioui.org/font"
-	"gioui.org/layout"
-	"gioui.org/unit"
-	"gioui.org/widget"
-
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/blueprint/composite"
+	cadimport "github.com/NullPunktsystems/Aperture/pkg/cad/import"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/tanks"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/structures/composites"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/appbase"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/components"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/dock"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/filedialog"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/theme"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/ui/engpanels"
 )
 
-var (
-	compMatLabels = []string{"CFK IM7", "CFK T700", "GFK E-Glass", "GFK S-2"}
-	compMatIDs    = []string{"CFK_IM7_8552_UD", "CFK_T700_UD", "GFK_EGLASS_UD", "GFK_S2GLASS_UD"}
+// TankBoundsConfig stores user-authored conformal wingbox and fuselage tank bounds (#174).
+type TankBoundsConfig struct {
+	WingEtaIn     float64
+	WingEtaOut    float64
+	FrontSparFrac float64
+	RearSparFrac  float64
+	FusXStartFrac float64
+	FusXEndFrac   float64
+	FusFloorZFrac float64
+	FusCeilZFrac  float64
+	Medium        tanks.FluidMedium
+}
 
-	compCoreLabels = []string{"Monolithic", "Nomex 48", "Rohacell 71", "PVC H80"}
-	compCoreIDs    = []string{"", "CORE_NOMEX_HRH10_48", "CORE_ROHACELL_71WF", "CORE_PVC_H80"}
-)
-
-// CompositesPanel provides Aperture's interactive CFK/GFK/Core laminate stack
-// editor, Classical Laminate Theory [A B; B D] + Tsai-Wu + sandwich buckling
-// sizing readout, volumetric fuel-burn slosh CG-shift inspector, and ASME Y14.5
-// TDP ply-book exporter.
+// CompositesPanel adapts Gongjang-core/pkg/ui/engpanels.CompositesPanel to Aperture's
+// AircraftModel, conformal wingbox/fuselage tanks, reference envelopes, and evalgate.
 type CompositesPanel struct {
+	*engpanels.CompositesPanel
 	ctrl *app.Controller
 
-	scrollList   widget.List
-	plyTableList widget.List
-	burnList     widget.List
-
-	matIdx     int
-	matClicks  [4]widget.Clickable
-	coreIdx    int
-	coreClicks [4]widget.Clickable
-
-	btnAdd0     widget.Clickable
-	btnAdd45    widget.Clickable
-	btnAddNeg45 widget.Clickable
-	btnAdd90    widget.Clickable
-	btnQuasiIso widget.Clickable
-	btnPopPly   widget.Clickable
-	btnSymmetry widget.Clickable
-	btnExport   widget.Clickable
-
-	slCoreThick widget.Float
-	slNxLoad    widget.Float
-	slPanelLen  widget.Float
-	slTankPitch widget.Float
-
-	plies         []composites.PlyLayer
-	symmetric     bool
-	coreThickMM   float64
-	appliedNxKNm  float64
-	panelLengthM  float64
-	sloshPitchDeg float64
-
-	lamDirty  bool
-	lamCache  composites.CLTProperties
-	strCache  composites.StrengthAnalysis
-	buckCache composites.SandwichStabilityResult
-
-	burnDirty   bool
-	lastModelID model.RevisionID
-	lastPitch   float64
-	burnCache   tanks.BurnCurveResult
-
-	mu             sync.Mutex
-	OnSceneDirty   func()
-	ExportDir      string
-	SaveFileFn     func(title, defaultName, filterName, pattern string) (string, error)
-	LastExportPath string
-
-	lastPlyBook  composite.PlyBook
-	lastCutTable composites.CutPatternTable
-	exportStatus string
-	exportTone   components.Tone
-	w8           compositesW8State
-	initialized  bool
+	burnMu        sync.RWMutex
+	lastBurnCurve tanks.BurnCurveResult
 }
 
-// NewCompositesPanel constructs a ready-to-render CompositesPanel with a
-// balanced symmetric [0 / +45 / -45 / 90]s CFK IM7/8552 baseline stack.
+// NewCompositesPanel constructs a CompositesPanel backed by Gongjang-core/pkg/ui/engpanels.
 func NewCompositesPanel(ctrl *app.Controller) *CompositesPanel {
 	p := &CompositesPanel{ctrl: ctrl}
-	p.ensureInit()
-	return p
-}
-
-func (p *CompositesPanel) ID() dock.PanelID { return "composites" }
-func (p *CompositesPanel) Title() string    { return "Composites & Tanks" }
-
-func (p *CompositesPanel) ensureInit() {
-	if p.initialized {
-		return
-	}
-	p.initialized = true
-	p.scrollList.Axis = layout.Vertical
-	p.plyTableList.Axis = layout.Vertical
-	p.burnList.Axis = layout.Vertical
-	p.matIdx = 0
-	p.coreIdx = 1 // Default Nomex HRH-10 48 kg/m^3 sandwich core
-	p.symmetric = true
-	p.coreThickMM = 8.0
-	p.appliedNxKNm = -160.0
-	p.panelLengthM = 0.75
-	p.sloshPitchDeg = 4.0
-	p.initW8()
-	p.resetQuasiIsotropic()
-	p.burnDirty = true
-}
-
-func (p *CompositesPanel) activeMaterialID() string {
-	if p.matIdx < 0 || p.matIdx >= len(compMatIDs) {
-		return compMatIDs[0]
-	}
-	return compMatIDs[p.matIdx]
-}
-
-func (p *CompositesPanel) syncLaminateToController() {
-	if p.ctrl != nil && len(p.plies) > 0 {
-		p.ctrl.SetWave6Laminate("main_wing", p.snapshotLaminate())
-	}
-}
-
-func (p *CompositesPanel) snapshotLaminate() composites.Laminate {
-	var core *composites.SandwichCoreLayer
-	if p.coreIdx > 0 && p.coreIdx < len(compCoreIDs) {
-		core = &composites.SandwichCoreLayer{
-			MaterialID:  compCoreIDs[p.coreIdx],
-			ThicknessMM: p.coreThickMM,
-		}
-	}
-	cp := make([]composites.PlyLayer, len(p.plies))
-	copy(cp, p.plies)
-	return composites.Laminate{
-		ID:        "wing_upper_skin",
-		Name:      "Primary Composite Skin",
-		Plies:     cp,
-		Symmetric: p.symmetric,
-		Core:      core,
-	}
-}
-
-func (p *CompositesPanel) resetQuasiIsotropic() {
-	matID := p.activeMaterialID()
-	p.plies = []composites.PlyLayer{
-		{MaterialID: matID, AngleDeg: 0},
-		{MaterialID: matID, AngleDeg: 45},
-		{MaterialID: matID, AngleDeg: -45},
-		{MaterialID: matID, AngleDeg: 90},
-	}
-	p.lamDirty = true
-	p.syncLaminateToController()
-}
-
-// AddPly appends a ply with the active lamina material and fiber angle (deg).
-func (p *CompositesPanel) AddPly(angleDeg float64) {
-	p.ensureInit()
-	if len(p.plies) >= 64 {
-		return
-	}
-	p.plies = append(p.plies, composites.PlyLayer{
-		MaterialID: p.activeMaterialID(),
-		AngleDeg:   angleDeg,
-	})
-	p.lamDirty = true
-	p.syncLaminateToController()
-}
-
-// PopPly removes the last editable ply while keeping at least 1 lamina in the stack.
-func (p *CompositesPanel) PopPly() {
-	p.ensureInit()
-	if len(p.plies) <= 1 {
-		return
-	}
-	p.plies = p.plies[:len(p.plies)-1]
-	p.lamDirty = true
-	p.syncLaminateToController()
-}
-
-// SetSymmetric sets whether the layup mirrors symmetrically about the mid-plane.
-func (p *CompositesPanel) SetSymmetric(sym bool) {
-	p.ensureInit()
-	if p.symmetric != sym {
-		p.symmetric = sym
-		p.lamDirty = true
-		p.syncLaminateToController()
-	}
-}
-
-// Laminate returns a snapshot of the panel's current composite Laminate specification.
-func (p *CompositesPanel) Laminate() composites.Laminate {
-	p.ensureInit()
-	return p.snapshotLaminate()
-}
-
-func (p *CompositesPanel) setExportStatus(msg string, tone components.Tone) {
-	p.mu.Lock()
-	p.exportStatus = msg
-	p.exportTone = tone
-	p.mu.Unlock()
-	if p.ctrl != nil {
-		p.ctrl.MarkDirty(app.DirtyLayout)
-	}
-}
-
-func (p *CompositesPanel) exportStatusSnapshot() (string, components.Tone) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.exportStatus, p.exportTone
-}
-
-// ExportTDPPlyBook generates the ASME Y14.5 / ISO 128 TDP PlyBook and 2D flat
-// cut-pattern schedule, enforcing evalgate commercial export rules and writing
-// to disk via p.ExportDir or p.SaveFileFn when configured.
-func (p *CompositesPanel) ExportTDPPlyBook() (composite.PlyBook, composites.CutPatternTable, error) {
-	return p.exportTDPPlyBookWithSaver(p.SaveFileFn)
-}
-
-func (p *CompositesPanel) startExportTDPPlyBookDialog() {
-	saveFn := p.SaveFileFn
-	if saveFn == nil {
-		saveFn = pickSaveFile
-	}
-	go func() {
-		_, _, _ = p.exportTDPPlyBookWithSaver(saveFn)
-	}()
-}
-
-func (p *CompositesPanel) exportTDPPlyBookWithSaver(
-	saveFn func(title, defaultName, filterName, pattern string) (string, error),
-) (composite.PlyBook, composites.CutPatternTable, error) {
-	p.ensureInit()
-	if err := evalgate.CheckASMETDPExport(); err != nil {
-		if p.ctrl != nil {
-			p.ctrl.NotifyLicenseRequired("EXPORT", err.Error())
-		}
-		p.setExportStatus("License required for ASME Y14.5 TDP Ply-Book export", components.ToneCaution)
-		return composite.PlyBook{}, composites.CutPatternTable{}, err
-	}
-	areaM2 := 4.2
-	partID := "wing_upper_skin"
-	if m := p.snapshotModel(); m != nil && m.Ref.SRef > 0.1 {
-		areaM2 = 0.5 * m.Ref.SRef
-		if len(m.Geometry.Wings) > 0 && m.Geometry.Wings[0].ID != "" {
-			partID = m.Geometry.Wings[0].ID + "_skin"
-		}
-	}
-	pb, cut := composites.BuildTDPPlyBook(partID, p.Laminate(), areaM2)
-
-	payload := struct {
-		Standard string                     `json:"standard"`
-		PlyBook  composite.PlyBook          `json:"ply_book"`
-		CutTable composites.CutPatternTable `json:"cut_table"`
-	}{
-		Standard: "ASME Y14.5 / ISO 128",
-		PlyBook:  pb,
-		CutTable: cut,
-	}
-	raw, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		p.setExportStatus(fmt.Sprintf("Marshal failed: %v", err), components.ToneCritical)
-		return composite.PlyBook{}, composites.CutPatternTable{}, err
-	}
-
-	defaultName := "aperture_composite_ply_book.json"
-	var outPath string
-	if p.ExportDir != "" {
-		outPath = filepath.Join(p.ExportDir, defaultName)
-	} else if saveFn != nil {
-		chosen, sErr := saveFn(
-			"Export ASME Y14.5 / ISO 128 Composite TDP Ply-Book (.json)",
-			defaultName,
-			"Composite Ply-Book JSON (*.json)",
-			"*.json",
-		)
-		if sErr != nil {
-			if errors.Is(sErr, filedialog.ErrCanceled) {
-				return pb, cut, sErr
+	hooks := engpanels.CompositesHooks{
+		DefaultPartID:      "wing_upper_skin",
+		DefaultExportName:  "aperture_composite_ply_book.json",
+		DefaultPanelAreaM2: 4.2,
+		CheckExportAllowed: evalgate.CheckASMETDPExport,
+		NotifyLicense: func(cat, msg string) {
+			if ctrl != nil {
+				ctrl.NotifyLicenseRequired(cat, msg)
 			}
-			p.setExportStatus(fmt.Sprintf("Save dialog failed: %v", sErr), components.ToneCritical)
-			return pb, cut, sErr
-		}
-		chosen = strings.TrimSpace(chosen)
-		if chosen == "" {
-			return pb, cut, filedialog.ErrCanceled
-		}
-		outPath = filedialog.EnforceSaveExtension(chosen, "*.json")
+		},
+		PartAreaAndID: func() (string, float64) {
+			if m := p.snapshotModel(); m != nil && m.Ref.SRef > 0.1 {
+				id := "wing_upper_skin"
+				if len(m.Geometry.Wings) > 0 && m.Geometry.Wings[0].ID != "" {
+					id = m.Geometry.Wings[0].ID + "_skin"
+				}
+				return id, 0.5 * m.Ref.SRef
+			}
+			return "wing_upper_skin", 4.2
+		},
+		OnLaminateChanged: func(lam composites.Laminate) {
+			if ctrl != nil {
+				ctrl.SetWave6Laminate("main_wing", lam)
+			}
+		},
+		OnMarkDirty: func() {
+			if ctrl != nil {
+				ctrl.MarkDirty(app.DirtyLayout | app.DirtySceneGeom)
+			}
+		},
+		Log: func(cat, format string, args ...any) {
+			if ctrl != nil {
+				ctrl.LogConsole(cat, format, args...)
+			}
+		},
+		PushToast: func(sev appbase.ToastSeverity, msg string, dur time.Duration) {
+			if ctrl != nil {
+				ctrl.PushToast(sev, msg, dur)
+			}
+		},
+		ModelRevision: func() string {
+			if m := p.snapshotModel(); m != nil {
+				return string(m.Revision)
+			}
+			return ""
+		},
+		EvaluateFluidBurn: func(rb engpanels.ReservoirBoundsConfig, pitchDeg, rollDeg float64) engpanels.FluidBurnSummary {
+			res := computeLiveOrFallbackBurnCurveW8(p.snapshotModel(), fromReservoirBounds(rb), pitchDeg, rollDeg)
+			p.burnMu.Lock()
+			p.lastBurnCurve = res
+			p.burnMu.Unlock()
+			steps := make([]engpanels.FluidBurnStep, len(res.Steps))
+			for i, st := range res.Steps {
+				steps[i] = engpanels.FluidBurnStep{
+					FillFraction: st.SystemFillFraction,
+					VolumeLiters: st.FuelVolumeLiters,
+					MassKg:       st.FuelMassKg,
+					CGCAD:        st.FuelCGCAD,
+				}
+			}
+			return engpanels.FluidBurnSummary{
+				FullLiters: res.FullFuelLiters,
+				FullMassKg: res.FullFuelMassKg,
+				CGTravelXM: res.FuelCGTravelXM,
+				CGTravelYM: res.FuelCGTravelYM,
+				CGTravelZM: res.FuelCGTravelZM,
+				Steps:      steps,
+			}
+		},
+		OnBoundsChanged: func(rb engpanels.ReservoirBoundsConfig, pitchDeg, rollDeg float64) {
+			p.syncTanksConfigToController(fromReservoirBounds(rb), pitchDeg, rollDeg)
+		},
+		ReferenceEnvelopes: func() []engpanels.ReferenceEnvelopeSummary {
+			if ctrl == nil {
+				return nil
+			}
+			envs := ctrl.ReferenceEnvelopesSnapshot()
+			out := make([]engpanels.ReferenceEnvelopeSummary, 0, len(envs))
+			for _, e := range envs {
+				if e == nil {
+					continue
+				}
+				out = append(out, engpanels.ReferenceEnvelopeSummary{
+					ID:          e.ID,
+					Name:        e.Name,
+					IsKeepOut:   e.Kind == cadimport.EnvelopeKeepOut,
+					VolumeM3:    e.VolumeM3,
+					TriangleCnt: e.TriangleCnt,
+				})
+			}
+			return out
+		},
+		DeleteEnvelope: func(id string) bool {
+			if ctrl == nil || id == "" {
+				return false
+			}
+			return ctrl.RemoveReferenceEnvelope(id)
+		},
+		ClearEnvelopes: func() int {
+			if ctrl == nil {
+				return 0
+			}
+			before := ctrl.ReferenceEnvelopesSnapshot()
+			if len(before) == 0 {
+				return 0
+			}
+			ctrl.ClearReferenceEnvelopes()
+			ctrl.RecordReferenceEnvelopeUndo("Clear reference envelopes", before, nil)
+			return len(before)
+		},
 	}
+	p.CompositesPanel = engpanels.NewCompositesPanel(hooks)
 
-	p.mu.Lock()
-	p.lastPlyBook = pb
-	p.lastCutTable = cut
-	p.mu.Unlock()
-
-	if outPath != "" {
-		if wErr := os.WriteFile(outPath, raw, 0o600); wErr != nil {
-			p.setExportStatus(fmt.Sprintf("Write failed: %v", wErr), components.ToneCritical)
-			return pb, cut, wErr
+	// Hydrate initial tank bounds from controller if previously configured.
+	if ctrl != nil {
+		cfg := ctrl.Wave6TanksConfig()
+		if len(cfg.Wingbox) > 0 {
+			wb := cfg.Wingbox[0]
+			if wb.EtaIn >= 0 && wb.EtaOut > wb.EtaIn+0.04 {
+				p.SetPrimaryReservoirBounds(wb.EtaIn, wb.EtaOut, wb.FrontSparFrac, wb.RearSparFrac)
+			}
+			if wb.Medium != "" {
+				p.SetTankMedium(wb.Medium)
+			}
 		}
-		p.mu.Lock()
-		p.LastExportPath = outPath
-		p.mu.Unlock()
-		p.setExportStatus(fmt.Sprintf("Exported %s (%d plies, %.2f kg)", filepath.Base(outPath), cut.TotalPlies, cut.TotalMassKg), components.ToneNominal)
-		if p.ctrl != nil {
-			p.ctrl.LogConsole("EXPORT", "Exported ASME Y14.5 composite TDP ply-book to %s (%d bytes)", filepath.Base(outPath), len(raw))
-			p.ctrl.PushToast(appbase.ToastSuccess, fmt.Sprintf("Exported %s", filepath.Base(outPath)), 4*time.Second)
+		if cfg.BurnOpts != nil {
+			p.SetSloshAttitude(cfg.BurnOpts.Attitude.PitchDeg, cfg.BurnOpts.Attitude.BankDeg)
 		}
-	} else {
-		p.setExportStatus(fmt.Sprintf("Generated %s (%d plies, %.2f mm, %.2f kg)", pb.PartNumber, cut.TotalPlies, cut.TotalThicknessMM, cut.TotalMassKg), components.ToneAccent)
 	}
-	return pb, cut, nil
-}
-
-// LastExportedPlyBook returns the most recently generated TDP PlyBook and CutPatternTable.
-func (p *CompositesPanel) LastExportedPlyBook() (composite.PlyBook, composites.CutPatternTable) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.lastPlyBook, p.lastCutTable
+	return p
 }
 
 func (p *CompositesPanel) snapshotModel() *model.AircraftModel {
@@ -346,376 +181,207 @@ func (p *CompositesPanel) snapshotModel() *model.AircraftModel {
 	return nil
 }
 
-func (p *CompositesPanel) refreshCalculations() {
-	if p.lamDirty {
-		lam := p.Laminate()
-		p.syncLaminateToController()
-		if clt, err := composites.EvaluateCLT(lam); err == nil {
-			p.lamCache = clt
-		}
-		nxNm := p.appliedNxKNm * 1000.0
-		if str, err := composites.EvaluateStrength(lam, composites.InPlaneAndBendingLoad{
-			Nx:  nxNm,
-			Ny:  0.15 * nxNm,
-			Nxy: 0.10 * math.Abs(nxNm),
-		}); err == nil {
-			p.strCache = str
-		}
-		compLoad := math.Max(1000.0, -nxNm)
-		if nxNm > 0 {
-			compLoad = 0.25 * nxNm
-		}
-		if buck, err := composites.EvaluatePanelBuckling(lam, composites.PanelBucklingInput{
-			LengthAM: p.panelLengthM,
-			WidthBM:  0.60 * p.panelLengthM,
-			NxCompNm: compLoad,
-		}); err == nil {
-			p.buckCache = buck
-		}
-		p.lamDirty = false
-	}
+// ShowWingboxTanks reports whether the 3D conformal tanks overlay (#174) is active.
+func (p *CompositesPanel) ShowWingboxTanks() bool {
+	return p != nil && p.CompositesPanel != nil && p.CompositesPanel.ShowConformalTanks()
+}
 
-	m := p.snapshotModel()
-	var rev model.RevisionID
+// SetShowWingboxTanks toggles the 3D conformal tanks overlay (#174).
+func (p *CompositesPanel) SetShowWingboxTanks(on bool) {
+	if p != nil && p.CompositesPanel != nil {
+		p.CompositesPanel.SetShowConformalTanks(on)
+	}
+}
+
+// TankBounds returns the current user-authored conformal tank bounds (#174).
+func (p *CompositesPanel) TankBounds() TankBoundsConfig {
+	return fromReservoirBounds(p.CompositesPanel.ReservoirBounds())
+}
+
+// SetWingboxTankBounds updates conformal wingbox tank span and spar fractions (#174).
+func (p *CompositesPanel) SetWingboxTankBounds(etaIn, etaOut, frontSpar, rearSpar float64) {
+	p.CompositesPanel.SetPrimaryReservoirBounds(etaIn, etaOut, frontSpar, rearSpar)
+}
+
+// SetFuselageTankBounds updates conformal fuselage tank axial and vertical fractions (#174).
+func (p *CompositesPanel) SetFuselageTankBounds(xStartFrac, xEndFrac, floorZFrac, ceilZFrac float64) {
+	p.CompositesPanel.SetBodyReservoirBounds(xStartFrac, xEndFrac, floorZFrac, ceilZFrac)
+}
+
+// SetTankMedium updates the fluid/payload medium for volumetric fuel-burn calculations.
+func (p *CompositesPanel) SetTankMedium(med tanks.FluidMedium) {
+	p.CompositesPanel.SetReservoirMedium(string(med))
+}
+
+// BurnCurve refreshes calculations if needed and returns the current burn-curve result.
+func (p *CompositesPanel) BurnCurve() tanks.BurnCurveResult {
+	_ = p.CompositesPanel.BurnSummary()
+	p.burnMu.RLock()
+	defer p.burnMu.RUnlock()
+	return p.lastBurnCurve
+}
+
+func fromReservoirBounds(rb engpanels.ReservoirBoundsConfig) TankBoundsConfig {
+	med := tanks.FluidMedium(rb.MediumID)
+	if med == "" {
+		med = tanks.MediumJetA
+	}
+	return TankBoundsConfig{
+		WingEtaIn:     rb.PrimaryEtaIn,
+		WingEtaOut:    rb.PrimaryEtaOut,
+		FrontSparFrac: rb.FrontBoundFrac,
+		RearSparFrac:  rb.RearBoundFrac,
+		FusXStartFrac: rb.BodyXStartFrac,
+		FusXEndFrac:   rb.BodyXEndFrac,
+		FusFloorZFrac: rb.BodyFloorZFrac,
+		FusCeilZFrac:  rb.BodyCeilZFrac,
+		Medium:        med,
+	}
+}
+
+func (p *CompositesPanel) syncTanksConfigToController(b TankBoundsConfig, pitchDeg, rollDeg float64) {
+	if p.ctrl == nil {
+		return
+	}
+	wbSpec := tanks.WingboxTankSpec{
+		ID: "main_wing_wb", EtaIn: b.WingEtaIn, EtaOut: b.WingEtaOut,
+		FrontSparFrac: b.FrontSparFrac, RearSparFrac: b.RearSparFrac,
+		SkinAllowanceM: 0.004, UsableFactor: 0.95, Medium: b.Medium,
+		FeedPriority: 2, SpanSubdivs: 10, ChordSubdivs: 20,
+	}
+	fusSpec := tanks.FuselageTankSpec{
+		ID: "fuselage_conformal_tank", XStart: b.FusXStartFrac * 7.5, XEnd: b.FusXEndFrac * 7.5,
+		FloorZ: -0.70 + b.FusFloorZFrac*1.40, CeilingZ: -0.70 + b.FusCeilZFrac*1.40,
+		WallAllowanceM: 0.015, UsableFactor: 0.96, Medium: b.Medium,
+		FeedPriority: 1, AxialSubdivs: 10, CircSubdivs: 48,
+	}
+	if m := p.snapshotModel(); m != nil {
+		for _, f := range m.Geometry.Fuselages {
+			if f.IsCanopy() || len(f.Sections) < 2 {
+				continue
+			}
+			x0, x1 := f.Sections[0].StationX, f.Sections[len(f.Sections)-1].StationX
+			if spanX := x1 - x0; spanX > 0.4 {
+				minZ, maxZ := math.Inf(1), math.Inf(-1)
+				for _, s := range f.Sections {
+					minZ = math.Min(minZ, s.CenterZ-0.5*s.Height)
+					maxZ = math.Max(maxZ, s.CenterZ+0.5*s.Height)
+				}
+				if spanZ := maxZ - minZ; spanZ > 0.15 {
+					fusSpec.ID = f.ID + "_aux_tank"
+					fusSpec.XStart = x0 + b.FusXStartFrac*spanX
+					fusSpec.XEnd = x0 + b.FusXEndFrac*spanX
+					fusSpec.FloorZ = minZ + b.FusFloorZFrac*spanZ
+					fusSpec.CeilingZ = minZ + b.FusCeilZFrac*spanZ
+					break
+				}
+			}
+		}
+	}
+	p.ctrl.SetWave6TanksConfig(app.Wave6TanksBundle{
+		Wingbox:  []tanks.WingboxTankSpec{wbSpec},
+		Fuselage: []tanks.FuselageTankSpec{fusSpec},
+		BurnOpts: &tanks.BurnSequenceOptions{
+			Attitude: tanks.AttitudeDeg{PitchDeg: pitchDeg, BankDeg: rollDeg},
+			Steps:    5,
+		},
+	})
+}
+
+func computeLiveOrFallbackBurnCurveW8(m *model.AircraftModel, b TankBoundsConfig, pitchDeg, rollDeg float64) tanks.BurnCurveResult {
+	var volTanks []*tanks.VolumetricTank
 	if m != nil {
-		rev = m.Revision
-	}
-	if p.burnDirty || rev != p.lastModelID ||
-		math.Abs(p.sloshPitchDeg-p.lastPitch) > 1e-4 ||
-		math.Abs(p.w8.sloshRollDeg-p.w8.lastRoll) > 1e-4 {
-		p.lastModelID = rev
-		p.lastPitch = p.sloshPitchDeg
-		p.w8.lastRoll = p.w8.sloshRollDeg
-		p.burnCache = computeLiveOrFallbackBurnCurveW8(m, p.w8.bounds, p.sloshPitchDeg, p.w8.sloshRollDeg)
-		p.burnDirty = false
-	}
-}
-
-// Layout renders the Composites & Volumetric Tanks inspector and analysis panel.
-func (p *CompositesPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	if th == nil {
-		return layout.Dimensions{}
-	}
-	p.ensureInit()
-	p.refreshCalculations()
-
-	sections := []layout.Widget{
-		func(gtx layout.Context) layout.Dimensions { return p.layoutStackEditorCard(gtx, th) },
-		func(gtx layout.Context) layout.Dimensions { return p.layoutCLTKPIsCard(gtx, th) },
-		func(gtx layout.Context) layout.Dimensions { return p.layoutPlyScheduleCard(gtx, th) },
-		func(gtx layout.Context) layout.Dimensions { return p.layoutVolumetricTanksCardW8(gtx, th) },
-		func(gtx layout.Context) layout.Dimensions { return p.layoutReferenceEnvelopesCardW8(gtx, th) },
-	}
-
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return components.DockHeader(gtx, th, "Composite Laminates (CLT) & Volumetric Fuel Slosh", func(gtx layout.Context) layout.Dimensions {
-				symTxt := "Unsymmetric"
-				tone := components.ToneCaution
-				if p.lamCache.IsSymmetric && p.lamCache.IsBalanced {
-					symTxt = "Sym + Balanced"
-					tone = components.ToneNominal
-				} else if p.lamCache.IsSymmetric {
-					symTxt = "Symmetric"
-					tone = components.ToneNominal
+		for _, f := range m.Geometry.Fuselages {
+			if f.IsCanopy() || len(f.Sections) < 2 {
+				continue
+			}
+			x0, x1 := f.Sections[0].StationX, f.Sections[len(f.Sections)-1].StationX
+			spanX := x1 - x0
+			if spanX <= 0.4 {
+				continue
+			}
+			maxH, minZ, maxZ := 0.0, math.Inf(1), math.Inf(-1)
+			for _, s := range f.Sections {
+				if s.Height > maxH {
+					maxH = s.Height
 				}
-				return components.Badge(gtx, th, symTxt, tone)
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return panelScrollList(gtx, th, &p.scrollList, len(sections), func(gtx layout.Context, idx int) layout.Dimensions {
-				return layout.Inset{
-					Left:   unit.Dp(10),
-					Right:  unit.Dp(10),
-					Top:    unit.Dp(6),
-					Bottom: unit.Dp(6),
-				}.Layout(gtx, sections[idx])
-			})
-		}),
-	)
-}
-
-func (p *CompositesPanel) layoutStackEditorCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	return components.Card(gtx, th, "Laminate & Sandwich Layup Schedule", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, "Lamina Material (CFK / GFK)")
-				lbl.Color = th.Pal.TextSecondary
-				lbl.TextSize = unit.Sp(12)
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, compMatLabels, p.matIdx, p.matClicks[:], components.SegmentedOpts{
-						FullWidth: true,
-						HeightDp:  unit.Dp(24),
-					}, func(idx int) {
-						p.matIdx = idx
-						matID := p.activeMaterialID()
-						for i := range p.plies {
-							p.plies[i].MaterialID = matID
-						}
-						p.lamDirty = true
-						p.syncLaminateToController()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, "Sandwich Core")
-				lbl.Color = th.Pal.TextSecondary
-				lbl.TextSize = unit.Sp(12)
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, lbl.Layout)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.SegmentedControl(gtx, th, compCoreLabels, p.coreIdx, p.coreClicks[:], components.SegmentedOpts{
-						FullWidth: true,
-						HeightDp:  unit.Dp(24),
-					}, func(idx int) {
-						p.coreIdx = idx
-						p.lamDirty = true
-						p.syncLaminateToController()
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnAdd0, "+ 0 deg", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									p.AddPly(0)
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnAdd45, "+45 deg", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									p.AddPly(45)
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnAddNeg45, "-45 deg", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									p.AddPly(-45)
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnAdd90, "+90 deg", components.ButtonSecondary, components.ButtonCompact, false, func() {
-									p.AddPly(90)
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnPopPly, "Pop", components.ButtonGhost, components.ButtonCompact, false, func() {
-									p.PopPly()
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return components.Button(gtx, th, &p.btnQuasiIso, "Quasi-Iso", components.ButtonGhost, components.ButtonCompact, false, func() {
-									p.resetQuasiIsotropic()
-								})
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							symLabel := "Sym: OFF"
-							if p.symmetric {
-								symLabel = "Sym: ON"
-							}
-							return components.Button(gtx, th, &p.btnSymmetry, symLabel, components.ButtonSecondary, components.ButtonCompact, p.symmetric, func() {
-								p.SetSymmetric(!p.symmetric)
-							}, components.ButtonOpts{AccentTint: true})
-						}),
-					)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if p.coreIdx == 0 {
-					return layout.Dimensions{}
-				}
-				dims, ev := components.FlyoutSliderRowCoalesced(
-					gtx, th, "Core Thickness", fmt.Sprintf("%.1f mm", p.coreThickMM),
-					&p.slCoreThick, p.coreThickMM, 2.0, 25.0,
-				)
-				if ev.Changed {
-					p.coreThickMM = ev.Value
-					p.lamDirty = true
-					p.syncLaminateToController()
-				}
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(layout.Context) layout.Dimensions { return dims })
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(
-					gtx, th, "Running Load Nx", fmt.Sprintf("%+.0f kN/m", p.appliedNxKNm),
-					&p.slNxLoad, p.appliedNxKNm, -600.0, 600.0,
-				)
-				if ev.Changed {
-					p.appliedNxKNm = ev.Value
-					p.lamDirty = true
-				}
-				return layout.Inset{Bottom: unit.Dp(4)}.Layout(gtx, func(layout.Context) layout.Dimensions { return dims })
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				dims, ev := components.FlyoutSliderRowCoalesced(
-					gtx, th, "Bay Length a", fmt.Sprintf("%.2f m", p.panelLengthM),
-					&p.slPanelLen, p.panelLengthM, 0.25, 2.50,
-				)
-				if ev.Changed {
-					p.panelLengthM = ev.Value
-					p.lamDirty = true
-				}
-				return dims
-			}),
-		)
-	})
-}
-
-func (p *CompositesPanel) layoutCLTKPIsCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	c := p.lamCache
-	s := p.strCache
-	b := p.buckCache
-
-	twTone := components.ToneNominal
-	twBadge := "PASS"
-	if s.FirstPlyFailed || s.MinTsaiWuRF < 1.0 {
-		twTone = components.ToneCritical
-		twBadge = "FPF"
-	} else if s.MinTsaiWuRF < 1.5 {
-		twTone = components.ToneCaution
-		twBadge = "LOW"
-	}
-
-	buckTone := components.ToneNominal
-	buckBadge := "STABLE"
-	if b.ReserveFactor < 1.0 {
-		buckTone = components.ToneCritical
-		buckBadge = "BUCKLE"
-	} else if b.ReserveFactor < 1.5 {
-		buckTone = components.ToneCaution
-		buckBadge = "MARGIN"
-	}
-
-	warpBadge := "FLAT"
-	warpTone := components.ToneNominal
-	if c.CureWarpageRisk {
-		warpBadge = "WARP"
-		warpTone = components.ToneCaution
-	}
-
-	modEx, modEy, modGxy := c.FacesheetExGPa, c.FacesheetEyGPa, c.FacesheetGxyGPa
-	if c.CoreThicknessMM <= 0 {
-		modEx, modEy, modGxy = c.ExGPa, c.EyGPa, c.GxyGPa
-	}
-
-	kpis := []components.KPI{
-		{
-			Label: "Moduli Ex / Ey / Gxy",
-			Value: fmt.Sprintf("%.1f / %.1f / %.1f GPa", modEx, modEy, modGxy),
-		},
-		{
-			Label: "Areal Weight & Gauge",
-			Value: fmt.Sprintf("%.0f g/m^2 (%.2f mm)", c.ArealDensityGm2, c.TotalThicknessMM),
-			Badge: fmt.Sprintf("%d plies", c.NumStructuralPlies),
-			Tone:  components.ToneNeutral,
-		},
-		{
-			Label: "Tsai-Wu Reserve Factor",
-			Value: fmt.Sprintf("RF %.2f (FI %.3f)", s.MinTsaiWuRF, s.MaxTsaiWuFI),
-			Badge: twBadge,
-			Tone:  twTone,
-		},
-		{
-			Label: "Panel Buckling & Wrinkling",
-			Value: fmt.Sprintf("RF %.2f (%.0f kN/m)", b.ReserveFactor, b.GoverningCriticalLoadNm/1000.0),
-			Badge: buckBadge,
-			Tone:  buckTone,
-		},
-		{
-			Label: "ABD Stiffness A11 / D11",
-			Value: fmt.Sprintf("%.1f MN/m | %.0f N*m", c.A[0][0]*1e-6, c.D[0][0]),
-			Badge: warpBadge,
-			Tone:  warpTone,
-		},
-		{
-			Label: "Fuel Burn CG Excursion",
-			Value: fmt.Sprintf("%.1f kg | dX %.0f mm", p.burnCache.FullFuelMassKg, p.burnCache.FuelCGTravelXM*1000.0),
-		},
-	}
-
-	return components.Card(gtx, th, "Classical Laminate Theory (ABD) & Stability Margins", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.KPIGrid(gtx, th, 3, kpis)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Divider(gtx, th)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return components.Button(gtx, th, &p.btnExport, "Export ASME Y14.5 TDP Ply-Book", components.ButtonPrimary, components.ButtonStandard, false, func() {
-							p.startExportTDPPlyBookDialog()
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						expStatus, expTone := p.exportStatusSnapshot()
-						if expStatus == "" {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: unit.Dp(10)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							lbl := panelLabel(th, expStatus)
-							lbl.TextSize = unit.Sp(12)
-							lbl.Font.Weight = font.Medium
-							if expTone == components.ToneCaution {
-								lbl.Color = th.Pal.StatusCaution
-							} else if expTone == components.ToneCritical {
-								lbl.Color = th.Pal.StatusCritical
-							} else {
-								lbl.Color = th.Pal.TextSecondary
-							}
-							lbl.MaxLines = 1
-							return lbl.Layout(gtx)
-						})
-					}),
-				)
-			}),
-		)
-	})
-}
-
-func (p *CompositesPanel) layoutPlyScheduleCard(gtx layout.Context, th *theme.Theme) layout.Dimensions {
-	headers := []string{"#", "Zone", "Material", "Angle", "Sig1 (MPa)", "Tsai-Wu RF"}
-	weights := []float32{0.08, 0.18, 0.24, 0.14, 0.18, 0.18}
-	rows := make([][]components.TableCell, 0, len(p.strCache.Plies))
-	for _, pl := range p.strCache.Plies {
-		tone := components.ToneNominal
-		if pl.TsaiWuRF < 1.0 {
-			tone = components.ToneCritical
-		} else if pl.TsaiWuRF < 1.5 {
-			tone = components.ToneCaution
+				minZ = math.Min(minZ, s.CenterZ-0.5*s.Height)
+				maxZ = math.Max(maxZ, s.CenterZ+0.5*s.Height)
+			}
+			spanZ := maxZ - minZ
+			if maxH <= 0.15 || spanZ <= 0.15 {
+				continue
+			}
+			if tk, err := tanks.BuildFuselageConformalTank(f, tanks.FuselageTankSpec{
+				ID: f.ID + "_aux_tank", XStart: x0 + b.FusXStartFrac*spanX, XEnd: x0 + b.FusXEndFrac*spanX,
+				FloorZ: minZ + b.FusFloorZFrac*spanZ, CeilingZ: minZ + b.FusCeilZFrac*spanZ,
+				WallAllowanceM: 0.015, UsableFactor: 0.96, Medium: b.Medium,
+				FeedPriority: 1, AxialSubdivs: 10, CircSubdivs: 48,
+			}); err == nil {
+				volTanks = append(volTanks, tk)
+				break
+			}
 		}
-		rows = append(rows, []components.TableCell{
-			{Text: fmt.Sprintf("%d", pl.PlyIndex+1)},
-			{Text: pl.Zone},
-			{Text: pl.MaterialID},
-			{Text: fmt.Sprintf("%+.0f deg", pl.AngleDeg)},
-			{Text: fmt.Sprintf("%+.1f", pl.Sigma1MPa)},
-			{Text: fmt.Sprintf("%.2f", pl.TsaiWuRF), IsBadge: true, Tone: tone},
-		})
-	}
-	return components.Card(gtx, th, "Ply-by-Ply Stress Recovery & First-Ply Failure Schedule", func(gtx layout.Context) layout.Dimensions {
-		maxH := gtx.Dp(unit.Dp(190))
-		tgtx := gtx
-		if tgtx.Constraints.Max.Y > maxH {
-			tgtx.Constraints.Max.Y = maxH
+		for _, w := range m.Geometry.Wings {
+			if len(w.Sections) < 2 || (w.Role != "" && w.Role != "main_wing") {
+				continue
+			}
+			spec := tanks.WingboxTankSpec{
+				ID: w.ID + "_wb", EtaIn: b.WingEtaIn, EtaOut: b.WingEtaOut,
+				FrontSparFrac: b.FrontSparFrac, RearSparFrac: b.RearSparFrac,
+				SkinAllowanceM: 0.004, UsableFactor: 0.95, Medium: b.Medium,
+				FeedPriority: 2, SpanSubdivs: 10, ChordSubdivs: 20,
+			}
+			if w.Symmetric {
+				if tL, tR, err := tanks.BuildSymmetricWingboxTanks(w, spec); err == nil {
+					volTanks = append(volTanks, tL, tR)
+					break
+				}
+			} else if tk, err := tanks.BuildWingboxTank(w, spec); err == nil {
+				volTanks = append(volTanks, tk)
+				break
+			}
 		}
-		tgtx.Constraints.Min.Y = 0
-		return components.DataTableVirtual(tgtx, th, &p.plyTableList, headers, weights, rows)
+	}
+	if len(volTanks) == 0 {
+		refFus := model.FuselageSpec{
+			ID: "fus_ref",
+			Sections: []model.FuselageSection{
+				{StationX: 0.0, Width: 1.3, Height: 1.4, Shape: "ellipse"},
+				{StationX: 7.5, Width: 1.3, Height: 1.4, Shape: "ellipse"},
+			},
+		}
+		if aux, err := tanks.BuildFuselageConformalTank(refFus, tanks.FuselageTankSpec{
+			ID: "fus_belly_tank", XStart: b.FusXStartFrac * 7.5, XEnd: b.FusXEndFrac * 7.5,
+			FloorZ: -0.70 + b.FusFloorZFrac*1.40, CeilingZ: -0.70 + b.FusCeilZFrac*1.40,
+			UsableFactor: 0.96, Medium: b.Medium, FeedPriority: 1, AxialSubdivs: 10, CircSubdivs: 48,
+		}); err == nil {
+			volTanks = append(volTanks, aux)
+		}
+		refWing := model.WingSpec{
+			ID: "wing_ref", Role: "main_wing", Symmetric: true,
+			OriginCAD: math3d.Vec3{X: 3.4, Y: 0, Z: 0.1},
+			Sections: []model.WingSection{
+				{SpanY: 0.5, Chord: 1.9, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2415"}},
+				{SpanY: 5.5, Chord: 1.1, SweepRad: 18.0 * math.Pi / 180.0, Dihedral: 3.0 * math.Pi / 180.0, Airfoil: model.AirfoilSpec{Type: "naca4", Code: "2412"}},
+			},
+		}
+		if tL, tR, err := tanks.BuildSymmetricWingboxTanks(refWing, tanks.WingboxTankSpec{
+			ID: "wingbox_main", EtaIn: b.WingEtaIn, EtaOut: b.WingEtaOut,
+			FrontSparFrac: b.FrontSparFrac, RearSparFrac: b.RearSparFrac,
+			UsableFactor: 0.95, Medium: b.Medium, FeedPriority: 2, SpanSubdivs: 10, ChordSubdivs: 20,
+		}); err == nil {
+			volTanks = append(volTanks, tL, tR)
+		}
+	}
+	res, err := tanks.EvaluateBurnCurve(volTanks, tanks.BurnSequenceOptions{
+		Attitude:  tanks.AttitudeDeg{PitchDeg: pitchDeg, BankDeg: rollDeg},
+		Steps:     5,
+		DryMassKg: 1450.0,
+		DryCGCAD:  math3d.Vec3{X: 3.75, Y: 0, Z: 0.05},
 	})
+	if err != nil {
+		return tanks.BurnCurveResult{}
+	}
+	return res
 }

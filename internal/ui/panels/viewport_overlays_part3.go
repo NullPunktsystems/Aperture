@@ -23,37 +23,6 @@ import (
 	"strings"
 )
 
-func drawProjected3DRing(
-	ops *op.Ops,
-	cam camera.State,
-	center, u, v math3d.Vec3,
-	radius float64,
-	col color.NRGBA,
-	width float32,
-	physW, physH int,
-) {
-	const segs = 40
-	var path clip.Path
-	path.Begin(ops)
-	started := false
-	for i := 0; i <= segs; i++ {
-		ang := float64(i) * 2.0 * math.Pi / segs
-		pt3 := center.Add(u.Scale(radius * math.Cos(ang))).Add(v.Scale(radius * math.Sin(ang)))
-		spt, ok := projectWorldToScreen(cam, pt3, physW, physH)
-		if !ok {
-			started = false
-			continue
-		}
-		if !started {
-			path.MoveTo(spt)
-			started = true
-		} else {
-			path.LineTo(spt)
-		}
-	}
-	paint.FillShape(ops, col, clip.Stroke{Path: path.End(), Width: width}.Op())
-}
-
 func (p *ViewportPanel) gizmoPrecisionBtn(
 	gtx layout.Context,
 	th *theme.Theme,
@@ -137,24 +106,6 @@ func (p *ViewportPanel) drawBlueprintPlaneOverlay(
 	frame.LineTo(pts[3])
 	frame.Close()
 	paint.FillShape(gtx.Ops, pal.signalOrange, clip.Stroke{Path: frame.End(), Width: 1.5}.Op())
-}
-
-func (p *ViewportPanel) gizmoNudgeBtn(
-	gtx layout.Context,
-	th *theme.Theme,
-	_ cadOverlayPalette,
-	clk *widget.Clickable,
-	label string,
-	_ color.NRGBA,
-	axis int,
-	deltaM float64,
-) layout.Dimensions {
-	return layout.Inset{Left: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return components.Button(gtx, th, clk, label, components.ButtonSecondary, components.ButtonCompact, false, func() {
-			p.ctrl.SetActiveGizmoAxis(axis)
-			p.SimulateGizmoDrag(axis, deltaM, true)
-		})
-	})
 }
 
 // layoutSectionCutBar renders the toggleable floating Liquid Glass Multi-Axis Section Cut

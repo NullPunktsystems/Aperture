@@ -430,13 +430,6 @@ func gizmoAxisLabel(hit int) string {
 	}
 }
 
-func scaleHandleHitID(idx int) int {
-	if idx < 3 {
-		return idx
-	}
-	return gizmoHitAxisNegX + (idx - 3)
-}
-
 type activeGizmoGeometry struct {
 	valid         bool
 	core          viewport.GizmoGeometry

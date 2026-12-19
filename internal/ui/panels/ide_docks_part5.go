@@ -254,30 +254,6 @@ func clampF64(v, lo, hi float64) float64 {
 	return v
 }
 
-func hwCategoryTag(it hardware.HardwareItem) string {
-	switch it.Category {
-	case hardware.CategoryEngine:
-		return "ENG"
-	case hardware.CategoryInletNozzle:
-		return "DCT"
-	case hardware.CategoryFuel:
-		return "FUL"
-	case hardware.CategoryAvionics:
-		return "AVR"
-	case hardware.CategoryCockpit:
-		return "CKP"
-	case hardware.CategoryWeapons:
-		if it.Mount == hardware.MountExternal {
-			return "PYL"
-		}
-		return "IWB"
-	case hardware.CategoryGear:
-		return "LND"
-	default:
-		return "HW"
-	}
-}
-
 func hwPackagingStatus(id string, pack hardware.PackagingReport) string {
 	for _, iss := range pack.Protrusions {
 		if iss.ItemID == id {

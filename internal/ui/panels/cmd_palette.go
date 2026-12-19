@@ -65,14 +65,12 @@ func (cp *CommandPalette) SetQuery(q string) {
 
 // ActionCount returns the total number of live actions currently registered in the palette.
 func (cp *CommandPalette) ActionCount() int {
-	return len(cp.buildCatalog())
+	return len(cp.buildCoreItems())
 }
 
 // FilteredActions returns the fuzzy-matched actions for the current query.
 func (cp *CommandPalette) FilteredActions() []PaletteAction {
-	catalog := cp.buildCatalog()
-	items := cp.toCoreItems(catalog)
-	matched := cp.core.Filter(items, cp.core.Query())
+	matched := cp.core.Filter(cp.buildCoreItems(), cp.core.Query())
 	out := make([]PaletteAction, len(matched))
 	for i, it := range matched {
 		out[i] = PaletteAction{
@@ -98,35 +96,11 @@ func (cp *CommandPalette) Layout(gtx layout.Context, th *theme.Theme) layout.Dim
 	if !cp.core.IsOpen() {
 		cp.core.Open()
 	}
-	items := cp.toCoreItems(cp.buildCatalog())
-	dims := cp.core.Layout(gtx, th, items)
+	dims := cp.core.Layout(gtx, th, cp.buildCoreItems())
 	if !cp.core.IsOpen() {
 		cp.ctrl.SetCmdPaletteOpen(false)
 	}
 	return dims
-}
-
-func (cp *CommandPalette) toCoreItems(catalog []PaletteAction) []corepalette.CommandItem {
-	out := make([]corepalette.CommandItem, len(catalog))
-	for i, act := range catalog {
-		runFn := act.Run
-		out[i] = corepalette.CommandItem{
-			ID:       act.ID,
-			Category: act.Category,
-			Title:    act.Title,
-			Shortcut: act.Shortcut,
-			Keywords: strings.Fields(act.Keywords),
-			Execute: func() {
-				if cp.ctrl != nil {
-					cp.ctrl.SetCmdPaletteOpen(false)
-				}
-				if runFn != nil {
-					runFn()
-				}
-			},
-		}
-	}
-	return out
 }
 
 func (cp *CommandPalette) runCmd(id string) func() {
@@ -142,7 +116,7 @@ func (cp *CommandPalette) runCmd(id string) func() {
 	}
 }
 
-func (cp *CommandPalette) buildCatalog() []PaletteAction {
+func (cp *CommandPalette) buildCoreItems() []corepalette.CommandItem {
 	c := cp.ctrl
 	var dynamicDefs []schema.CommandDef
 	dynamicRun := make(map[string]func())
@@ -207,20 +181,27 @@ func (cp *CommandPalette) buildCatalog() []PaletteAction {
 		defs = dynamicDefs
 	}
 
-	actions := make([]PaletteAction, 0, len(defs))
-	for _, d := range defs {
+	out := make([]corepalette.CommandItem, len(defs))
+	for i, d := range defs {
 		runFn := dynamicRun[d.ID]
 		if runFn == nil {
 			runFn = cp.runCmd(d.ID)
 		}
-		actions = append(actions, PaletteAction{
+		out[i] = corepalette.CommandItem{
 			ID:       d.ID,
 			Category: d.Category,
 			Title:    d.Title,
 			Shortcut: d.Shortcut,
-			Keywords: strings.Join(d.Keywords, " "),
-			Run:      runFn,
-		})
+			Keywords: d.Keywords,
+			Execute: func() {
+				if cp.ctrl != nil {
+					cp.ctrl.SetCmdPaletteOpen(false)
+				}
+				if runFn != nil {
+					runFn()
+				}
+			},
+		}
 	}
-	return actions
+	return out
 }

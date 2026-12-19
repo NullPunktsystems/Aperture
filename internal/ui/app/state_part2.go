@@ -2,8 +2,11 @@ package app
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
+	"math"
+	"sync"
+	"time"
+
 	"github.com/NullPunktsystems/Aperture/pkg/busbridge"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/kinematics"
@@ -14,10 +17,6 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/userplugin"
-	"hash/fnv"
-	"math"
-	"sync"
-	"time"
 )
 
 // Dirty reports whether the active project has unsaved edits relative to the last save or load.
@@ -192,43 +191,6 @@ func (c *Controller) InvalidateHardwareCache() {
 	c.mu.Unlock()
 }
 
-func primaryMeshCacheKey(m *model.AircraftModel, defl scene.ControlDeflections, skipComps map[uint32]bool, isPreview bool) (uint64, bool) {
-	if isPreview || m == nil || m.Revision == "" {
-		return 0, false
-	}
-	h := fnv.New64a()
-	_, _ = h.Write([]byte(m.Revision))
-	var fbuf [8]byte
-	writeF64 := func(v float64) {
-		binary.LittleEndian.PutUint64(fbuf[:], math.Float64bits(v))
-		_, _ = h.Write(fbuf[:])
-	}
-	writeF64(defl.FlapDeg)
-	writeF64(defl.SlatDeg)
-	writeF64(defl.AileronDeg)
-	writeF64(defl.ElevatorDeg)
-	writeF64(defl.RudderDeg)
-	writeF64(defl.SpeedbrakeDeg)
-	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(defl.SelectedControlID))
-	if len(skipComps) > 0 {
-		// Accumulate hidden component IDs order-independently via XOR + sum.
-		var xorAcc, sumAcc uint64
-		for cid, skip := range skipComps {
-			if skip {
-				v := uint64(cid) + 1
-				xorAcc ^= v * 0x9e3779b97f4a7c15
-				sumAcc += v
-			}
-		}
-		binary.LittleEndian.PutUint64(fbuf[:], xorAcc)
-		_, _ = h.Write(fbuf[:])
-		binary.LittleEndian.PutUint64(fbuf[:], sumAcc)
-		_, _ = h.Write(fbuf[:])
-	}
-	return h.Sum64(), true
-}
-
 // RebuildScene constructs a fresh immutable 3D Scene from the active AircraftModel
 // via live pkg/geom meshing, live L2 VLM Cp overlay, and any pending AI ghost proposal.
 func (c *Controller) RebuildScene() {
@@ -239,6 +201,9 @@ func (c *Controller) RebuildScene() {
 // geomVersion stable when primary/hardware geometry is unchanged so gpuvk can
 // reuse extracted CAD hard edges across pure selection clicks.
 func (c *Controller) rebuildSceneSelectionOnly() {
+	if c.tryFastSelectionSceneUpdate() {
+		return
+	}
 	c.rebuildSceneWithWorkers(0, true)
 }
 
@@ -263,6 +228,10 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 	cachedPrimaryMesh := c.cachedPrimaryMesh
 	cachedPrimaryKey := c.cachedPrimaryKey
 	cachedPrimaryValid := c.cachedPrimaryValid
+	cachedAeroOverlay := c.cachedAeroOverlay
+	cachedAeroMesh := c.cachedAeroMesh
+	cachedAeroKey := c.cachedAeroKey
+	cachedAeroValid := c.cachedAeroValid
 	var ghostCandidate *model.AircraftModel
 	for i := len(c.Proposals) - 1; i >= 0; i-- {
 		if c.Proposals[i].Status == ProposalPending && c.Proposals[i].Candidate != nil {
@@ -384,7 +353,20 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 				overlay = c.buildSceneRCSOverlay(meshBuf)
 			}
 			if overlay == nil {
-				overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+				aeroKey := aeroOverlayCacheKey(cur, aeroSt)
+				if !isPreview && cachedAeroValid && cachedAeroMesh == meshBuf && cachedAeroKey == aeroKey && cachedAeroOverlay != nil {
+					overlay = cachedAeroOverlay
+				} else {
+					overlay = buildLiveAeroOverlay(meshBuf, cur, aeroSt)
+					if !isPreview && meshBuf != nil {
+						c.mu.Lock()
+						c.cachedAeroOverlay = overlay
+						c.cachedAeroMesh = meshBuf
+						c.cachedAeroKey = aeroKey
+						c.cachedAeroValid = true
+						c.mu.Unlock()
+					}
+				}
 			}
 		}
 	}
@@ -461,6 +443,11 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 				mesh:   meshBuf,
 				moving: mv,
 			})
+			if needPrimaryBuild {
+				c.cachedPrimaryRev = cur.Revision
+				c.cachedSelectedControlID = selectedControlID
+				c.cachedCompCenters = nil
+			}
 		}
 		c.mu.Unlock()
 	}
@@ -733,58 +720,6 @@ func (c *Controller) ResolveCompIDByHardwareID(hwID string) uint32 {
 	cid := resolveCompIDInHardwareLayout(hwLayout, hwID)
 	c.mu.RUnlock()
 	return cid
-}
-
-func hardwareCacheKey(layout *hardware.HardwareLayout, clashSet, skipHW map[string]bool) uint64 {
-	h := fnv.New64a()
-	var buf [8]byte
-	writeU64 := func(v uint64) {
-		binary.LittleEndian.PutUint64(buf[:], v)
-		_, _ = h.Write(buf[:])
-	}
-	writeStr := func(s string) {
-		writeU64(uint64(len(s)))
-		_, _ = h.Write([]byte(s))
-	}
-	writeBool := func(b bool) {
-		if b {
-			_, _ = h.Write([]byte{1})
-			return
-		}
-		_, _ = h.Write([]byte{0})
-	}
-
-	if layout == nil {
-		writeBool(false)
-		return h.Sum64()
-	}
-	writeBool(true)
-	writeU64(math.Float64bits(layout.FuelFraction))
-	writeU64(uint64(len(layout.Items)))
-	for _, it := range layout.Items {
-		writeStr(it.ID)
-		writeStr(it.CatalogID)
-		writeStr(string(it.Category))
-		writeStr(string(it.Mount))
-		writeBool(it.Symmetric)
-		writeU64(math.Float64bits(it.PositionCAD.X))
-		writeU64(math.Float64bits(it.PositionCAD.Y))
-		writeU64(math.Float64bits(it.PositionCAD.Z))
-		writeU64(math.Float64bits(it.RotationDeg.X))
-		writeU64(math.Float64bits(it.RotationDeg.Y))
-		writeU64(math.Float64bits(it.RotationDeg.Z))
-		writeU64(math.Float64bits(it.LengthM))
-		writeU64(math.Float64bits(it.WidthM))
-		writeU64(math.Float64bits(it.HeightM))
-		writeU64(math.Float64bits(it.FuelCapacityKg))
-		writeU64(math.Float64bits(it.FuelFraction))
-		writeU64(math.Float64bits(it.CaptureAreaM2))
-		writeU64(math.Float64bits(it.DuctBendDeg))
-		writeBool(clashSet != nil && clashSet[it.ID])
-		writeBool(skipHW != nil && skipHW[it.ID])
-		writeStr(scene.GetCustomHardwareMeshOverride(it.ID))
-	}
-	return h.Sum64()
 }
 
 // ProposeDiff queues an AI/MCP diff for ghost-preview approval (or commits if AutoApproveMCP).

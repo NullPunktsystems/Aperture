@@ -628,23 +628,6 @@ func sampleGAFuselage(f model.FuselageSpec) []gaFusSample {
 	return out
 }
 
-func selectGAScale(lengthM, spanM, heightM, availWMM, availTopHMM, availSideHMM float64) float64 {
-	scales := []float64{
-		1.0, 0.5, 0.25, 0.2, 0.1, 0.08, 1.0 / 15.0, 0.05, 0.04, 1.0 / 30.0,
-		0.025, 0.02, 1.0 / 60.0, 1.0 / 75.0, 0.01, 0.008, 0.005, 0.004, 0.002,
-	}
-	lMM := math.Max(100.0, lengthM*1000.0)
-	bMM := math.Max(100.0, spanM*1000.0)
-	hMM := math.Max(100.0, heightM*1000.0)
-	req := math.Min(availWMM/lMM, math.Min(availTopHMM/bMM, availSideHMM/hMM)) * 0.94
-	for _, s := range scales {
-		if s <= req {
-			return s
-		}
-	}
-	return scales[len(scales)-1]
-}
-
 func formatGAScale(s float64) string {
 	if !isFinite(s) || s <= 1e-6 {
 		return "1:100"

@@ -218,7 +218,7 @@ func ExecuteProgram(ctx context.Context, prog *Program, m *model.AircraftModel, 
 		rowAssertPass:  true,
 	}
 
-	if err := vm.execBlock(prog.stmts, 0); err != nil {
+	if err := vm.execBlock(prog.Stmts, 0); err != nil {
 		return nil, err
 	}
 
@@ -276,19 +276,19 @@ func (vm *engineState) execBlock(stmts []stmt, depth int) error {
 		return ErrNestingDepth
 	}
 	for _, st := range stmts {
-		if err := vm.consumeStep(st.stmtLine()); err != nil {
+		if err := vm.consumeStep(st.StmtLine()); err != nil {
 			return err
 		}
 		switch s := st.(type) {
 		case *setStmt:
-			v, err := vm.evalExpr(s.val, s.line)
+			v, err := vm.evalExpr(s.Val, s.Line)
 			if err != nil {
 				return err
 			}
-			if err := vm.applyParam(s.param, v, s.line); err != nil {
+			if err := vm.applyParam(s.Param, v, s.Line); err != nil {
 				return err
 			}
-			vm.colSet[s.param] = true
+			vm.colSet[s.Param] = true
 
 		case *sweepStmt:
 			if err := vm.execSweep(s, depth); err != nil {
@@ -315,28 +315,28 @@ func (vm *engineState) execBlock(stmts []stmt, depth int) error {
 }
 
 func (vm *engineState) execSweep(s *sweepStmt, depth int) error {
-	startV, err := vm.evalExpr(s.start, s.line)
+	startV, err := vm.evalExpr(s.Start, s.Line)
 	if err != nil {
 		return err
 	}
-	endV, err := vm.evalExpr(s.end, s.line)
+	endV, err := vm.evalExpr(s.End, s.Line)
 	if err != nil {
 		return err
 	}
-	stepV, err := vm.evalExpr(s.step, s.line)
+	stepV, err := vm.evalExpr(s.Step, s.Line)
 	if err != nil {
 		return err
 	}
 	if stepV == 0 {
-		return fmt.Errorf("script line %d: sweep step cannot be zero", s.line)
+		return fmt.Errorf("script line %d: sweep step cannot be zero", s.Line)
 	}
 	if (endV > startV && stepV < 0) || (endV < startV && stepV > 0) {
-		return fmt.Errorf("script line %d: sweep step %g has opposite sign to range [%g, %g]", s.line, stepV, startV, endV)
+		return fmt.Errorf("script line %d: sweep step %g has opposite sign to range [%g, %g]", s.Line, stepV, startV, endV)
 	}
 
 	rawCount := (endV-startV)/stepV + 1.0
 	if math.IsNaN(rawCount) || math.IsInf(rawCount, 0) || rawCount > float64(vm.maxSweepPoints)+2 {
-		return fmt.Errorf("line %d: %w", s.line, ErrSweepBudgetExceeded)
+		return fmt.Errorf("line %d: %w", s.Line, ErrSweepBudgetExceeded)
 	}
 	nPts := int(math.Floor(rawCount + 1e-9))
 	if nPts < 1 {
@@ -347,21 +347,21 @@ func (vm *engineState) execSweep(s *sweepStmt, depth int) error {
 	if err != nil {
 		return err
 	}
-	prevVar, hadVar := vm.vars[s.param]
-	prevSweep, hadSweep := vm.sweepVars[s.param]
-	vm.colSet[s.param] = true
+	prevVar, hadVar := vm.vars[s.Param]
+	prevSweep, hadSweep := vm.sweepVars[s.Param]
+	vm.colSet[s.Param] = true
 
 	defer func() {
 		vm.ac = savedAC
 		if hadVar {
-			vm.vars[s.param] = prevVar
+			vm.vars[s.Param] = prevVar
 		} else {
-			delete(vm.vars, s.param)
+			delete(vm.vars, s.Param)
 		}
 		if hadSweep {
-			vm.sweepVars[s.param] = prevSweep
+			vm.sweepVars[s.Param] = prevSweep
 		} else {
-			delete(vm.sweepVars, s.param)
+			delete(vm.sweepVars, s.Param)
 		}
 	}()
 
@@ -380,7 +380,7 @@ func (vm *engineState) execSweep(s *sweepStmt, depth int) error {
 
 		vm.sweepIters++
 		if vm.sweepIters > vm.maxSweepPoints {
-			return fmt.Errorf("line %d: %w (%d > %d)", s.line, ErrSweepBudgetExceeded, vm.sweepIters, vm.maxSweepPoints)
+			return fmt.Errorf("line %d: %w (%d > %d)", s.Line, ErrSweepBudgetExceeded, vm.sweepIters, vm.maxSweepPoints)
 		}
 
 		iterAC, err := savedAC.Clone()
@@ -388,13 +388,13 @@ func (vm *engineState) execSweep(s *sweepStmt, depth int) error {
 			return err
 		}
 		vm.ac = iterAC
-		if err := vm.applyParam(s.param, val, s.line); err != nil {
+		if err := vm.applyParam(s.Param, val, s.Line); err != nil {
 			return err
 		}
-		vm.sweepVars[s.param] = val
+		vm.sweepVars[s.Param] = val
 		vm.rowAssertPass = true
 
-		if err := vm.execBlock(s.body, depth+1); err != nil {
+		if err := vm.execBlock(s.Body, depth+1); err != nil {
 			return err
 		}
 	}
@@ -402,23 +402,23 @@ func (vm *engineState) execSweep(s *sweepStmt, depth int) error {
 }
 
 func (vm *engineState) execRun(s *runStmt) error {
-	args := make(map[string]float64, len(s.args))
-	for _, a := range s.args {
-		v, err := vm.evalExpr(a.val, s.line)
+	args := make(map[string]float64, len(s.Args))
+	for _, a := range s.Args {
+		v, err := vm.evalExpr(a.Val, s.Line)
 		if err != nil {
 			return err
 		}
-		args[a.name] = v
+		args[a.Name] = v
 	}
 
-	switch s.solver {
+	switch s.Solver {
 	case "aero":
 		mach, ok := args["mach"]
 		if !ok {
 			mach = 0.50
 		}
 		if mach <= 0 || mach > 25 {
-			return fmt.Errorf("script line %d: aero mach must be in (0, 25], got %g", s.line, mach)
+			return fmt.Errorf("script line %d: aero mach must be in (0, 25], got %g", s.Line, mach)
 		}
 		var alphaRad float64
 		if ar, hasRad := args["alpha_rad"]; hasRad {
@@ -444,7 +444,7 @@ func (vm *engineState) execRun(s *runStmt) error {
 			BetaRad:   betaDeg * math.Pi / 180.0,
 		})
 		if err != nil {
-			return fmt.Errorf("script line %d: run aero: %w", s.line, err)
+			return fmt.Errorf("script line %d: run aero: %w", s.Line, err)
 		}
 		ld := 0.0
 		if rep.CD > 1e-9 {
@@ -510,29 +510,29 @@ func (vm *engineState) execRun(s *runStmt) error {
 		st0 := isa.Sample(0)
 		stH := isa.Sample(altM)
 		if stH.Rho <= 1e-9 || stH.SpeedOfSound <= 1.0 {
-			return fmt.Errorf("script line %d: invalid atmospheric state at alt=%g m", s.line, altM)
+			return fmt.Errorf("script line %d: invalid atmospheric state at alt=%g m", s.Line, altM)
 		}
 		if hasEAS {
 			if eas <= 1.0 {
-				return fmt.Errorf("script line %d: trim eas must be > 1.0 m/s, got %g", s.line, eas)
+				return fmt.Errorf("script line %d: trim eas must be > 1.0 m/s, got %g", s.Line, eas)
 			}
 			tas = eas * math.Sqrt(st0.Rho/stH.Rho)
 		} else if hasTAS {
 			if tas <= 1.0 {
-				return fmt.Errorf("script line %d: trim tas must be > 1.0 m/s, got %g", s.line, tas)
+				return fmt.Errorf("script line %d: trim tas must be > 1.0 m/s, got %g", s.Line, tas)
 			}
 			eas = tas * math.Sqrt(stH.Rho/st0.Rho)
 		} else {
-			return fmt.Errorf("script line %d: run trim requires eas=... or tas=...", s.line)
+			return fmt.Errorf("script line %d: run trim requires eas=... or tas=...", s.Line)
 		}
 
 		if err := vm.solveLongitudinalTrim(altM, eas, tas, stH); err != nil {
-			return fmt.Errorf("script line %d: run trim: %w", s.line, err)
+			return fmt.Errorf("script line %d: run trim: %w", s.Line, err)
 		}
 		return nil
 
 	default:
-		return fmt.Errorf("script line %d: unsupported solver %q (expected aero, mass, or trim)", s.line, s.solver)
+		return fmt.Errorf("script line %d: unsupported solver %q (expected aero, mass, or trim)", s.Line, s.Solver)
 	}
 }
 
@@ -638,16 +638,16 @@ func (vm *engineState) setMetric(name string, v float64) {
 }
 
 func (vm *engineState) execAssert(s *assertStmt) error {
-	leftV, err := vm.evalExpr(s.left, s.line)
+	leftV, err := vm.evalExpr(s.Left, s.Line)
 	if err != nil {
 		return err
 	}
-	rightV, err := vm.evalExpr(s.right, s.line)
+	rightV, err := vm.evalExpr(s.Right, s.Line)
 	if err != nil {
 		return err
 	}
 	passed := false
-	switch s.op {
+	switch s.Op {
 	case "<":
 		passed = leftV < rightV
 	case "<=":
@@ -667,10 +667,10 @@ func (vm *engineState) execAssert(s *assertStmt) error {
 		coords[k] = v
 	}
 	vm.assertions = append(vm.assertions, AssertionResult{
-		Line:        s.line,
-		Expression:  s.raw,
+		Line:        s.Line,
+		Expression:  s.Raw,
 		Actual:      leftV,
-		Operator:    s.op,
+		Operator:    s.Op,
 		Bound:       rightV,
 		Passed:      passed,
 		SweepCoords: coords,
@@ -679,7 +679,7 @@ func (vm *engineState) execAssert(s *assertStmt) error {
 		vm.allAssertPass = false
 		vm.rowAssertPass = false
 		if vm.failFast {
-			return fmt.Errorf("line %d: %w: %s (actual=%g, bound=%g)", s.line, ErrAssertionFailed, s.raw, leftV, rightV)
+			return fmt.Errorf("line %d: %w: %s (actual=%g, bound=%g)", s.Line, ErrAssertionFailed, s.Raw, leftV, rightV)
 		}
 	}
 	return nil
@@ -687,7 +687,7 @@ func (vm *engineState) execAssert(s *assertStmt) error {
 
 func (vm *engineState) execRecord(s *recordStmt) error {
 	if len(vm.rows)+1 > vm.maxSweepPoints {
-		return fmt.Errorf("line %d: %w", s.line, ErrSweepBudgetExceeded)
+		return fmt.Errorf("line %d: %w", s.Line, ErrSweepBudgetExceeded)
 	}
 	vals := make(map[string]float64, len(vm.vars)+len(vm.metrics)+len(vm.sweepVars))
 	for k, v := range vm.vars {

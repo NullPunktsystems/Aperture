@@ -23,14 +23,6 @@ func vHairline(th *theme.Theme) layout.FlexChild {
 	})
 }
 
-func hHairline(th *theme.Theme) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		sz := image.Pt(gtx.Constraints.Max.X, 1)
-		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: sz}.Op())
-		return layout.Dimensions{Size: sz}
-	})
-}
-
 func workspaceLayoutKey(tabID string) string {
 	switch tabID {
 	case "studio", "render_studio":

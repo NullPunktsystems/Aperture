@@ -1,11 +1,8 @@
 package bridge
 
 import (
-	"archive/zip"
 	"bytes"
-	"compress/flate"
 	"encoding/csv"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/crc32"
@@ -23,8 +20,12 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
+	kpflate "github.com/klauspost/compress/flate"
+	kpzip "github.com/klauspost/compress/zip"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/safeio"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/flatpattern"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/partplans"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
@@ -341,7 +342,7 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 		}
 	}
 
-	idxJSON, err := json.MarshalIndent(entries, "", "  ")
+	idxJSON, err := fastjson.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +358,7 @@ func ExportInteractiveBlueprintZip(m *model.AircraftModel, hw *hardware.Hardware
 	cw.Flush()
 	payload["parts_list.csv"] = csvBuf.Bytes()
 
-	ovJSON, _ := json.Marshal(ov)
+	ovJSON, _ := fastjson.Marshal(ov)
 	safeTitle := html.EscapeString(m.Meta.Name)
 
 	// Build sorted sheet index for deterministic JSON object keys without copying SVG strings.
@@ -442,7 +443,7 @@ func writeJSONQuotedBytes(dst *bytes.Buffer, src []byte) {
 
 var flateBestSpeedPool = sync.Pool{
 	New: func() any {
-		w, _ := flate.NewWriter(nil, flate.BestSpeed)
+		w, _ := kpflate.NewWriter(nil, kpflate.BestSpeed)
 		return w
 	},
 }
@@ -478,7 +479,7 @@ func buildDeterministicZip(files map[string][]byte) ([]byte, error) {
 		end := (n * (w + 1)) / workers
 		go func(lo, hi int) {
 			defer wg.Done()
-			fw := flateBestSpeedPool.Get().(*flate.Writer)
+			fw := flateBestSpeedPool.Get().(*kpflate.Writer)
 			defer flateBestSpeedPool.Put(fw)
 			for i := lo; i < hi; i++ {
 				name := names[i]
@@ -515,13 +516,14 @@ func buildDeterministicZip(files map[string][]byte) ([]byte, error) {
 
 	var buf bytes.Buffer
 	buf.Grow(totalComp + 1024)
-	zw := zip.NewWriter(&buf)
+	zw := kpzip.NewWriter(&buf)
+	safeio.RegisterPooledKPZipDeflate(zw, kpflate.BestSpeed)
 	fixedTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range entries {
 		e := &entries[i]
-		fh := &zip.FileHeader{
+		fh := &kpzip.FileHeader{
 			Name:               e.name,
-			Method:             zip.Deflate,
+			Method:             kpzip.Deflate,
 			Modified:           fixedTime,
 			CRC32:              e.crc,
 			CompressedSize64:   uint64(len(e.compressed)),

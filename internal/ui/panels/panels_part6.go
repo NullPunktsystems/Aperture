@@ -713,29 +713,6 @@ func accentBtn(gtx layout.Context, th *theme.Theme, clk *widget.Clickable, label
 	})
 }
 
-func stepperRow(gtx layout.Context, th *theme.Theme, label, value string, decClk, incClk *widget.Clickable, onDec, onInc func()) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: unit.Dp(3), Bottom: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					lbl := panelLabel(th, label+": "+value)
-					lbl.TextSize = unit.Sp(12.5)
-					lbl.Color = th.Pal.TextPrimary
-					return lbl.Layout(gtx)
-				}),
-				toolBtn(gtx, th, decClk, "-", onDec),
-				toolBtn(gtx, th, incClk, "+", onInc),
-			)
-		})
-	})
-}
-
-func sectionHeader(gtx layout.Context, th *theme.Theme, title string) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return components.CategoryHeader(gtx, th, nil, title, true, nil)
-	})
-}
-
 func textLinesPanel(gtx layout.Context, th *theme.Theme, lines []string) layout.Dimensions {
 	lbl := panelLabel(th, strings.Join(lines, "\n"))
 	lbl.TextSize = unit.Sp(12.5)

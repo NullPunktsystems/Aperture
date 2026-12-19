@@ -1,16 +1,16 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"image"
 	"image/color"
-	"image/png"
 	"math"
 	"runtime"
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 )
 
 // ClearLiveryDecals removes all exterior markings/logos from the active livery.
@@ -50,9 +50,8 @@ func generateApertureLogoPNG() []byte {
 			}
 		}
 	}
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	return buf.Bytes()
+	b, _ := fastpng.EncodeFastBytes(img)
+	return b
 }
 
 // bgPhysicsCoalescer provides a bounded 1-slot latest-only debounced scheduler

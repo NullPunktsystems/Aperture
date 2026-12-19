@@ -14,42 +14,42 @@ import (
 func (vm *engineState) evalExpr(e expr, line int) (float64, error) {
 	switch n := e.(type) {
 	case *numExpr:
-		if math.IsNaN(n.val) || math.IsInf(n.val, 0) {
+		if math.IsNaN(n.Val) || math.IsInf(n.Val, 0) {
 			return 0, fmt.Errorf("script line %d: non-finite literal", line)
 		}
-		return n.val, nil
+		return n.Val, nil
 
 	case *identExpr:
-		v, ok := vm.lookupValue(n.name)
+		v, ok := vm.lookupValue(n.Name)
 		if !ok {
-			return 0, fmt.Errorf("script line %d: unknown parameter or metric %q", line, n.name)
+			return 0, fmt.Errorf("script line %d: unknown parameter or metric %q", line, n.Name)
 		}
 		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return 0, fmt.Errorf("script line %d: non-finite value for %q", line, n.name)
+			return 0, fmt.Errorf("script line %d: non-finite value for %q", line, n.Name)
 		}
 		return v, nil
 
 	case *unaryExpr:
-		sub, err := vm.evalExpr(n.sub, line)
+		sub, err := vm.evalExpr(n.Sub, line)
 		if err != nil {
 			return 0, err
 		}
-		if n.op == "-" {
+		if n.Op == "-" {
 			return -sub, nil
 		}
 		return sub, nil
 
 	case *binaryExpr:
-		l, err := vm.evalExpr(n.left, line)
+		l, err := vm.evalExpr(n.Left, line)
 		if err != nil {
 			return 0, err
 		}
-		r, err := vm.evalExpr(n.right, line)
+		r, err := vm.evalExpr(n.Right, line)
 		if err != nil {
 			return 0, err
 		}
 		var out float64
-		switch n.op {
+		switch n.Op {
 		case "+":
 			out = l + r
 		case "-":
@@ -68,15 +68,15 @@ func (vm *engineState) evalExpr(e expr, line int) (float64, error) {
 		return out, nil
 
 	case *callExpr:
-		vals := make([]float64, len(n.args))
-		for i, a := range n.args {
+		vals := make([]float64, len(n.Args))
+		for i, a := range n.Args {
 			v, err := vm.evalExpr(a, line)
 			if err != nil {
 				return 0, err
 			}
 			vals[i] = v
 		}
-		return evalBuiltinFunc(n.fn, vals, line)
+		return evalBuiltinFunc(n.Fn, vals, line)
 
 	default:
 		return 0, fmt.Errorf("script line %d: unsupported expression", line)

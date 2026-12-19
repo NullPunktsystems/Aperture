@@ -6,12 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
-	"net/http"
-	"net/url"
 	"strings"
-	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
@@ -19,33 +15,28 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	coresrv "github.com/NullPunktsystems/Gongjang-core/pkg/server"
-)
-
-const (
-	enterpriseHTTPTimeout     = 30 * time.Second
-	maxEnterpriseResponseSize = 16 << 20
+	coreclient "github.com/NullPunktsystems/Gongjang-core/pkg/server/client"
 )
 
 var (
 	// ErrEnterpriseNotConnected indicates no optional Collab Server is attached.
 	// Local Solo/Pro workflows remain 100% unrestricted when this is returned.
-	ErrEnterpriseNotConnected = errors.New("enterprise: collab server not connected")
+	ErrEnterpriseNotConnected = coreclient.ErrNotConnected
 )
 
 // SignOffDigestBundle holds computed SHA-256 digests for a frozen STEP + TDP bundle (#157).
-type SignOffDigestBundle struct {
-	ProjectID    string
-	Revision     string
-	StepSHA256   string
-	TDPSHA256    string
-	BundleSHA256 string
-	StepBytes    int
-	TDPBytes     int
+type SignOffDigestBundle = coreclient.SignOffDigestBundle
+
+func (c *Controller) enterpriseClient() *coreclient.EnterpriseClient {
+	if c == nil || c.ServerClient == nil || c.ServerClient.Client == nil {
+		return nil
+	}
+	return coreclient.NewEnterpriseClient(c.ServerClient.Client, coreclient.WithProjectIDResolver(c.EnterpriseProjectID))
 }
 
 // EnterpriseAvailable reports whether an optional Collab Server client is attached.
 func (c *Controller) EnterpriseAvailable() bool {
-	return c != nil && c.ServerClient != nil && c.ServerClient.Client != nil
+	return c.enterpriseClient().Available()
 }
 
 // EnterpriseProjectID returns the active project identifier for Collab Server calls.
@@ -71,145 +62,32 @@ func (c *Controller) EnterpriseProjectID() string {
 	return "default"
 }
 
-func (c *Controller) enterpriseDoJSON(ctx context.Context, method, path string, out any) error {
-	if !c.EnterpriseAvailable() {
-		return ErrEnterpriseNotConnected
-	}
-	base := strings.TrimRight(c.ServerClient.BaseURL(), "/")
-	if base == "" {
-		return ErrEnterpriseNotConnected
-	}
-	req, err := http.NewRequestWithContext(ctx, method, base+path, nil)
-	if err != nil {
-		return fmt.Errorf("enterprise: build request: %w", err)
-	}
-	if tok := c.ServerClient.Token(); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	hc := &http.Client{Timeout: enterpriseHTTPTimeout}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("enterprise: http %s %s: %w", method, path, err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxEnterpriseResponseSize))
-	if err != nil {
-		return fmt.Errorf("enterprise: read response: %w", err)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var apiErr coresrv.APIError
-		if json.Unmarshal(body, &apiErr) == nil && apiErr.Message != "" {
-			return fmt.Errorf("enterprise (%d %s): %s", resp.StatusCode, apiErr.Code, apiErr.Message)
-		}
-		return fmt.Errorf("enterprise: server returned status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
-	}
-	if out != nil && len(body) > 0 {
-		if err := json.Unmarshal(body, out); err != nil {
-			return fmt.Errorf("enterprise: decode response: %w", err)
-		}
-	}
-	return nil
-}
-
-// GetProjectGovernance fetches RBAC branch-protection settings for projectID (#156).
 func (c *Controller) GetProjectGovernance(ctx context.Context, projectID string) (*coresrv.ProjectGovernanceConfig, error) {
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	var out coresrv.ProjectGovernanceConfig
-	path := "/api/v1/projects/" + url.PathEscape(projectID) + "/governance"
-	if err := c.enterpriseDoJSON(ctx, http.MethodGet, path, &out); err != nil {
-		return nil, err
-	}
-	return &out, nil
+	return c.enterpriseClient().GetProjectGovernance(ctx, projectID)
 }
 
-// SetProjectGovernance updates protected-main branch governance for projectID (#156).
 func (c *Controller) SetProjectGovernance(ctx context.Context, projectID string, protectedMain bool) (*coresrv.ProjectGovernanceConfig, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.SetProjectGovernance(ctx, projectID, protectedMain)
+	return c.enterpriseClient().SetProjectGovernance(ctx, projectID, protectedMain)
 }
 
-// ListReviews fetches branch review requests for projectID with optional status filter (#156).
 func (c *Controller) ListReviews(ctx context.Context, projectID, statusFilter string) ([]coresrv.ReviewRequest, error) {
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	path := "/api/v1/projects/" + url.PathEscape(projectID) + "/reviews"
-	if sf := strings.TrimSpace(statusFilter); sf != "" {
-		path += "?status=" + url.QueryEscape(sf)
-	}
-	var resp struct {
-		Reviews []coresrv.ReviewRequest `json:"reviews"`
-	}
-	if err := c.enterpriseDoJSON(ctx, http.MethodGet, path, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Reviews, nil
+	return c.enterpriseClient().ListReviews(ctx, projectID, statusFilter)
 }
 
-// CreateReview opens a branch review request on projectID (#156).
 func (c *Controller) CreateReview(ctx context.Context, projectID string, req coresrv.CreateReviewRequestInput) (*coresrv.ReviewRequest, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.CreateReview(ctx, projectID, req)
+	return c.enterpriseClient().CreateReview(ctx, projectID, req)
 }
 
-// DecideReview submits an approval or rejection decision for reviewID (#156).
 func (c *Controller) DecideReview(ctx context.Context, projectID, reviewID string, req coresrv.ReviewDecisionInput) (*coresrv.ReviewRequest, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.DecideReview(ctx, projectID, reviewID, req)
+	return c.enterpriseClient().DecideReview(ctx, projectID, reviewID, req)
 }
 
-// MergeApprovedReview merges an approved review into its target branch (#156).
 func (c *Controller) MergeApprovedReview(ctx context.Context, projectID, reviewID string) (*coresrv.ReviewRequest, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.MergeApprovedReview(ctx, projectID, reviewID)
+	return c.enterpriseClient().MergeApprovedReview(ctx, projectID, reviewID)
 }
 
-// FetchAuditLog downloads the tamper-evident audit log in "json" or "csv" format (#156).
-// When format is "json", it also decodes the envelope and verifies the SHA-256 hash chain client-side.
 func (c *Controller) FetchAuditLog(ctx context.Context, format, projectID string) ([]byte, *coresrv.AuditExportEnvelope, bool, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, nil, false, ErrEnterpriseNotConnected
-	}
-	fmtNorm := strings.ToLower(strings.TrimSpace(format))
-	if fmtNorm == "" {
-		fmtNorm = "json"
-	}
-	raw, err := c.ServerClient.ExportAuditLog(ctx, fmtNorm, strings.TrimSpace(projectID))
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if fmtNorm != "json" {
-		return raw, nil, true, nil
-	}
-	var env coresrv.AuditExportEnvelope
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return raw, nil, false, fmt.Errorf("enterprise: decode audit envelope: %w", err)
-	}
-	chainValid := env.ChainValid && coresrv.VerifyAuditChain(env.Events) == nil
-	return raw, &env, chainValid, nil
+	return c.enterpriseClient().FetchAuditLog(ctx, format, projectID)
 }
 
 // ComputeActiveBundleDigests exports the active AircraftModel to STEP AP242 and TDP ZIP
@@ -242,73 +120,32 @@ func (c *Controller) ComputeActiveBundleDigests(ctx context.Context) (*SignOffDi
 	return ComputeSignOffDigestsFromBytes(c.EnterpriseProjectID(), string(m.Revision), stepBytes, tdpBytes), nil
 }
 
-// ComputeSignOffDigestsFromBytes computes canonical Contract B STEP + TDP + bundle SHA-256 digests (#157).
 func ComputeSignOffDigestsFromBytes(projectID, revision string, stepBytes, tdpBytes []byte) *SignOffDigestBundle {
-	stepSHA, tdpSHA, bundleSHA := coresrv.ComputeBundleDigestsFromBytes(stepBytes, tdpBytes)
-	return &SignOffDigestBundle{
-		ProjectID:    strings.TrimSpace(projectID),
-		Revision:     strings.TrimSpace(revision),
-		StepSHA256:   stepSHA,
-		TDPSHA256:    tdpSHA,
-		BundleSHA256: bundleSHA,
-		StepBytes:    len(stepBytes),
-		TDPBytes:     len(tdpBytes),
-	}
+	return coreclient.ComputeSignOffDigestsFromBytes(projectID, revision, stepBytes, tdpBytes)
 }
 
-// RecordDesignSignOff submits a signed Contract B envelope to the Collab Server (#157).
 func (c *Controller) RecordDesignSignOff(ctx context.Context, projectID string, env coresrv.DesignSignOffEnvelope) (*coresrv.DesignSignOffEnvelope, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.RecordDesignSignOff(ctx, projectID, env)
+	return c.enterpriseClient().RecordDesignSignOff(ctx, projectID, env)
 }
 
-// ListDesignSignOffs lists recorded design sign-offs for projectID (#157).
 func (c *Controller) ListDesignSignOffs(ctx context.Context, projectID string) ([]coresrv.DesignSignOffEnvelope, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	if strings.TrimSpace(projectID) == "" {
-		projectID = c.EnterpriseProjectID()
-	}
-	return c.ServerClient.ListDesignSignOffs(ctx, projectID)
+	return c.enterpriseClient().ListDesignSignOffs(ctx, projectID)
 }
 
-// SignDesignBundleLocal signs STEP + TDP digests with an Ed25519 private key (#157).
 func SignDesignBundleLocal(priv ed25519.PrivateKey, in coresrv.SignDesignBundleInput) (coresrv.DesignSignOffEnvelope, error) {
-	return coresrv.SignDesignBundle(priv, in)
+	return coreclient.SignDesignBundleLocal(priv, in)
 }
 
-// VerifyDesignSignOffLocal verifies a Contract B sign-off envelope against expected digests and trusted key (#157).
 func VerifyDesignSignOffLocal(env coresrv.DesignSignOffEnvelope, expectedStepSHA, expectedTDPSHA string, trustedPub ed25519.PublicKey) error {
-	return coresrv.VerifyDesignSignOff(env, expectedStepSHA, expectedTDPSHA, trustedPub)
+	return coreclient.VerifyDesignSignOffLocal(env, expectedStepSHA, expectedTDPSHA, trustedPub)
 }
 
-// ListOrgLibraryItems lists versioned organization library summaries (#158).
 func (c *Controller) ListOrgLibraryItems(ctx context.Context, category coresrv.LibraryCategory) ([]coresrv.OrgLibraryEntry, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	return c.ServerClient.ListLibraryItems(ctx, category)
+	return c.enterpriseClient().ListOrgLibraryItems(ctx, category)
 }
 
-// FetchOrgLibraryItem fetches a pinned or latest library entry and verifies its SHA-256 digest (#158).
 func (c *Controller) FetchOrgLibraryItem(ctx context.Context, category coresrv.LibraryCategory, slug, version string) (*coresrv.OrgLibraryEntry, error) {
-	if !c.EnterpriseAvailable() {
-		return nil, ErrEnterpriseNotConnected
-	}
-	entry, err := c.ServerClient.GetLibraryItem(ctx, category, slug, version)
-	if err != nil {
-		return nil, err
-	}
-	if err := coresrv.VerifyLibraryEntrySHA256(*entry); err != nil {
-		return nil, err
-	}
-	return entry, nil
+	return c.enterpriseClient().FetchOrgLibraryItem(ctx, category, slug, version)
 }
 
 // InsertOrgLibraryItemUndoable verifies entry's SHA-256 integrity and inserts the

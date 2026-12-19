@@ -2,7 +2,6 @@ package panels
 
 import (
 	"fmt"
-	"github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"math"
 	"strings"
@@ -79,48 +78,6 @@ func (p *PropertyInspectorPanel) setFuselageRadius(fIdx int, newR float64) {
 	_ = p.ctrl.CommitEditInteractive(cmd)
 }
 
-func editFuselageStation(ctrl *app.Controller, fIdx, sIdx int, field string, mut func(*model.FuselageSection)) {
-	cur := ctrl.Store.Snapshot()
-	if fIdx < 0 || fIdx >= len(cur.Geometry.Fuselages) || sIdx < 0 || sIdx >= len(cur.Geometry.Fuselages[fIdx].Sections) {
-		return
-	}
-	orig := cloneFuselageSpec(cur.Geometry.Fuselages[fIdx])
-	updated := cloneFuselageSpec(orig)
-	mut(&updated.Sections[sIdx])
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("edit-sta-%d-%d-%s", fIdx, sIdx, field),
-		Desc:  fmt.Sprintf("Edit %s station %d %s", orig.Name, sIdx+1, field),
-		Paths: []string{"geometry.fuselages"},
-		DoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(updated)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if fIdx < len(m.Geometry.Fuselages) {
-				m.Geometry.Fuselages[fIdx] = cloneFuselageSpec(orig)
-			}
-			return nil
-		},
-	}
-	_ = ctrl.CommitEditInteractive(cmd)
-}
-
-func addFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {
-	if ctrl == nil {
-		return
-	}
-	ctrl.SplitFuselageAtStation(fIdx, sIdx)
-}
-
-func deleteFuselageStation(ctrl *app.Controller, fIdx, sIdx int) {
-	if ctrl == nil {
-		return
-	}
-	ctrl.DeleteFuselageStation(fIdx, sIdx)
-}
-
 func cloneWingSpec(w model.WingSpec) model.WingSpec {
 	cp := w
 	cp.Sections = append([]model.WingSection(nil), w.Sections...)
@@ -134,11 +91,6 @@ func cloneFuselageSpec(f model.FuselageSpec) model.FuselageSpec {
 		cp.Sections[i] = cloneFuselageSection(sec)
 	}
 	return cp
-}
-
-func computeQuickReqSummary(ctrl *app.Controller) (passed, total int) {
-	rep := evaluateLivePLM(ctrl)
-	return rep.PassedCount, rep.TotalCount
 }
 
 func shortComponentName(name string) string {

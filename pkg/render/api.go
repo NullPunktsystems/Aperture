@@ -4,17 +4,16 @@
 package render
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
-	"image/png"
 	"time"
 
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
@@ -117,14 +116,13 @@ func RenderViewport(ctx context.Context, req RenderRequest) (*RenderResult, erro
 		outImg = fb.Image
 	}
 
-	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.BestSpeed}
-	if err := enc.Encode(&buf, outImg); err != nil {
+	pngBytes, err := fastpng.EncodeFastBytes(outImg)
+	if err != nil {
 		return nil, err
 	}
 
 	res := &RenderResult{
-		PNG:         buf.Bytes(),
+		PNG:         pngBytes,
 		Image:       outImg,
 		Width:       w,
 		Height:      h,

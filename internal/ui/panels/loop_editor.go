@@ -602,13 +602,6 @@ func cloneFuselageSection(s model.FuselageSection) model.FuselageSection {
 	return cp
 }
 
-func insertFuselageStationAtBayMidpoint(ctrl *app.Controller, fIdx, bayIdx int) {
-	if ctrl == nil {
-		return
-	}
-	ctrl.InsertFuselageStationAtBayMidpoint(fIdx, bayIdx)
-}
-
 func splitFuselageAtStation(ctrl *app.Controller, fIdx, sIdx int) {
 	if ctrl == nil {
 		return

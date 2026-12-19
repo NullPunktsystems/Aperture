@@ -3,95 +3,11 @@ package sheets
 import (
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/layout"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/standards"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/blueprint/vector"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
 )
-
-func drawGALinearDimH(doc *vector.SheetDocument, x1, x2, refY, dimY, textH float64, label string) {
-	if x2 < x1 {
-		x1, x2 = x2, x1
-	}
-	if x2-x1 < 4.0 {
-		return
-	}
-	dir := 1.0
-	if dimY < refY {
-		dir = -1.0
-	}
-	// ISO 129-1 / DIN 406 / GB/T 4458.4: 1.5 mm gap from feature, 2.0 mm overshoot,
-	// unbroken continuous dimension line, 15-degree (3:1) filled arrowheads, text ABOVE line.
-	gap := 1.5 * dir
-	overshoot := 2.0 * dir
-	startY := refY + gap
-	if (dir > 0 && startY > dimY) || (dir < 0 && startY < dimY) {
-		startY = refY
-	}
-	doc.AddLine(standards.LayerDimGDT, x1, startY, x1, dimY+overshoot)
-	doc.AddLine(standards.LayerDimGDT, x2, startY, x2, dimY+overshoot)
-	doc.AddLine(standards.LayerDimGDT, x1, dimY, x2, dimY)
-	aLen := math.Min(3.2, (x2-x1)*0.22)
-	doc.AddArrowhead(standards.LayerDimGDT, x1, dimY, 1, 0, aLen, aLen/6.0)
-	doc.AddArrowhead(standards.LayerDimGDT, x2, dimY, -1, 0, aLen, aLen/6.0)
-	doc.AddText(standards.LayerDimGDT, 0.5*(x1+x2), dimY+1.3, textH, vector.AlignCenter, label, true)
-}
-
-func drawGALinearDimV(doc *vector.SheetDocument, dimX, y1, y2, refX, textH float64, label string) {
-	if y2 < y1 {
-		y1, y2 = y2, y1
-	}
-	if y2-y1 < 4.0 {
-		return
-	}
-	dir := 1.0
-	if dimX < refX {
-		dir = -1.0
-	}
-	gap := 1.5 * dir
-	overshoot := 2.0 * dir
-	startX := refX + gap
-	if (dir > 0 && startX > dimX) || (dir < 0 && startX < dimX) {
-		startX = refX
-	}
-	doc.AddLine(standards.LayerDimGDT, startX, y1, dimX+overshoot, y1)
-	doc.AddLine(standards.LayerDimGDT, startX, y2, dimX+overshoot, y2)
-	doc.AddLine(standards.LayerDimGDT, dimX, y1, dimX, y2)
-	aLen := math.Min(3.2, (y2-y1)*0.22)
-	doc.AddArrowhead(standards.LayerDimGDT, dimX, y1, 0, 1, aLen, aLen/6.0)
-	doc.AddArrowhead(standards.LayerDimGDT, dimX, y2, 0, -1, aLen, aLen/6.0)
-	doc.Texts = append(doc.Texts, vector.Text{
-		Layer:    standards.LayerDimGDT,
-		Pos:      math3d.Vec2{X: dimX - 1.6, Y: 0.5 * (y1 + y2)},
-		HeightMM: textH,
-		AngleRad: math.Pi * 0.5,
-		Align:    vector.AlignCenter,
-		Content:  label,
-		IsChrome: true,
-	})
-}
-
-func drawGALeaderCallout(doc *vector.SheetDocument, occ *layout.OccupancyIndex, target, anchor math3d.Vec2, textH float64, label string) {
-	placed := occ.PlaceTextCollisionFree(doc, standards.LayerDimGDT, anchor, textH, vector.AlignLeft, label)
-	textW := float64(len(label)) * textH * 0.54
-	// ISO 129 / GB/T 4458.4 leader: straight diagonal stem with 15-degree filled arrowhead
-	// touching the exact target feature + horizontal landing shoulder directly under text.
-	shoulderY := placed.Y - 1.0
-	if target.X >= placed.X+textW*0.5 {
-		elbow := math3d.Vec2{X: placed.X + textW + 2.2, Y: shoulderY}
-		shoulderStart := placed.X - 0.6
-		doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
-		doc.AddLine(standards.LayerDimGDT, shoulderStart, shoulderY, elbow.X, elbow.Y)
-		doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.2, 0.52)
-		return
-	}
-	elbow := math3d.Vec2{X: placed.X - 2.2, Y: shoulderY}
-	shoulderEnd := placed.X + textW + 0.6
-	doc.AddLine(standards.LayerDimGDT, target.X, target.Y, elbow.X, elbow.Y)
-	doc.AddLine(standards.LayerDimGDT, elbow.X, elbow.Y, shoulderEnd, shoulderY)
-	doc.AddArrowhead(standards.LayerDimGDT, target.X, target.Y, elbow.X-target.X, elbow.Y-target.Y, 3.2, 0.52)
-}
 
 // addAnnularMaterialHatch constructs a slit-connected annular polygon between outer OML
 // and inner IML contours and fills ONLY the structural wall thickness with an ISO 128-50

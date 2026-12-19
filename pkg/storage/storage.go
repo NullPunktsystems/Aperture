@@ -4,7 +4,6 @@
 package storage
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
 )
 
 // resolveProjectFile validates that rel is a clean relative path strictly
@@ -109,7 +109,7 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 		}
 	}
 
-	acBytes, err := json.MarshalIndent(aircraft, "", "  ")
+	acBytes, err := fastjson.MarshalIndent(aircraft, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func SaveProject(dir string, manifest ProjectManifest, aircraft *model.AircraftM
 		return err
 	}
 
-	mBytes, err := json.MarshalIndent(manifest, "", "  ")
+	mBytes, err := fastjson.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func LoadProject(dir string) (ProjectManifest, *model.AircraftModel, error) {
 		return ProjectManifest{}, nil, err
 	}
 	var manifest ProjectManifest
-	if err := json.Unmarshal(mBytes, &manifest); err != nil {
+	if err := fastjson.Unmarshal(mBytes, &manifest); err != nil {
 		return ProjectManifest{}, nil, fmt.Errorf("storage: parse project.json: %w", err)
 	}
 	if manifest.Schema != model.SchemaProject {
@@ -194,7 +194,7 @@ func LoadAircraftFile(path string) (*model.AircraftModel, error) {
 		return nil, err
 	}
 	var ac model.AircraftModel
-	if err := json.Unmarshal(raw, &ac); err != nil {
+	if err := fastjson.Unmarshal(raw, &ac); err != nil {
 		return nil, fmt.Errorf("storage: parse aircraft %s: %w", path, err)
 	}
 	if ac.Schema == "" {

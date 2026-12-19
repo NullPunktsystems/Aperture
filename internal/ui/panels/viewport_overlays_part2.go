@@ -416,21 +416,6 @@ func pointToSegDist2D(px, py, ax, ay, bx, by float64) float64 {
 	return math.Hypot(px-(ax+t*vx), py-(ay+t*vy))
 }
 
-func pointInConvexQuad2D(p f32.Point, q [4]f32.Point) bool {
-	var pos, neg int
-	for i := 0; i < 4; i++ {
-		a := q[i]
-		b := q[(i+1)%4]
-		cross := (b.X-a.X)*(p.Y-a.Y) - (b.Y-a.Y)*(p.X-a.X)
-		if cross > 1e-3 {
-			pos++
-		} else if cross < -1e-3 {
-			neg++
-		}
-	}
-	return (pos == 4 || neg == 4) || (pos > 0 && neg == 0) || (neg > 0 && pos == 0)
-}
-
 // hitTestActiveGizmo delegates screen-space gizmo hit-testing to Gongjang-core
 // viewport.HitTestGizmo (supporting GizmoHitScaleUniform, edge-on shaft culling
 // |dot| > 0.94, depth-sorted planar squares, and 3D rotation rings).

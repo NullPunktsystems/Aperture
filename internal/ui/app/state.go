@@ -406,11 +406,32 @@ type Controller struct {
 
 	// Cached primary airframe OML mesh + moving parts keyed by content-addressed Revision + deflections + hidden mask,
 	// avoiding 15-22ms full OML re-lofting on selection, gizmo mode, overlay toggles, and Undo/Redo scrubbing.
-	cachedPrimaryMesh  *scene.MeshBuffer
-	cachedPrimaryKey   uint64
-	cachedPrimaryValid bool
-	primaryMeshLRU     map[uint64]primarySceneCacheEntry
-	primaryMeshOrder   []uint64
+	cachedPrimaryMesh       *scene.MeshBuffer
+	cachedPrimaryKey        uint64
+	cachedPrimaryRev        model.RevisionID
+	cachedSelectedControlID string
+	cachedPrimaryValid      bool
+	primaryMeshLRU          map[uint64]primarySceneCacheEntry
+	primaryMeshOrder        []uint64
+	cachedCompCenters       map[compCenterCacheKey]math3d.Vec3
+
+	// Cached articulated moving parts & physics deltas keyed by model revision, rig angles, and livery.
+	cachedMovingParts []scene.MovingPartMesh
+	cachedKinDeltas   kinematics.PhysicsDeltas
+	cachedMovingKey   uint64
+	cachedMovingValid bool
+
+	// Cached live aero Cp overlay keyed by primary mesh identity and aero state.
+	cachedAeroOverlay *scene.AeroOverlay
+	cachedAeroMesh    *scene.MeshBuffer
+	cachedAeroKey     uint64
+	cachedAeroValid   bool
+
+	// Cached geometry/hardware-invariant physics results so flight-condition slider drags
+	// only re-evaluate coupled aero/propulsion without regenerating full blueprint packages.
+	cachedStaticPhys      *staticPhysicsCache
+	cachedStaticPhysKey   uint64
+	cachedStaticPhysValid bool
 
 	// Non-blocking debounced background physics solver state (async.go)
 	runnerOnce  sync.Once
