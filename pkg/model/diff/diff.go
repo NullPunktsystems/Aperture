@@ -18,6 +18,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 )
 
 const (
@@ -29,12 +30,12 @@ const (
 )
 
 // ChangeKind classifies a component-level revision change.
-type ChangeKind string
+type ChangeKind = gjscene.GhostChangeKind
 
 const (
-	ChangeAdded    ChangeKind = "added"
-	ChangeRemoved  ChangeKind = "removed"
-	ChangeModified ChangeKind = "modified"
+	ChangeAdded    ChangeKind = gjscene.GhostChangeAdded
+	ChangeRemoved  ChangeKind = gjscene.GhostChangeRemoved
+	ChangeModified ChangeKind = gjscene.GhostChangeModified
 )
 
 // Options configures reference cruise evaluation and hardware layout pairing

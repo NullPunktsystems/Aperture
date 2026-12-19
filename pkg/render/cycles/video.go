@@ -1,7 +1,6 @@
 package cycles
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -23,7 +21,6 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	corevideo "github.com/NullPunktsystems/Gongjang-core/pkg/render/video"
 )
 
@@ -417,62 +414,62 @@ func DefaultTurntableOptions() TurntableOptions {
 }
 
 // ValidateTurntableOptions normalizes and validates 360-degree turntable export options.
+func toCoreTurntableOptions(opts TurntableOptions) corevideo.TurntableOptions {
+	c := corevideo.TurntableOptions{
+		Width:         opts.Width,
+		Height:        opts.Height,
+		FPS:           opts.FPS,
+		DurationSec:   opts.DurationSec,
+		Samples:       opts.Samples,
+		Preset:        corevideo.Preset(opts.Preset),
+		Choreography:  opts.Choreography,
+		DarkTheme:     opts.DarkTheme,
+		PreferCycles:  opts.PreferCycles,
+		OutPath:       opts.OutPath,
+		BaseCamera:    opts.BaseCamera,
+		HasBaseCamera: opts.HasBaseCamera,
+		OnProgress:    opts.OnProgress,
+	}
+	if opts.OnProgress != nil {
+		op := opts.OnProgress
+		c.OnProgress = func(frame, total int, stage string) {
+			if stage == "render" {
+				stage = "rendering"
+			}
+			op(frame, total, stage)
+		}
+	}
+	if opts.FrameRenderer != nil {
+		fr := opts.FrameRenderer
+		c.FrameRenderer = func(ctx context.Context, frameIdx, _ int, cam camera.State, _ corevideo.ShowcaseFrameState) (*image.RGBA, error) {
+			return fr(ctx, frameIdx, cam, c.Width, c.Height)
+		}
+	}
+	return c
+}
+
+// ValidateTurntableOptions validates and normalizes 360-degree turntable export options.
 func ValidateTurntableOptions(opts TurntableOptions) (TurntableOptions, error) {
+	norm, err := corevideo.ValidateTurntableOptions(toCoreTurntableOptions(opts))
+	if err != nil {
+		if errors.Is(err, corevideo.ErrInvalidOptions) {
+			return TurntableOptions{}, fmt.Errorf("%w: %v", ErrInvalidOptions, err)
+		}
+		return TurntableOptions{}, err
+	}
 	out := opts
-	if out.Width == 0 {
-		out.Width = 1920
-	}
-	if out.Height == 0 {
-		out.Height = 1080
-	}
-	if out.FPS == 0 {
-		out.FPS = 30
-	}
-	if out.DurationSec == 0 {
-		out.DurationSec = 6.0
-	}
-	if out.Samples == 0 {
-		out.Samples = 32
-	}
-	if out.Preset == "" {
-		out.Preset = PresetStudioDark
-	}
-	if out.Choreography == "" {
-		out.Choreography = ChoreographyTurntable360
-	}
-	if math.IsNaN(out.DurationSec) || math.IsInf(out.DurationSec, 0) || out.DurationSec < 0.25 || out.DurationSec > 60.0 {
-		return TurntableOptions{}, fmt.Errorf("%w: DurationSec %.3f out of range [0.25, 60]", ErrInvalidOptions, out.DurationSec)
-	}
-	if out.FPS < 1 || out.FPS > 60 {
-		return TurntableOptions{}, fmt.Errorf("%w: FPS %d out of range [1, 60]", ErrInvalidOptions, out.FPS)
-	}
-	if out.Width < 64 || out.Width > 3840 || out.Height < 64 || out.Height > 2160 {
-		return TurntableOptions{}, fmt.Errorf("%w: resolution %dx%d out of range [64..3840]x[64..2160]", ErrInvalidOptions, out.Width, out.Height)
-	}
-	// Ensure even dimensions for H.264 yuv420p encoding compatibility.
-	out.Width &^= 1
-	out.Height &^= 1
-	if out.Samples < 1 || out.Samples > 512 {
-		return TurntableOptions{}, fmt.Errorf("%w: Samples %d out of range [1, 512]", ErrInvalidOptions, out.Samples)
-	}
-	if out.OutPath != "" {
-		if strings.Contains(out.OutPath, "..") {
-			return TurntableOptions{}, fmt.Errorf("%w: path traversal in OutPath %q", ErrInvalidOptions, out.OutPath)
-		}
-		if !strings.EqualFold(filepath.Ext(out.OutPath), ".mp4") {
-			return TurntableOptions{}, fmt.Errorf("%w: OutPath must end with .mp4", ErrInvalidOptions)
-		}
-	}
-	if out.HasBaseCamera {
-		if !isFiniteCamera(out.BaseCamera) {
-			return TurntableOptions{}, fmt.Errorf("%w: BaseCamera contains non-finite values", ErrInvalidOptions)
-		}
-	}
+	out.Width = norm.Width
+	out.Height = norm.Height
+	out.FPS = norm.FPS
+	out.DurationSec = norm.DurationSec
+	out.Samples = norm.Samples
+	out.Preset = Preset(norm.Preset)
+	out.Choreography = norm.Choreography
 	return out, nil
 }
 
 func isFiniteCamera(c camera.State) bool {
-	vals := []float64{
+	vals := [8]float64{
 		c.Target.X, c.Target.Y, c.Target.Z,
 		c.Distance, c.YawRad, c.PitchRad, c.FOVDeg, c.OrthoHalfH,
 	}
@@ -486,35 +483,31 @@ func isFiniteCamera(c camera.State) bool {
 
 // TurntableFrameCount returns the deterministic frame count for validated turntable options.
 func TurntableFrameCount(opts TurntableOptions) int {
-	n := int(math.Round(opts.DurationSec * float64(opts.FPS)))
-	if n < 1 {
-		return 1
-	}
-	return n
+	return corevideo.TurntableFrameCount(toCoreTurntableOptions(opts))
 }
 
 // BuildTurntableCamera computes the camera pose for a single 360-degree turntable frame.
 func BuildTurntableCamera(base camera.State, st ShowcaseFrameState) camera.State {
-	cam := base
-	if !isFiniteCamera(cam) {
-		cam = camera.DefaultIso()
+	return corevideo.BuildTurntableCamera(base, corevideo.ShowcaseFrameState{
+		YawDeg:   st.YawDeg,
+		PitchDeg: st.PitchDeg,
+		ZoomMult: st.ZoomMult,
+		FOVDeg:   st.FOVDeg,
+	})
+}
+
+func writeFramePNG(path string, img *image.RGBA) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
 	}
-	yawRad := st.YawDeg * math.Pi / 180.0
-	pitchRad := st.PitchDeg * math.Pi / 180.0
-	if !math.IsNaN(yawRad) && !math.IsInf(yawRad, 0) {
-		cam.YawRad = base.YawRad + yawRad
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	encErr := enc.Encode(f, img)
+	closeErr := f.Close()
+	if encErr != nil {
+		return encErr
 	}
-	if !math.IsNaN(pitchRad) && !math.IsInf(pitchRad, 0) {
-		cam.PitchRad = math.Max(-1.35, math.Min(1.35, pitchRad))
-	}
-	if st.ZoomMult > 0.1 && st.ZoomMult < 10.0 && !math.IsNaN(st.ZoomMult) && !math.IsInf(st.ZoomMult, 0) {
-		cam.Distance = math.Max(0.25, base.Distance*st.ZoomMult)
-	}
-	if st.FOVDeg >= 10 && st.FOVDeg <= 120 && !math.IsNaN(st.FOVDeg) && !math.IsInf(st.FOVDeg, 0) {
-		cam.FOVDeg = st.FOVDeg
-	}
-	cam.Proj = camera.Perspective
-	return cam
+	return closeErr
 }
 
 // GenerateTurntableFrames renders a full 360-degree turntable PNG frame sequence into frameDir.
@@ -525,158 +518,11 @@ func GenerateTurntableFrames(
 	frameDir string,
 	opts TurntableOptions,
 ) ([]string, string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, "", fmt.Errorf("turntable frames: %w", err)
-	}
 	norm, err := ValidateTurntableOptions(opts)
 	if err != nil {
 		return nil, "", err
 	}
-	if sc == nil && norm.FrameRenderer == nil {
-		return nil, "", ErrEmptyScene
-	}
-	if frameDir == "" {
-		tmp, err := os.MkdirTemp("", "aperture-turntable-*")
-		if err != nil {
-			return nil, "", fmt.Errorf("turntable frames: create dir: %w", err)
-		}
-		frameDir = tmp
-	} else {
-		if err := os.MkdirAll(frameDir, 0o755); err != nil {
-			return nil, "", fmt.Errorf("turntable frames: mkdir %s: %w", frameDir, err)
-		}
-	}
-
-	baseCam := norm.BaseCamera
-	if !norm.HasBaseCamera {
-		baseCam = camera.DefaultIso()
-		if sc != nil && sc.Primary != nil {
-			baseCam.FitBBoxAspect(sc.Primary.BBox, float64(norm.Width)/float64(norm.Height))
-		}
-	}
-
-	total := TurntableFrameCount(norm)
-	framePaths := make([]string, 0, total)
-	var fb *swrast.Framebuffer
-	if norm.FrameRenderer == nil {
-		fb = acquireTurntableFB(norm.Width, norm.Height)
-		defer releaseTurntableFB(fb)
-	}
-
-	for i := 0; i < total; i++ {
-		if err := ctx.Err(); err != nil {
-			return framePaths, frameDir, fmt.Errorf("turntable frames: %w", err)
-		}
-		tNorm := float64(i) / float64(total)
-		st := EvaluateShowcaseFrame(tNorm, norm.Choreography)
-		cam := BuildTurntableCamera(baseCam, st)
-
-		var img *image.RGBA
-		if norm.FrameRenderer != nil {
-			img, err = norm.FrameRenderer(ctx, i, cam, norm.Width, norm.Height)
-			if err != nil {
-				return framePaths, frameDir, fmt.Errorf("turntable frame %d: %w", i, err)
-			}
-		} else {
-			swrast.Render(fb, sc, swrast.Options{
-				Width:       norm.Width,
-				Height:      norm.Height,
-				Camera:      cam,
-				Shading:     swrast.ShadingMatte,
-				ShowMarkers: false,
-				ShowTriad:   false,
-				DarkTheme:   norm.DarkTheme,
-				FXAA:        true,
-			})
-			img = fb.Image
-		}
-		if img == nil {
-			return framePaths, frameDir, fmt.Errorf("turntable frame %d: renderer returned nil image", i)
-		}
-
-		framePath := filepath.Join(frameDir, fmt.Sprintf("frame_%04d.png", i+1))
-		if err := writeFramePNG(framePath, img); err != nil {
-			return framePaths, frameDir, fmt.Errorf("turntable frame %d: %w", i, err)
-		}
-		framePaths = append(framePaths, framePath)
-		if norm.OnProgress != nil {
-			norm.OnProgress(i+1, total, "rendering")
-		}
-	}
-	return framePaths, frameDir, nil
-}
-
-var (
-	turntableFBMu    sync.Mutex
-	turntableFBCache *swrast.Framebuffer
-
-	turntablePNGPool = &pngEncoderBufPool{}
-	turntableBufPool = sync.Pool{
-		New: func() any { return bufio.NewWriterSize(nil, 256*1024) },
-	}
-)
-
-type pngEncoderBufPool struct {
-	pool sync.Pool
-}
-
-func (p *pngEncoderBufPool) Get() *png.EncoderBuffer {
-	if v := p.pool.Get(); v != nil {
-		return v.(*png.EncoderBuffer)
-	}
-	return nil
-}
-
-func (p *pngEncoderBufPool) Put(b *png.EncoderBuffer) {
-	if b != nil {
-		p.pool.Put(b)
-	}
-}
-
-func acquireTurntableFB(w, h int) *swrast.Framebuffer {
-	turntableFBMu.Lock()
-	fb := turntableFBCache
-	if fb != nil && fb.Width == w && fb.Height == h {
-		turntableFBCache = nil
-		turntableFBMu.Unlock()
-		return fb
-	}
-	turntableFBMu.Unlock()
-	return swrast.NewFramebuffer(w, h)
-}
-
-func releaseTurntableFB(fb *swrast.Framebuffer) {
-	if fb == nil {
-		return
-	}
-	turntableFBMu.Lock()
-	turntableFBCache = fb
-	turntableFBMu.Unlock()
-}
-
-func writeFramePNG(path string, img *image.RGBA) error {
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	bw := turntableBufPool.Get().(*bufio.Writer)
-	bw.Reset(f)
-	enc := png.Encoder{
-		CompressionLevel: png.NoCompression,
-		BufferPool:       turntablePNGPool,
-	}
-	encErr := enc.Encode(bw, img)
-	flushErr := bw.Flush()
-	bw.Reset(nil)
-	turntableBufPool.Put(bw)
-	closeErr := f.Close()
-	if encErr != nil {
-		return encErr
-	}
-	if flushErr != nil {
-		return flushErr
-	}
-	return closeErr
+	return corevideo.GenerateTurntableFrames(ctx, sc, frameDir, toCoreTurntableOptions(norm))
 }
 
 // EncodeFramesToMP4 encodes frame_%04d.png files in frameDir into an H.264 MP4 via ffmpeg.

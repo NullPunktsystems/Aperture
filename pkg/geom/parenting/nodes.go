@@ -5,11 +5,13 @@ import (
 	"math"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	coreparent "github.com/NullPunktsystems/Gongjang-core/pkg/geom/parenting"
 )
 
-// SnapNodeKind categorizes a live 3D NODES attachment snap anchor.
-type SnapNodeKind string
+type (
+	SnapNodeKind = coreparent.SnapNodeKind
+	SnapNode     = coreparent.SnapNode
+)
 
 const (
 	NodeNose         SnapNodeKind = "nose"
@@ -24,33 +26,7 @@ const (
 	NodeNacelleExit  SnapNodeKind = "nacelle_exit"
 )
 
-// SnapNode represents one live 3D NODES attachment snap point on an aircraft component.
-type SnapNode struct {
-	ID            string
-	ComponentID   string
-	ComponentKind ComponentKind
-	Label         string
-	Kind          SnapNodeKind
-	PositionCAD   math3d.Vec3
-	NormalCAD     math3d.Vec3
-	AttachMode    AttachMode
-	U             float64
-	W             float64
-	Side          int
-}
-
-// AttachmentForChild builds an AttachmentSpec targeting this snap node for childID.
-func (n SnapNode) AttachmentForChild(childID string) AttachmentSpec {
-	return AttachmentSpec{
-		ChildID:  childID,
-		ParentID: n.ComponentID,
-		Mode:     n.AttachMode,
-		RotMode:  RotRelative,
-		U:        n.U,
-		W:        n.W,
-		Side:     n.Side,
-	}
-}
+var FindNearestSnapNode = coreparent.FindNearestSnapNode
 
 // GenerateSnapNodes produces deterministic 3D NODES snap points across all
 // fuselages, wings, and nacelles in m for live viewport snapping and parenting.
@@ -251,31 +227,4 @@ func nacelleSnapNodes(n model.NacelleSpec) []SnapNode {
 		})
 	}
 	return nodes
-}
-
-// FindNearestSnapNode finds the closest snap node within maxDistM of pos,
-// skipping any node belonging to excludeComponentID.
-func FindNearestSnapNode(nodes []SnapNode, pos math3d.Vec3, excludeComponentID string, maxDistM float64) (SnapNode, float64, bool) {
-	if len(nodes) == 0 || !isFiniteVec3(pos) || !isFinite(maxDistM) || maxDistM < 0 {
-		return SnapNode{}, 0, false
-	}
-	bestDist := math.Inf(1)
-	bestIdx := -1
-	for i, n := range nodes {
-		if excludeComponentID != "" && n.ComponentID == excludeComponentID {
-			continue
-		}
-		if !isFiniteVec3(n.PositionCAD) {
-			continue
-		}
-		d := pos.Dist(n.PositionCAD)
-		if d <= maxDistM && d < bestDist {
-			bestDist = d
-			bestIdx = i
-		}
-	}
-	if bestIdx < 0 {
-		return SnapNode{}, 0, false
-	}
-	return nodes[bestIdx], bestDist, true
 }

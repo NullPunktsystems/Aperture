@@ -5,263 +5,49 @@
 package parenting
 
 import (
-	"errors"
 	"fmt"
 	"math"
-	"sort"
-	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	coreparent "github.com/NullPunktsystems/Gongjang-core/pkg/geom/parenting"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 var (
-	// ErrCycleDetected is returned when a parent-child attachment graph contains a cycle.
-	ErrCycleDetected = errors.New("parenting: cycle detected in component hierarchy")
-	// ErrMissingComponent is returned when an attachment references an unknown component ID.
-	ErrMissingComponent = errors.New("parenting: referenced component not found in model")
-	// ErrInvalidSpec is returned when an attachment specification has non-finite or out-of-range fields.
-	ErrInvalidSpec = errors.New("parenting: invalid attachment specification")
+	ErrCycleDetected    = coreparent.ErrCycleDetected
+	ErrMissingComponent = coreparent.ErrMissingComponent
+	ErrInvalidSpec      = coreparent.ErrInvalidSpec
+
+	NewHierarchyGraph = coreparent.NewHierarchyGraph
 )
 
-// ComponentKind classifies a component participating in a parenting hierarchy.
-type ComponentKind string
+type (
+	ComponentKind     = coreparent.ComponentKind
+	AttachMode        = coreparent.AttachMode
+	RotationMode      = coreparent.RotationMode
+	AttachmentSpec    = coreparent.AttachmentSpec
+	ResolvedTransform = coreparent.ResolvedTransform
+	ResolvedHierarchy = coreparent.ResolvedHierarchy
+	HierarchyGraph    = coreparent.HierarchyGraph
+)
 
 const (
 	KindFuselage ComponentKind = "fuselage"
 	KindWing     ComponentKind = "wing"
 	KindNacelle  ComponentKind = "nacelle"
 	KindHardware ComponentKind = "hardware"
+
+	AttachNone     = coreparent.AttachNone
+	AttachAbsolute = coreparent.AttachAbsolute
+	AttachRelative = coreparent.AttachRelative
+	AttachUV       = coreparent.AttachUV
+	AttachTip      = coreparent.AttachTip
+
+	RotNone          = coreparent.RotNone
+	RotRelative      = coreparent.RotRelative
+	RotSurfaceNormal = coreparent.RotSurfaceNormal
 )
-
-// AttachMode selects how a child component's origin attaches to its parent.
-type AttachMode string
-
-const (
-	AttachNone     AttachMode = "none"
-	AttachAbsolute AttachMode = "absolute"
-	AttachRelative AttachMode = "relative"
-	AttachUV       AttachMode = "uv"
-	AttachTip      AttachMode = "tip"
-)
-
-// RotationMode selects how a child component inherits parent orientation.
-type RotationMode string
-
-const (
-	RotNone          RotationMode = "none"
-	RotRelative      RotationMode = "relative"
-	RotSurfaceNormal RotationMode = "surface_normal"
-)
-
-// AttachmentSpec binds ChildID to ParentID using OpenVSP-style U/W surface,
-// tip, or relative attachment coordinates.
-type AttachmentSpec struct {
-	ChildID     string       `json:"child_id"`
-	ParentID    string       `json:"parent_id"`
-	Mode        AttachMode   `json:"mode"`
-	RotMode     RotationMode `json:"rot_mode,omitempty"`
-	U           float64      `json:"u"`                      // [0, 1] axial or spanwise parameter on parent
-	W           float64      `json:"w"`                      // [0, 1] circumferential (0=top,+Y=0.25) or chordwise (0=LE,1=TE)
-	Side        int          `json:"side,omitempty"`         // +1 starboard/default, -1 port mirror
-	OffsetCAD   math3d.Vec3  `json:"offset_cad,omitempty"`   // Additional local/world offset (m)
-	RotationDeg math3d.Vec3  `json:"rotation_deg,omitempty"` // Child local Euler XYZ rotation (deg)
-}
-
-// ResolvedTransform holds the deterministic world-space CAD transform of one component.
-type ResolvedTransform struct {
-	ComponentID string
-	Kind        ComponentKind
-	ParentID    string
-	OriginCAD   math3d.Vec3
-	RotationDeg math3d.Vec3
-	AnchorWorld math3d.Vec3
-	Basis       [3]math3d.Vec3 // Orthonormal local frame (X aft, Y right/tangent, Z up/normal)
-	Depth       int
-}
-
-// ResolvedHierarchy contains the topologically sorted resolved transforms for an aircraft model.
-type ResolvedHierarchy struct {
-	Order      []string
-	Transforms map[string]ResolvedTransform
-}
-
-// HierarchyGraph manages parent-child attachment validation and topological ordering.
-type HierarchyGraph struct {
-	byChild map[string]AttachmentSpec
-}
-
-// NewHierarchyGraph builds and validates a HierarchyGraph from attachment specs.
-func NewHierarchyGraph(specs []AttachmentSpec) (*HierarchyGraph, error) {
-	g := &HierarchyGraph{
-		byChild: make(map[string]AttachmentSpec, len(specs)),
-	}
-	for i, s := range specs {
-		if err := validateSpec(s); err != nil {
-			return nil, fmt.Errorf("spec[%d] (%s -> %s): %w", i, s.ParentID, s.ChildID, err)
-		}
-		if s.Mode == AttachNone || s.ParentID == "" {
-			continue
-		}
-		if _, dup := g.byChild[s.ChildID]; dup {
-			return nil, fmt.Errorf("%w: duplicate attachment for child %q", ErrInvalidSpec, s.ChildID)
-		}
-		g.byChild[s.ChildID] = s
-	}
-	if err := g.Validate(); err != nil {
-		return nil, err
-	}
-	return g, nil
-}
-
-func validateSpec(s AttachmentSpec) error {
-	if strings.TrimSpace(s.ChildID) == "" {
-		return fmt.Errorf("%w: empty child_id", ErrInvalidSpec)
-	}
-	if !isFinite(s.U) || !isFinite(s.W) ||
-		!isFiniteVec3(s.OffsetCAD) || !isFiniteVec3(s.RotationDeg) {
-		return fmt.Errorf("%w: non-finite attachment parameter", ErrInvalidSpec)
-	}
-	switch s.Mode {
-	case "", AttachNone:
-		return nil
-	case AttachAbsolute, AttachRelative, AttachUV, AttachTip:
-	default:
-		return fmt.Errorf("%w: unknown attach mode %q", ErrInvalidSpec, s.Mode)
-	}
-	if strings.TrimSpace(s.ParentID) == "" && s.Mode != AttachAbsolute {
-		return fmt.Errorf("%w: mode %q requires parent_id", ErrInvalidSpec, s.Mode)
-	}
-	if s.Mode == AttachUV && (s.U < 0 || s.U > 1 || s.W < 0 || s.W > 1) {
-		return fmt.Errorf("%w: UV parameters must be in [0, 1] (got U=%g, W=%g)", ErrInvalidSpec, s.U, s.W)
-	}
-	if s.Mode == AttachTip && (s.W < 0 || s.W > 1) {
-		return fmt.Errorf("%w: tip W chord fraction must be in [0, 1] (got W=%g)", ErrInvalidSpec, s.W)
-	}
-	return nil
-}
-
-// Validate checks the graph for self-parenting and multi-node cycles using 3-color DFS.
-func (g *HierarchyGraph) Validate() error {
-	if g == nil {
-		return nil
-	}
-	const (
-		unvisited = 0
-		visiting  = 1
-		visited   = 2
-	)
-	state := make(map[string]int, len(g.byChild))
-	keys := make([]string, 0, len(g.byChild))
-	for k := range g.byChild {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	var path []string
-	var dfs func(node string) error
-	dfs = func(node string) error {
-		state[node] = visiting
-		path = append(path, node)
-		if spec, ok := g.byChild[node]; ok && spec.ParentID != "" {
-			parent := spec.ParentID
-			if parent == node {
-				return fmt.Errorf("%w: self-parenting on %q", ErrCycleDetected, node)
-			}
-			switch state[parent] {
-			case visiting:
-				return fmt.Errorf("%w: %s -> %s", ErrCycleDetected, strings.Join(path, " -> "), parent)
-			case unvisited:
-				if err := dfs(parent); err != nil {
-					return err
-				}
-			}
-		}
-		path = path[:len(path)-1]
-		state[node] = visited
-		return nil
-	}
-
-	for _, id := range keys {
-		if state[id] == unvisited {
-			if err := dfs(id); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// TopologicalOrder returns all provided componentIDs ordered so every parent
-// precedes its children, breaking ties lexicographically.
-func (g *HierarchyGraph) TopologicalOrder(componentIDs []string) ([]string, error) {
-	if err := g.Validate(); err != nil {
-		return nil, err
-	}
-	known := make(map[string]struct{}, len(componentIDs))
-	unique := make([]string, 0, len(componentIDs))
-	for _, id := range componentIDs {
-		if _, ok := known[id]; !ok {
-			known[id] = struct{}{}
-			unique = append(unique, id)
-		}
-	}
-	sort.Strings(unique)
-
-	children := make(map[string][]string, len(unique))
-	inDeg := make(map[string]int, len(unique))
-	for _, id := range unique {
-		inDeg[id] = 0
-	}
-	if g != nil {
-		for _, id := range unique {
-			spec, ok := g.byChild[id]
-			if !ok || spec.ParentID == "" || spec.Mode == AttachNone || spec.Mode == AttachAbsolute {
-				continue
-			}
-			if _, okParent := known[spec.ParentID]; !okParent {
-				return nil, fmt.Errorf("%w: parent %q of child %q", ErrMissingComponent, spec.ParentID, id)
-			}
-			children[spec.ParentID] = append(children[spec.ParentID], id)
-			inDeg[id]++
-		}
-	}
-	for p := range children {
-		sort.Strings(children[p])
-	}
-
-	ready := make([]string, 0, len(unique))
-	for _, id := range unique {
-		if inDeg[id] == 0 {
-			ready = append(ready, id)
-		}
-	}
-	order := make([]string, 0, len(unique))
-	for len(ready) > 0 {
-		cur := ready[0]
-		ready = ready[1:]
-		order = append(order, cur)
-		for _, ch := range children[cur] {
-			inDeg[ch]--
-			if inDeg[ch] == 0 {
-				ready = insertSorted(ready, ch)
-			}
-		}
-	}
-	if len(order) != len(unique) {
-		return nil, ErrCycleDetected
-	}
-	return order, nil
-}
-
-func insertSorted(slice []string, val string) []string {
-	idx := sort.SearchStrings(slice, val)
-	slice = append(slice, "")
-	copy(slice[idx+1:], slice[idx:])
-	slice[idx] = val
-	return slice
-}
 
 // ResolveModel evaluates deterministic parent-to-child transforms for all components
 // in m without mutating m.
@@ -304,14 +90,15 @@ func ApplyToModel(m *model.AircraftModel, attachments []AttachmentSpec) (*model.
 		ids = append(ids, n.ID)
 	}
 
-	for childID, spec := range g.byChild {
-		if _, ok := refs[childID]; !ok {
-			return nil, nil, fmt.Errorf("%w: child %q", ErrMissingComponent, childID)
+	for _, spec := range attachments {
+		if spec.Mode == AttachNone || spec.ParentID == "" {
+			continue
 		}
-		if spec.ParentID != "" {
-			if _, ok := refs[spec.ParentID]; !ok {
-				return nil, nil, fmt.Errorf("%w: parent %q", ErrMissingComponent, spec.ParentID)
-			}
+		if _, ok := refs[spec.ChildID]; !ok {
+			return nil, nil, fmt.Errorf("%w: child %q", ErrMissingComponent, spec.ChildID)
+		}
+		if _, ok := refs[spec.ParentID]; !ok {
+			return nil, nil, fmt.Errorf("%w: parent %q", ErrMissingComponent, spec.ParentID)
 		}
 	}
 
@@ -327,7 +114,7 @@ func ApplyToModel(m *model.AircraftModel, attachments []AttachmentSpec) (*model.
 
 	for _, id := range order {
 		ref := refs[id]
-		spec, hasAttach := g.byChild[id]
+		spec, hasAttach := g.Attachment(id)
 
 		var origOrigin, origRot math3d.Vec3
 		switch ref.kind {
