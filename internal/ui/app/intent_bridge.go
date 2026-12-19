@@ -519,7 +519,19 @@ func (b *IntentBridge) runIntentWorker(
 		b.cachedRunner = runner
 	}
 
-	b.cachedSandbox.reset(workModel, beforeModel, baseState)
+	aeroMach := 0.0
+	aeroAltM := 0.0
+	if b.ctrl != nil {
+		b.ctrl.mu.RLock()
+		aeroMach = b.ctrl.AeroMach
+		aeroAltM = b.ctrl.AeroAltM
+		b.ctrl.mu.RUnlock()
+	}
+	if beforeModel != nil && (len(beforeModel.Geometry.Wings) > 0 || len(beforeModel.MassItems) > 0 || len(beforeModel.Propulsion) > 0) {
+		realBase := evaluateIntentModelState(ctx, beforeModel, aeroMach, aeroAltM, 2.0, false)
+		baseState = realBase[:]
+	}
+	b.cachedSandbox.reset(workModel, beforeModel, baseState, aeroMach, aeroAltM)
 
 	opts := codemode.CallOptions{
 		GateChecker: func(_ context.Context, _ string) error {
@@ -540,6 +552,13 @@ func (b *IntentBridge) runIntentWorker(
 
 func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 {
 	st := make([]float64, intentStateDim)
+	if m == nil {
+		return st
+	}
+	hasGeom := len(m.Geometry.Wings) > 0 || len(m.Geometry.Fuselages) > 0
+	if !hasGeom && len(m.MassItems) == 0 && len(m.Propulsion) == 0 {
+		return st
+	}
 	c.mu.RLock()
 	la := c.LiveAero
 	lp := c.LiveProp
@@ -547,48 +566,38 @@ func (c *Controller) observeIntentStateVector(m *model.AircraftModel) []float64 
 	ls := c.LiveStruct
 	c.mu.RUnlock()
 
-	st[intentStateCLCruise] = intentFiniteOr(la.CruiseCL, 0.45)
-	cdTot := la.CD0Total + la.CruiseCDi
-	if cdTot <= 1e-4 {
-		cdTot = 0.025
+	st[intentStateCLCruise] = intentFiniteOr(la.CruiseCL, 0.0)
+	cdTot := intentFiniteOr(la.CD0Total+la.CruiseCDi, 0.0)
+	st[intentStateCDTotal] = cdTot
+	ld := intentFiniteOr(la.LDMax, 0.0)
+	if ld <= 0 && cdTot > 1e-6 {
+		ld = st[intentStateCLCruise] / cdTot
 	}
-	st[intentStateCDTotal] = intentFiniteOr(cdTot, 0.025)
-	ld := la.LDMax
-	if ld <= 0 && st[intentStateCDTotal] > 1e-4 {
-		ld = st[intentStateCLCruise] / st[intentStateCDTotal]
-	}
-	st[intentStateLDRatio] = intentFiniteOr(ld, 14.0)
-	st[intentStateStaticMarginPct] = intentFiniteOr(la.StaticMarginPct, 8.0)
-	st[intentStateFrontalRCS] = 0.0
-	st[intentStateEdgeScatter] = 0.0
-	st[intentStateTSFCDry] = intentFiniteOr(lp.TSFCgPerKNs/1000.0, 0.065)
+	st[intentStateLDRatio] = intentFiniteOr(ld, 0.0)
+	st[intentStateStaticMarginPct] = intentFiniteOr(la.StaticMarginPct, 0.0)
+	st[intentStateTSFCDry] = intentFiniteOr(lp.TSFCgPerKNs/1000.0, 0.0)
 
-	massKg := lm.MassKg
-	if massKg <= 1 {
-		massKg = 1200.0
+	massKg := intentFiniteOr(lm.MassKg, 0.0)
+	thrustN := intentFiniteOr(lp.NetThrustKN*1000.0, 0.0)
+	if thrustN <= 0 && len(m.Propulsion) > 0 {
+		for _, p := range m.Propulsion {
+			if p.MaxThrustN > 0 {
+				thrustN += p.MaxThrustN * float64(max(p.Count, 1))
+			}
+		}
 	}
-	thrustN := lp.NetThrustKN * 1000.0
-	if thrustN <= 0 && m != nil && len(m.Propulsion) > 0 {
-		thrustN = m.Propulsion[0].MaxThrustN * float64(max(m.Propulsion[0].Count, 1))
+	if massKg > 1e-6 && thrustN > 0 {
+		st[intentStateThrustToWeight] = intentFiniteOr(thrustN/(massKg*9.80665), 0.0)
 	}
-	st[intentStateThrustToWeight] = intentFiniteOr(thrustN/(massKg*9.80665), 0.35)
-
-	sf := 1.5
-	if m != nil && m.Structure.SafetyFactor > 0 {
-		sf = m.Structure.SafetyFactor
+	if m.Structure.SafetyFactor > 0 {
+		st[intentStateSparMarginSF] = intentFiniteOr(m.Structure.SafetyFactor, 0.0)
 	}
-	st[intentStateSparMarginSF] = intentFiniteOr(sf, 1.5)
-	flutterMargin := 28.0
-	if ls != nil && ls.Flutter.MarginPct > 0 {
-		flutterMargin = ls.Flutter.MarginPct
+	if ls != nil {
+		st[intentStateFlutterMargin] = clampFinite(ls.Flutter.MarginPct, 0.0, 100.0, 0.0)
 	}
-	st[intentStateFlutterMargin] = clampFinite(flutterMargin, 0.0, 100.0, 28.0)
-	mrcX := 0.0
-	if m != nil {
-		mrcX = m.Ref.MRCCAD.X
+	if la.XCG != 0 || lm.MassKg > 0 {
+		st[intentStateCGOffsetM] = intentFiniteOr(la.XCG-m.Ref.MRCCAD.X, 0.0)
 	}
-	st[intentStateCGOffsetM] = intentFiniteOr(la.XCG-mrcX, 0.0)
-	st[intentStateBayTempMarginC] = 22.0
 	return st
 }
 
@@ -605,270 +614,6 @@ func apertureIntentTelemetrySpec() aero.TelemetrySpec {
 			{Key: "bay_temp_margin_c", Label: "Bay Temp Margin", Unit: "C", StateIndex: intentStateBayTempMarginC, GoalIndex: -1, HigherBetter: true, SurrogateOut: -1},
 		},
 	}
-}
-
-type intentSandbox struct {
-	mu          sync.Mutex
-	model       *model.AircraftModel
-	beforeModel *model.AircraftModel
-	state       []float64
-	beforeState [intentStateDim]float64
-}
-
-type sandboxSnapshot struct {
-	model *model.AircraftModel
-	state [intentStateDim]float64
-}
-
-func newIntentSandbox(m *model.AircraftModel, baseState []float64) *intentSandbox {
-	st := make([]float64, intentStateDim)
-	copy(st, baseState)
-	sb := &intentSandbox{model: m, state: st}
-	copy(sb.beforeState[:], baseState)
-	return sb
-}
-
-func (s *intentSandbox) reset(work, before *model.AircraftModel, baseState []float64) {
-	s.mu.Lock()
-	s.model = work
-	s.beforeModel = before
-	if len(s.state) != intentStateDim {
-		s.state = make([]float64, intentStateDim)
-	}
-	copy(s.state, baseState)
-	copy(s.beforeState[:], baseState)
-	s.mu.Unlock()
-}
-
-func (s *intentSandbox) detachModel() *model.AircraftModel {
-	s.mu.Lock()
-	m := s.model
-	s.model = nil
-	s.beforeModel = nil
-	s.mu.Unlock()
-	return m
-}
-
-func (s *intentSandbox) observe(_ context.Context, _ *codemode.Registry, _ codemode.CallOptions) ([]float64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := make([]float64, len(s.state))
-	copy(out, s.state)
-	return out, nil
-}
-
-func (s *intentSandbox) Capture(_ context.Context) (any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.beforeModel != nil {
-		return sandboxSnapshot{model: s.beforeModel, state: s.beforeState}, nil
-	}
-	cp, err := s.model.Clone()
-	if err != nil {
-		return nil, err
-	}
-	var st [intentStateDim]float64
-	copy(st[:], s.state)
-	return sandboxSnapshot{model: cp, state: st}, nil
-}
-
-func (s *intentSandbox) Restore(_ context.Context, raw any) error {
-	snap, ok := raw.(sandboxSnapshot)
-	if !ok {
-		return errors.New("intent sandbox: invalid snapshot type")
-	}
-	cp, err := snap.model.Clone()
-	if err != nil {
-		return err
-	}
-	s.mu.Lock()
-	s.model = cp
-	if len(s.state) != intentStateDim {
-		s.state = make([]float64, intentStateDim)
-	}
-	copy(s.state, snap.state[:])
-	s.mu.Unlock()
-	return nil
-}
-
-func (s *intentSandbox) buildRegistry() (*codemode.Registry, error) {
-	reg := codemode.NewRegistry()
-
-	type emptyIn struct{}
-	type vlmIn struct {
-		Mach     float64 `json:"mach"`
-		AlphaDeg float64 `json:"alpha_deg"`
-	}
-	type wingPlanformIn struct {
-		AspectRatioDelta float64 `json:"aspect_ratio_delta"`
-		SweepDeltaDeg    float64 `json:"sweep_delta_deg"`
-		TaperDelta       float64 `json:"taper_delta"`
-	}
-	type tailStabIn struct {
-		CGShiftM        float64 `json:"cg_shift_m"`
-		TailVolumeDelta float64 `json:"tail_volume_delta"`
-	}
-	type propSizeIn struct {
-		BypassRatioDelta float64 `json:"bypass_ratio_delta"`
-		OPRDelta         float64 `json:"opr_delta"`
-		ThrottleTrim     float64 `json:"throttle_trim"`
-	}
-	type sparResizeIn struct {
-		SparCapDeltaMM  float64 `json:"spar_cap_delta_mm"`
-		RibPitchDeltaMM float64 `json:"rib_pitch_delta_mm"`
-	}
-	type bayRepackIn struct {
-		AvionicsShiftM      float64 `json:"avionics_shift_m"`
-		CoolingFlowDeltaPct float64 `json:"cooling_flow_delta_pct"`
-	}
-	type okOut struct {
-		OK bool `json:"ok"`
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "aircraft.inspect", Category: "aperture", Summary: "Inspect aircraft telemetry", ReadOnly: true,
-	}, func(_ context.Context, _ emptyIn) (okOut, error) {
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "aero.vlm_run", Category: "aperture", Summary: "Evaluate VLM aerodynamics", ReadOnly: true,
-	}, func(_ context.Context, in vlmIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		alpha := clampFinite(in.AlphaDeg, -6, 14, 2.0)
-		s.state[intentStateCLCruise] = clampFinite(0.18+0.095*alpha, 0.05, 1.8, s.state[intentStateCLCruise])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "wing.adjust_planform", Category: "aperture", Summary: "Adjust main wing planform", GateFeature: string(license.FeatureNeural),
-	}, func(_ context.Context, in wingPlanformIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		arDelta := clampFinite(in.AspectRatioDelta, -2.5, 2.5, 0)
-		sweepDelta := clampFinite(in.SweepDeltaDeg, -12, 12, 0)
-		taperDelta := clampFinite(in.TaperDelta, -0.25, 0.25, 0)
-
-		scaleSpan := 1.0 + 0.06*arDelta
-		for i := range s.model.Geometry.Wings {
-			w := &s.model.Geometry.Wings[i]
-			if w.Role != "main_wing" && i != 0 {
-				continue
-			}
-			for j := range w.Sections {
-				if j > 0 {
-					w.Sections[j].SpanY = clampFinite(w.Sections[j].SpanY*scaleSpan, 0.2, 60.0, w.Sections[j].SpanY)
-				}
-				w.Sections[j].SweepRad = clampFinite(w.Sections[j].SweepRad+sweepDelta*math.Pi/180.0, -0.5, 1.15, w.Sections[j].SweepRad)
-				if j == len(w.Sections)-1 && len(w.Sections) > 1 {
-					w.Sections[j].Chord = clampFinite(w.Sections[j].Chord*(1.0+taperDelta), 0.12, 20.0, w.Sections[j].Chord)
-				}
-			}
-			break
-		}
-		s.model.Ref.BRef = clampFinite(s.model.Ref.BRef*scaleSpan, 0.5, 120.0, s.model.Ref.BRef)
-		s.state[intentStateLDRatio] = clampFinite(s.state[intentStateLDRatio]+0.85*arDelta-0.06*math.Abs(sweepDelta), 4.0, 42.0, s.state[intentStateLDRatio])
-		s.state[intentStateCDTotal] = clampFinite(s.state[intentStateCLCruise]/math.Max(s.state[intentStateLDRatio], 1.0), 0.008, 0.35, s.state[intentStateCDTotal])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "tail.adjust_stability", Category: "aperture", Summary: "Adjust tail volume and CG stability margin", GateFeature: string(license.FeatureNeural),
-	}, func(_ context.Context, in tailStabIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		cgShift := clampFinite(in.CGShiftM, -0.6, 0.6, 0)
-		tvDelta := clampFinite(in.TailVolumeDelta, -0.25, 0.25, 0)
-		s.model.Ref.MRCCAD.X += cgShift
-		for i := range s.model.Geometry.Wings {
-			w := &s.model.Geometry.Wings[i]
-			if w.Role == "hstab" || w.Role == "vtail" {
-				for j := range w.Sections {
-					w.Sections[j].Chord = clampFinite(w.Sections[j].Chord*(1.0+0.35*tvDelta), 0.1, 10.0, w.Sections[j].Chord)
-				}
-			}
-		}
-		s.state[intentStateStaticMarginPct] = clampFinite(s.state[intentStateStaticMarginPct]+12.0*tvDelta-8.0*cgShift, -5.0, 35.0, s.state[intentStateStaticMarginPct])
-		s.state[intentStateCGOffsetM] = clampFinite(s.state[intentStateCGOffsetM]+cgShift, -2.0, 2.0, s.state[intentStateCGOffsetM])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "propulsion.size_engine", Category: "aperture", Summary: "Size propulsion cycle parameters", GateFeature: string(license.FeatureNeural),
-	}, func(_ context.Context, in propSizeIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		bprDelta := clampFinite(in.BypassRatioDelta, -1.5, 2.0, 0)
-		oprDelta := clampFinite(in.OPRDelta, -6.0, 8.0, 0)
-		thrTrim := clampFinite(in.ThrottleTrim, -0.2, 0.25, 0)
-		for i := range s.model.Propulsion {
-			p := &s.model.Propulsion[i]
-			p.BypassRatio = clampFinite(p.BypassRatio+bprDelta, 0.0, 14.0, p.BypassRatio)
-			p.OPR = clampFinite(p.OPR+oprDelta, 4.0, 60.0, p.OPR)
-			if p.MaxThrustN > 0 {
-				p.MaxThrustN = clampFinite(p.MaxThrustN*(1.0+thrTrim), 50.0, 2e6, p.MaxThrustN)
-			}
-		}
-		s.state[intentStateThrustToWeight] = clampFinite(s.state[intentStateThrustToWeight]*(1.0+thrTrim), 0.08, 2.5, s.state[intentStateThrustToWeight])
-		s.state[intentStateTSFCDry] = clampFinite(s.state[intentStateTSFCDry]*(1.0-0.03*bprDelta-0.004*oprDelta), 0.02, 0.25, s.state[intentStateTSFCDry])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "structures.resize_spar", Category: "aperture", Summary: "Resize wing spar cap and safety factor", GateFeature: string(license.FeatureNeural),
-	}, func(_ context.Context, in sparResizeIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		capDelta := clampFinite(in.SparCapDeltaMM, -2.0, 4.0, 0)
-		for i := range s.model.Geometry.Wings {
-			w := &s.model.Geometry.Wings[i]
-			if w.Role == "main_wing" || i == 0 {
-				cur := w.EffectiveSkinThicknessMM()
-				if cur <= 0 {
-					cur = 2.0
-				}
-				w.SetSkinThicknessMM(clampFinite(cur+0.25*capDelta, 0.6, 18.0, cur))
-				break
-			}
-		}
-		s.model.Structure.SafetyFactor = clampFinite(s.model.Structure.SafetyFactor+0.08*capDelta, 1.15, 3.0, 1.5)
-		s.state[intentStateSparMarginSF] = s.model.Structure.SafetyFactor
-		s.state[intentStateFlutterMargin] = clampFinite(s.state[intentStateFlutterMargin]+2.5*capDelta, 5.0, 80.0, s.state[intentStateFlutterMargin])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	if err := codemode.RegisterTyped(reg, codemode.ToolMeta{
-		Name: "bay.repack_cg", Category: "aperture", Summary: "Repack avionics bay CG and cooling margin", GateFeature: string(license.FeatureNeural),
-	}, func(_ context.Context, in bayRepackIn) (okOut, error) {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		shift := clampFinite(in.AvionicsShiftM, -0.5, 0.5, 0)
-		cool := clampFinite(in.CoolingFlowDeltaPct, -20.0, 35.0, 0)
-		for i := range s.model.MassItems {
-			s.model.MassItems[i].CGCAD.X += shift
-			break
-		}
-		s.state[intentStateCGOffsetM] = clampFinite(s.state[intentStateCGOffsetM]+shift, -2.0, 2.0, s.state[intentStateCGOffsetM])
-		s.state[intentStateBayTempMarginC] = clampFinite(s.state[intentStateBayTempMarginC]+0.35*cool, 2.0, 65.0, s.state[intentStateBayTempMarginC])
-		return okOut{OK: true}, nil
-	}); err != nil {
-		return nil, err
-	}
-
-	return reg, nil
 }
 
 func intentFiniteOr(v, fallback float64) float64 {

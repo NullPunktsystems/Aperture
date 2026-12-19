@@ -772,7 +772,7 @@ func (p *SafetyAcousticsPanel) buildGroundEffectRows(
 
 	rows = append(rows,
 		func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Height AGL", fmt.Sprintf("%.2f m", params.HeightAGLM), &p.slHeightAGL, params.HeightAGLM, 0.5, 40.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Height AGL", components.QuantityAltitude, 1, &p.slHeightAGL, params.HeightAGLM, 0.5, 40.0)
 			if ev.Changed || ev.DragEnd {
 				p.SetGroundEffectParams(ev.Value, params.AlphaDeg, params.Mach)
 			}

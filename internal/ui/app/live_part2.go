@@ -148,6 +148,10 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		}
 	}
 	if len(m.Geometry.Wings) == 0 {
+		st.AlphaDeg = nil
+		st.CL = nil
+		st.CDi = nil
+		st.CDTotal = nil
 		return st
 	}
 
@@ -169,6 +173,11 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		}
 	}
 	if evalM.Ref.SRef <= 1e-6 {
+		st.AlphaDeg = nil
+		st.CL = nil
+		st.CDi = nil
+		st.CDTotal = nil
+		st.SolverError = "VLM aero solve skipped: reference wing area SRef <= 0"
 		return st
 	}
 
@@ -183,6 +192,15 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 		AlphaRad:  4.0 * math.Pi / 180.0,
 	})
 	if err != nil || rep == nil {
+		st.AlphaDeg = nil
+		st.CL = nil
+		st.CDi = nil
+		st.CDTotal = nil
+		if err != nil {
+			st.SolverError = fmt.Sprintf("VLM aero solve failed: %v", err)
+		} else {
+			st.SolverError = "VLM aero solve returned empty report"
+		}
 		return st
 	}
 
@@ -260,14 +278,25 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 	}
 
 	vlmMach := math.Min(0.82, mach)
+	validAlpha := make([]float64, 0, len(alphas))
+	validCL := make([]float64, 0, len(alphas))
+	validCDi := make([]float64, 0, len(alphas))
+	validCDTotal := make([]float64, 0, len(alphas))
+	var failedAlphas []float64
+	var firstPolarErr error
 	for i, aDeg := range alphas {
 		if i == 2 {
-			st.CL[i] = st.CruiseCL
-			st.CDi[i] = st.CruiseCDi
-			st.CDTotal[i] = cd0 + cdw + st.CruiseCDi
+			validAlpha = append(validAlpha, aDeg)
+			validCL = append(validCL, st.CruiseCL)
+			validCDi = append(validCDi, st.CruiseCDi)
+			validCDTotal = append(validCDTotal, cd0+cdw+st.CruiseCDi)
 			continue
 		}
 		if rep.VLMMesh == nil {
+			failedAlphas = append(failedAlphas, aDeg)
+			if firstPolarErr == nil {
+				firstPolarErr = fmt.Errorf("VLM mesh unavailable")
+			}
 			continue
 		}
 		aCfg := l2.Config{
@@ -285,16 +314,33 @@ func computeLiveAero(ctx context.Context, m *model.AircraftModel, mach, altM flo
 			sol, err = l2.Solve(ctx, rep.VLMMesh, aCfg)
 		}
 		if err != nil || sol == nil {
+			failedAlphas = append(failedAlphas, aDeg)
+			if firstPolarErr == nil {
+				if err != nil {
+					firstPolarErr = err
+				} else {
+					firstPolarErr = fmt.Errorf("empty VLM solution")
+				}
+			}
 			continue
 		}
 		cl := finiteOrZero(sol.CL)
 		cdi := finiteOrZero(sol.CDiTrefftz)
-		st.CL[i] = cl
-		st.CDi[i] = cdi
-		st.CDTotal[i] = cd0 + cdw + cdi
+		validAlpha = append(validAlpha, aDeg)
+		validCL = append(validCL, cl)
+		validCDi = append(validCDi, cdi)
+		validCDTotal = append(validCDTotal, cd0+cdw+cdi)
 		if i == 1 {
 			st.Cm0 = finiteOrZero(sol.Cm)
 		}
+	}
+	st.AlphaDeg = validAlpha
+	st.CL = validCL
+	st.CDi = validCDi
+	st.CDTotal = validCDTotal
+	if len(failedAlphas) > 0 {
+		st.FailedAlphas = failedAlphas
+		st.SolverWarning = fmt.Sprintf("VLM polar omitted %d/%d failed alpha point(s): %v", len(failedAlphas), len(alphas), firstPolarErr)
 	}
 
 	if rep.VLMMesh != nil {
@@ -715,13 +761,19 @@ func computeLiveProp(m *model.AircraftModel, refID string, hw *hardware.Hardware
 	}
 }
 
-func computeLiveStructures(ctx context.Context, m *model.AircraftModel, adb *db.AeroDB) *structbridge.AircraftStructuresReport {
+func computeLiveStructures(ctx context.Context, m *model.AircraftModel, adb *db.AeroDB, adbErr error) (*structbridge.AircraftStructuresReport, string) {
+	if m == nil || len(m.Geometry.Wings) == 0 || geombridge.IsRocketModel(m) {
+		return nil, ""
+	}
 	if adb == nil {
-		return nil
+		if adbErr != nil {
+			return nil, fmt.Sprintf("Structures solver skipped: AeroDB build failed: %v", adbErr)
+		}
+		return nil, "Structures solver skipped: AeroDB unavailable"
 	}
 	rep, err := structbridge.SizeAircraftStructures(ctx, m, adb, structbridge.SizingOptions{AutoSizeMoS: true})
 	if err != nil {
-		return nil
+		return nil, fmt.Sprintf("Structures sizing failed: %v", err)
 	}
-	return rep
+	return rep, ""
 }

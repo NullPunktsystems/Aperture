@@ -95,7 +95,7 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 	b := float64(spec.NumBlades)
 	rTip := spec.RadiusM
 	rHub := math.Max(spec.HubRadius, 0.05*rTip)
-	vEff := math.Max(v0, 0.2)
+	vAxial := math.Max(v0, 0.0)
 	const invPi2 = 2.0 / math.Pi
 
 	dtDr := make([]float64, n)
@@ -113,7 +113,7 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 		sigma := b * st.ChordM / (2.0 * math.Pi * r)
 		tipCoef := (0.5 * b) * (rTip - r) / r
 		hubCoef := (0.5 * b) * (r - rHub) / rHub
-		lambdaR := vEff / (omega * r)
+		lambdaR := vAxial / (omega * r)
 
 		// Eval airfoil Cl, Cd with smooth post-stall Viterna blend.
 		aero2D := func(alpha float64) (cl, cd float64) {
@@ -133,12 +133,12 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			return cl, cd
 		}
 
-		// Ning's (2014) residual R(phi) = sin(phi)/(1+a) - (vEff/(omega*r))*cos(phi)/(1-a') = 0
-		// For propellers (momentum-adding): a > 0, a' > 0 ->
-		// k  = sigma * cn / (4 * F * sin^2(phi)), a  = k / (1 - k)
-		// kp = sigma * ct / (4 * F * sin(phi)*cos(phi)), a' = kp / (1 + kp)
-		resFn := func(phi float64) (res, a, ap, cn, ct float64) {
-			sPhi, cPhi := math.Sincos(phi)
+		// Ning's (2014) propeller momentum-BEMT residual multiplied by 4*F*sin(phi) > 0:
+		//   R(phi) = 4*F*sin(phi)*(sin(phi) - lambdaR*cos(phi)) - sigma*(cn + lambdaR*ct) = 0
+		// Works uniformly from static hover (v0 = 0 => 4*F*sin^2(phi) = sigma*cn) through
+		// forward flight (v0 > 0) with zero division by v0 and no artificial vAx clamp.
+		resFn := func(phi float64) (res, F, sPhi, cPhi, cn, ct float64) {
+			sPhi, cPhi = math.Sincos(phi)
 			if sPhi < 1e-6 {
 				sPhi = 1e-6
 			}
@@ -147,7 +147,7 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			}
 			fTip := tipCoef / sPhi
 			fHub := hubCoef / sPhi
-			F := invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
+			F = invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fTip, 40.0)))) *
 				invPi2 * math.Acos(math.Min(1.0, math.Exp(-math.Min(fHub, 40.0))))
 			if F < 1e-4 {
 				F = 1e-4
@@ -157,43 +157,64 @@ func SolveBEMT(spec BEMTPropSpec, v0, rho, omega, deltaBetaRad float64) BEMTResu
 			// Propeller thrust coefficient normal to disk (cn) and torque coefficient tangential (ct).
 			cn = cl*cPhi - cd*sPhi
 			ct = cl*sPhi + cd*cPhi
-
-			k := sigma * cn / (4.0 * F * sPhi * sPhi)
-			if k > 0.7 {
-				k = 0.7
-			} else if k < -0.5 {
-				k = -0.5
-			}
-			a = k / (1.0 - k)
-
-			kp := sigma * ct / (4.0 * F * sPhi * cPhi)
-			if kp > 0.7 {
-				kp = 0.7
-			} else if kp < -0.5 {
-				kp = -0.5
-			}
-			ap = kp / (1.0 + kp)
-
-			res = sPhi/(1.0+a) - lambdaR*cPhi/(1.0-ap)
-			return res, a, ap, cn, ct
+			res = 4.0*F*sPhi*(sPhi-lambdaR*cPhi) - sigma*(cn+lambdaR*ct)
+			return res, F, sPhi, cPhi, cn, ct
 		}
 
 		// Bracket and bisect phi in (1e-4, pi/2 - 1e-4).
-		lo, hi := 1e-3, 0.5*math.Pi-1e-3
-		rLo, _, _, _, _ := resFn(lo)
-		for iter := 0; iter < 40; iter++ {
-			mid := 0.5 * (lo + hi)
-			rMid, _, _, _, _ := resFn(mid)
-			if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
-				lo, rLo = mid, rMid
-			} else {
-				hi = mid
+		const phiMin = 1e-4
+		const phiMax = 0.5*math.Pi - 1e-4
+		lo, hi := phiMin, phiMax
+		rLo, _, _, _, _, _ := resFn(lo)
+		rHi, _, _, _, _, _ := resFn(hi)
+		hasBracket := (rLo <= 0 && rHi >= 0) || (rLo >= 0 && rHi <= 0)
+		if !hasBracket {
+			const scanN = 24
+			prevPhi := phiMin
+			prevR := rLo
+			bestPhi := math.Max(phiMin, math.Min(phiMax, math.Atan(lambdaR)))
+			bestAbs := math.Inf(1)
+			for s := 1; s <= scanN; s++ {
+				curPhi := phiMin + (phiMax-phiMin)*float64(s)/float64(scanN)
+				curR, _, _, _, _, _ := resFn(curPhi)
+				if math.Abs(curR) < bestAbs {
+					bestAbs = math.Abs(curR)
+					bestPhi = curPhi
+				}
+				if (prevR <= 0 && curR >= 0) || (prevR >= 0 && curR <= 0) {
+					lo, rLo = prevPhi, prevR
+					hi = curPhi
+					hasBracket = true
+					break
+				}
+				prevPhi, prevR = curPhi, curR
+			}
+			if !hasBracket {
+				lo, hi = bestPhi, bestPhi
+			}
+		}
+		if hasBracket {
+			for iter := 0; iter < 48; iter++ {
+				mid := 0.5 * (lo + hi)
+				rMid, _, _, _, _, _ := resFn(mid)
+				if (rLo <= 0 && rMid <= 0) || (rLo >= 0 && rMid >= 0) {
+					lo, rLo = mid, rMid
+				} else {
+					hi = mid
+				}
 			}
 		}
 		phi := 0.5 * (lo + hi)
-		_, a, ap, cn, ct := resFn(phi)
-		vAx := vEff * (1.0 + a)
+		_, F, sPhi, cPhi, cn, ct := resFn(phi)
+		kp := sigma * ct / (4.0 * F * sPhi * cPhi)
+		if kp > 5.0 {
+			kp = 5.0
+		} else if kp < -0.5 {
+			kp = -0.5
+		}
+		ap := kp / (1.0 + kp)
 		vTan := omega * r * (1.0 - ap)
+		vAx := vTan * (sPhi / cPhi)
 		wSq := vAx*vAx + vTan*vTan
 		dtDr[i] = 0.5 * rho * wSq * b * st.ChordM * cn
 		dqDr[i] = 0.5 * rho * wSq * b * st.ChordM * ct * r

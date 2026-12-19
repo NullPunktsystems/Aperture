@@ -5,17 +5,29 @@
 package export
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
 	"regexp"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	flightfcs "github.com/NullPunktsystems/Aperture/pkg/flight/fcs"
 	"github.com/NullPunktsystems/Aperture/pkg/mass"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+)
+
+// ControlTopology identifies the airframe control-surface mixing layout.
+type ControlTopology string
+
+const (
+	TopologyConventional ControlTopology = "conventional"
+	TopologyFlyingWing   ControlTopology = "flying_wing"
+	TopologyVTail        ControlTopology = "v_tail"
+	TopologyCanard       ControlTopology = "canard"
 )
 
 var (
@@ -134,8 +146,9 @@ type ExportInput struct {
 	SRefM2       float64                    `json:"s_ref_m2"`
 	BRefM        float64                    `json:"b_ref_m"`
 	CRefM        float64                    `json:"c_ref_m"`
-	Aero         AeroDerivatives            `json:"aero"`
-	Propulsion   PropulsionExportSpec       `json:"propulsion"`
+	Aero         AeroDerivatives           `json:"aero"`
+	Topology     ControlTopology           `json:"topology,omitempty"`
+	Propulsion   PropulsionExportSpec      `json:"propulsion"`
 	GearContacts []GearContactPoint         `json:"gear_contacts"`
 	Mixer        flightfcs.MixerConfig      `json:"mixer"`
 	Phases       []flightfcs.PhaseSchedule  `json:"phases"`
@@ -295,7 +308,8 @@ func BuildExportInputFromModel(
 	}
 
 	ar := (bRef * bRef) / math.Max(sRef, 0.1)
-	aero := DefaultAeroDerivatives(ar)
+	topology := DetectControlTopology(m)
+	aero := ComputeAeroDerivativesFromModel(context.Background(), m, ar, 0.15, 0.0)
 
 	propSpec := PropulsionExportSpec{
 		Type:           "piston_prop",
@@ -426,11 +440,188 @@ func BuildExportInputFromModel(
 		BRefM:        bRef,
 		CRefM:        cRef,
 		Aero:         aero,
+		Topology:     topology,
 		Propulsion:   propSpec,
 		GearContacts: gear,
 		Mixer:        mixCfg,
 		Phases:       phaseList,
 	}, nil
+}
+
+// DetectControlTopology inspects the aircraft's lifting surfaces and control
+// slots to classify conventional, flying-wing elevon, V-tail ruddervator, or
+// canard control mixing topologies.
+func DetectControlTopology(m *model.AircraftModel) ControlTopology {
+	if m == nil || len(m.Geometry.Wings) == 0 {
+		return TopologyConventional
+	}
+	hasHStab := false
+	hasVStab := false
+	hasCanard := false
+	hasElevon := false
+	hasVTail := false
+	for _, w := range m.Geometry.Wings {
+		role := strings.ToLower(strings.TrimSpace(w.Role))
+		switch role {
+		case "h_tail", "htail", "hstab", "horizontal_tail":
+			hasHStab = true
+		case "v_tail", "vtail":
+			hasVTail = true
+		case "v_stab", "vstab", "vertical_tail", "fin":
+			hasVStab = true
+		case "canard":
+			hasCanard = true
+		}
+		if (role == "h_tail" || role == "htail" || role == "hstab") && len(w.Sections) > 0 {
+			for _, sec := range w.Sections {
+				dihDeg := math.Abs(sec.Dihedral) * 180.0 / math.Pi
+				if dihDeg >= 20.0 && dihDeg <= 65.0 {
+					hasVTail = true
+				}
+			}
+		}
+	}
+	for _, cs := range m.Geometry.Controls {
+		switch cs.Slot {
+		case model.SlotCanard:
+			hasCanard = true
+		case model.SlotLeftElevon, model.SlotRightElevon:
+			hasElevon = true
+		}
+		if strings.EqualFold(cs.Type, "elevon") {
+			hasElevon = true
+		}
+	}
+	switch {
+	case hasVTail:
+		return TopologyVTail
+	case hasCanard:
+		return TopologyCanard
+	case hasElevon || (!hasHStab && !hasVStab && len(m.Geometry.Wings) == 1):
+		return TopologyFlyingWing
+	default:
+		return TopologyConventional
+	}
+}
+
+// ComputeAeroDerivativesFromModel evaluates the aircraft's real 3D VLM + L0
+// stability and control derivatives via pkg/aero/geombridge, falling back to
+// DefaultAeroDerivatives(ar) only for individual uncomputed/zero terms or if
+// the model carries no lifting geometry.
+func ComputeAeroDerivativesFromModel(ctx context.Context, m *model.AircraftModel, ar, mach, altM float64) AeroDerivatives {
+	base := DefaultAeroDerivatives(ar)
+	if m == nil || len(m.Geometry.Wings) == 0 {
+		return base
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !isFinite(mach) || mach <= 0 {
+		mach = 0.15
+	}
+	if !isFinite(altM) || altM < 0 {
+		altM = 0
+	}
+	rep, err := geombridge.EvaluateAircraftAero(ctx, m, geombridge.FlowCondition{
+		Mach:      mach,
+		AltitudeM: altM,
+		AlphaRad:  0.0,
+	})
+	if err != nil || rep == nil || rep.L2 == nil {
+		return base
+	}
+	out := base
+	if isFinite(rep.CL) {
+		out.CL0 = rep.CL
+	}
+	if isFinite(rep.CD0) && rep.CD0 > 1e-4 {
+		out.CD0 = rep.CD0
+	}
+	if isFinite(rep.OswaldE) && rep.OswaldE > 0.1 && rep.OswaldE <= 1.0 && ar > 0.5 {
+		out.KInduced = 1.0 / (math.Pi * ar * rep.OswaldE)
+	}
+	if isFinite(rep.Cm) {
+		out.Cm0 = rep.Cm
+	}
+	d := rep.L2.Derivs
+	if isFinite(d.CLAlpha) && math.Abs(d.CLAlpha) > 0.2 {
+		out.CLa = d.CLAlpha
+	}
+	if isFinite(d.CmAlpha) && math.Abs(d.CmAlpha) > 1e-4 {
+		out.Cma = d.CmAlpha
+	}
+	if isFinite(d.CYBeta) && math.Abs(d.CYBeta) > 1e-4 {
+		out.CYb = d.CYBeta
+	}
+	if isFinite(d.ClBeta) && math.Abs(d.ClBeta) > 1e-4 {
+		out.Clb = d.ClBeta
+	}
+	if isFinite(d.CnBeta) && math.Abs(d.CnBeta) > 1e-4 {
+		out.Cnb = d.CnBeta
+	}
+	if isFinite(d.CLq) && math.Abs(d.CLq) > 1e-4 {
+		out.CLq = d.CLq
+	}
+	if isFinite(d.Cmq) && math.Abs(d.Cmq) > 1e-4 {
+		out.Cmq = d.Cmq
+	}
+	if isFinite(d.Clp) && math.Abs(d.Clp) > 1e-4 {
+		out.Clp = d.Clp
+	}
+	if isFinite(d.Cnp) && math.Abs(d.Cnp) > 1e-4 {
+		out.Cnp = d.Cnp
+	}
+	if isFinite(d.Clr) && math.Abs(d.Clr) > 1e-4 {
+		out.Clr = d.Clr
+	}
+	if isFinite(d.Cnr) && math.Abs(d.Cnr) > 1e-4 {
+		out.Cnr = d.Cnr
+	}
+	// Control derivatives: prefer explicit elevator/aileron/rudder/flap slots,
+	// with elevon/canard fallback when those topologies are present.
+	pitchSlot := model.SlotElevator
+	if math.Abs(d.CmDelta[pitchSlot]) < 1e-4 {
+		if math.Abs(d.CmDelta[model.SlotCanard]) >= 1e-4 {
+			pitchSlot = model.SlotCanard
+		} else if math.Abs(d.CmDelta[model.SlotLeftElevon]+d.CmDelta[model.SlotRightElevon]) >= 1e-4 {
+			if isFinite(d.CLDelta[model.SlotLeftElevon] + d.CLDelta[model.SlotRightElevon]) {
+				out.CLde = d.CLDelta[model.SlotLeftElevon] + d.CLDelta[model.SlotRightElevon]
+			}
+			if isFinite(d.CmDelta[model.SlotLeftElevon] + d.CmDelta[model.SlotRightElevon]) {
+				out.Cmde = d.CmDelta[model.SlotLeftElevon] + d.CmDelta[model.SlotRightElevon]
+			}
+		}
+	}
+	if isFinite(d.CLDelta[pitchSlot]) && math.Abs(d.CLDelta[pitchSlot]) > 1e-4 {
+		out.CLde = d.CLDelta[pitchSlot]
+	}
+	if isFinite(d.CmDelta[pitchSlot]) && math.Abs(d.CmDelta[pitchSlot]) > 1e-4 {
+		out.Cmde = d.CmDelta[pitchSlot]
+	}
+	if isFinite(d.ClDelta[model.SlotAileron]) && math.Abs(d.ClDelta[model.SlotAileron]) > 1e-4 {
+		out.Clda = d.ClDelta[model.SlotAileron]
+		if isFinite(d.CnDelta[model.SlotAileron]) {
+			out.Cnda = d.CnDelta[model.SlotAileron]
+		}
+	} else if elRoll := d.ClDelta[model.SlotLeftElevon] - d.ClDelta[model.SlotRightElevon]; isFinite(elRoll) && math.Abs(elRoll) > 1e-4 {
+		out.Clda = elRoll
+	}
+	if isFinite(d.CnDelta[model.SlotRudder]) && math.Abs(d.CnDelta[model.SlotRudder]) > 1e-4 {
+		out.Cndr = d.CnDelta[model.SlotRudder]
+		if isFinite(d.CYDelta[model.SlotRudder]) {
+			out.CYdr = d.CYDelta[model.SlotRudder]
+		}
+		if isFinite(d.ClDelta[model.SlotRudder]) {
+			out.Cldr = d.ClDelta[model.SlotRudder]
+		}
+	}
+	if isFinite(d.CLDelta[model.SlotFlap]) && math.Abs(d.CLDelta[model.SlotFlap]) > 1e-4 {
+		out.CLdf = d.CLDelta[model.SlotFlap]
+		if isFinite(d.CmDelta[model.SlotFlap]) {
+			out.Cmdf = d.CmDelta[model.SlotFlap]
+		}
+	}
+	return out
 }
 
 func phaseSpeeds(phases []flightfcs.PhaseSchedule) (vMin, vTrim, vMax, takeoffFlapDeg, landFlapDeg, cruiseElevTrimDeg float64) {

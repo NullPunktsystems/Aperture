@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -382,4 +383,58 @@ func (p *AeroPolarPanel) MergePolarSeries(chartKind int) []plot.SeriesData {
 		}
 	}
 	return p.overlay.mergeSeries(chartKind, live)
+}
+
+// layoutSolverDiagnosticBanner renders a hairline Industrial CAD solver error or
+// warning strip using theme tokens (StatusCritical for ERROR/FAULT, StatusCaution for WARN).
+func layoutSolverDiagnosticBanner(gtx layout.Context, th *theme.Theme, isError bool, badge, msg string) layout.Dimensions {
+	if strings.TrimSpace(msg) == "" {
+		return layout.Dimensions{}
+	}
+	accent := th.Pal.StatusCaution
+	if isError {
+		accent = th.Pal.StatusCritical
+	}
+	if badge == "" {
+		if isError {
+			badge = "FAULT"
+		} else {
+			badge = "WARN"
+		}
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			sz := gtx.Constraints.Min
+			if sz.X <= 0 || sz.Y <= 0 {
+				return layout.Dimensions{Size: sz}
+			}
+			paint.FillShape(gtx.Ops, th.Pal.BgElevated, clip.Rect{Max: sz}.Op())
+			barW := max(2, gtx.Dp(unit.Dp(2)))
+			paint.FillShape(gtx.Ops, accent, clip.Rect{Max: image.Pt(barW, sz.Y)}.Op())
+			paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Min: image.Pt(0, sz.Y-1), Max: sz}.Op())
+			return layout.Dimensions{Size: sz}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = 0
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						lbl := components.Label(th, badge)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Font.Weight = font.SemiBold
+						lbl.Color = accent
+						lbl.MaxLines = 1
+						return lbl.Layout(gtx, th)
+					}),
+					layout.Rigid(layout.Spacer{Width: unit.Dp(8)}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						lbl := components.Label(th, msg)
+						lbl.TextSize = unit.Sp(12)
+						lbl.Color = th.Pal.TextPrimary
+						return lbl.Layout(gtx, th)
+					}),
+				)
+			})
+		},
+	)
 }

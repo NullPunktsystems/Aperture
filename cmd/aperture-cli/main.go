@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -20,6 +21,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp/livebackend"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/refdata"
 	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/colab"
@@ -68,6 +70,33 @@ func dispatchCLI(ctx context.Context, cliArgs []string, stdout, stderr io.Writer
 	return dispatchCLIWithVerifyOptions(ctx, cliArgs, nil, stdout, stderr)
 }
 
+func isFreeEvalSTEPOrDXFExport(args []string) bool {
+	fs := flag.NewFlagSet("export-eval-check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	proj := fs.String("project", "", "")
+	ref := fs.String("ref", "", "")
+	format := fs.String("format", "step_ap242", "")
+	_ = fs.String("out", "export.out", "")
+	if err := fs.Parse(args); err != nil {
+		return false
+	}
+	if strings.TrimSpace(*proj) != "" {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(*ref), "c172") {
+		return false
+	}
+	fmtNorm := strings.ToLower(strings.TrimSpace(*format))
+	if fmtNorm != "step_ap242" && fmtNorm != "dxf" {
+		return false
+	}
+	m, err := refdata.Ref1C172()
+	if err != nil {
+		return false
+	}
+	return evalgate.CheckSTEPOrDXFExport(m) == nil
+}
+
 func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *license.VerifyOptions, stdout, stderr io.Writer) int {
 	sub := cliArgs[0]
 	args := cliArgs[1:]
@@ -78,18 +107,22 @@ func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *l
 
 	if isBatchCLISubcommand(sub) {
 		if err := evalgate.CheckFeature(evalgate.FeatureBatchCLI); err != nil {
-			reqScope, supportsCIToken := requiredCIScopeForSubcommand(sub)
-			tok := ""
-			if supportsCIToken {
-				tok = peekServiceTokenFromArgsOrEnv(args)
-			}
-			if !supportsCIToken || tok == "" {
-				fmt.Fprintln(stderr, evalgate.FormatCLILockedError(sub, err))
-				return 1
-			}
-			if _, tokErr := ValidateCIServiceToken(tok, reqScope, tokenPubs, nowFn()); tokErr != nil {
-				fmt.Fprintf(stderr, "aperture-cli %s: service token rejected: %v\n", sub, tokErr)
-				return 3
+			if sub == "export" && isFreeEvalSTEPOrDXFExport(args) {
+				// Free Evaluation Mode explicitly permits unmodified Ref-1 C172 STEP/DXF export.
+			} else {
+				reqScope, supportsCIToken := requiredCIScopeForSubcommand(sub)
+				tok := ""
+				if supportsCIToken {
+					tok = peekServiceTokenFromArgsOrEnv(args)
+				}
+				if !supportsCIToken || tok == "" {
+					fmt.Fprintln(stderr, evalgate.FormatCLILockedError(sub, err))
+					return 1
+				}
+				if _, tokErr := ValidateCIServiceToken(tok, reqScope, tokenPubs, nowFn()); tokErr != nil {
+					fmt.Fprintf(stderr, "aperture-cli %s: service token rejected: %v\n", sub, tokErr)
+					return 3
+				}
 			}
 		} else {
 			unlockedByLicense = true
@@ -351,6 +384,11 @@ func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *l
 		proj := fs.String("project", "", "Path to .aperture project directory")
 		ref := fs.String("ref", "c172", "Reference aircraft if --project omitted")
 		alg := fs.String("alg", "ego_kriging", "Algorithm (nelder_mead|powell|de|jade|nsga2|ego_kriging)")
+		varPath := fs.String("var", "wings[main].aspect_ratio", "Design variable parameter path")
+		varMin := fs.Float64("min", 6.0, "Design variable lower bound")
+		varMax := fs.Float64("max", 11.0, "Design variable upper bound")
+		metric := fs.String("metric", "aero.ld_cruise", "Objective metric name")
+		dir := fs.String("dir", "maximize", "Objective direction (maximize|minimize)")
 		evals := fs.Int("evals", 25, "Max evaluations")
 		seed := fs.Int("seed", 1337, "Deterministic RNG seed")
 		if err := fs.Parse(args); err != nil {
@@ -358,8 +396,8 @@ func dispatchCLIWithVerifyOptions(ctx context.Context, cliArgs []string, opts *l
 		}
 		return execAndPrint(ctx, *proj, *ref, "optimize_run", map[string]any{
 			"algorithm":       *alg,
-			"variables":       []map[string]any{{"path": "wings[main].aspect_ratio", "min": 6.0, "max": 11.0}},
-			"objectives":      []map[string]any{{"metric": "aero.ld_cruise", "direction": "maximize"}},
+			"variables":       []map[string]any{{"path": *varPath, "min": *varMin, "max": *varMax}},
+			"objectives":      []map[string]any{{"metric": *metric, "direction": *dir}},
 			"max_evaluations": float64(*evals),
 			"execution":       map[string]any{"seed": float64(*seed)},
 		}, stdout, stderr)

@@ -313,8 +313,7 @@ func (s *Server) handleOptimizeRun(ctx context.Context, cur *model.AircraftModel
 		return res
 	}
 
-	// Use built-in Ref-1 Wing Opt Smoke fixture evaluator when running standalone in Wave 1.
-	prob, _, err := mdao.Ref1WingOptSmoke(seed)
+	prob, err := buildActiveAircraftMDAOProblem(cur, args, "aero.ld_cruise")
 	if err != nil {
 		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
 	}
@@ -415,15 +414,39 @@ func (s *Server) handleSensitivityAnalyze(ctx context.Context, cur *model.Aircra
 		res, _ := TextResult(cached.Payload)
 		return res
 	}
-	prob, _, err := mdao.Ref1WingOptSmoke(seed)
+	metrics := toStringSlice(args["metrics"])
+	targetMetric := "aero.ld_cruise"
+	if len(metrics) > 0 {
+		targetMetric = metrics[0]
+	}
+	prob, err := buildActiveAircraftMDAOProblem(cur, args, targetMetric)
 	if err != nil {
 		return ErrorResult(&DomainError{Code: ErrInvalidParameter, Message: err.Error()})
 	}
+	sobolN := 16
+	if sn, ok := extractFiniteFloat(args["sobol_base_n"]); ok && sn >= 4 {
+		if sn > 256 {
+			sn = 256
+		}
+		sobolN = int(sn)
+	}
+	stepRel := 1e-3
+	if sr, ok := extractFiniteFloat(args["step_rel"]); ok && sr > 1e-6 && sr < 0.25 {
+		stepRel = sr
+	}
+	u0 := make([]float64, prob.Space.Dim())
+	for i, v := range prob.Space.Variables {
+		if v.Max > v.Min {
+			u0[i] = (v.Nominal - v.Min) / (v.Max - v.Min)
+		} else {
+			u0[i] = 0.5
+		}
+	}
 	var entries []mdao.SensitivityEntry
 	if method == "sobol_global" {
-		entries, err = mdao.SobolSensitivity(ctx, prob, 32, "aero.ld_cruise")
+		entries, err = mdao.SobolSensitivity(ctx, prob, sobolN, targetMetric)
 	} else {
-		entries, err = mdao.LocalSensitivity(ctx, prob, []float64{0.5, 0.5}, "aero.ld_cruise", 1e-3)
+		entries, err = mdao.LocalSensitivity(ctx, prob, u0, targetMetric, stepRel)
 	}
 	if err != nil {
 		return ErrorResult(&DomainError{Code: ErrSolverNonConv, Message: err.Error()})

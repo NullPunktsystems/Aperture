@@ -80,8 +80,13 @@ type LiveAeroState struct {
 	PanelDCp        []float64
 	PanelSpanN      int
 	PanelChordN     int
-	FieldMesh       *aero.AeroFieldMesh
-	ElapsedMs       float64
+	FieldMesh         *aero.AeroFieldMesh
+	ElapsedMs         float64
+	SolverError       string
+	SolverWarning     string
+	FailedAlphas      []float64
+	StructSolverError string
+	Diagnostics       []SolverDiagnostic
 }
 
 // LivePropState holds live pkg/prop cycle evaluation results for Mode 3.
@@ -648,6 +653,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		aeroRes         LiveAeroState
 		propRes         LivePropState
 		structRep       *structbridge.AircraftStructuresReport
+		structErr       string
 		flightRes       LiveFlightState
 		initTelem       TelemetryFrame
 		bpRes           LiveBlueprintState
@@ -667,12 +673,12 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 	}()
 	go func() {
 		defer wgB.Done()
-		adb, _ := flightbridge.BuildAeroDBForModel(effM)
+		adb, adbErr := flightbridge.BuildAeroDBForModel(effM)
 		var wgSF sync.WaitGroup
 		wgSF.Add(2)
 		go func() {
 			defer wgSF.Done()
-			structRep = computeLiveStructures(ctx, effM, adb)
+			structRep, structErr = computeLiveStructures(ctx, effM, adb, adbErr)
 		}()
 		go func() {
 			defer wgSF.Done()
@@ -693,6 +699,13 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		obsRes = c.computeObservablesSnapshot(ctx, effM, refID, hwDeltas.DeltaRCSdB)
 	}()
 	wgB.Wait()
+
+	solverDiags := collectSolverDiagnostics(effM, aeroRes, structErr)
+	aeroRes.StructSolverError = structErr
+	aeroRes.Diagnostics = solverDiags
+	if len(solverDiags) > 0 {
+		dfmFindings = append(dfmFindings, solverDiagnosticsToDFMFindings(solverDiags)...)
+	}
 
 	var vnRes structures.VnEnvelope
 	if structRep != nil && len(structRep.Vn.ManeuverPos) > 0 {

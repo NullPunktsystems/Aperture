@@ -113,8 +113,8 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	perfProps := [][2]string{
 		{"Ref Area (SRef)", fmt.Sprintf("%.3f m2", a.SRefM2)},
 		{"Reynolds (Re)", fmt.Sprintf("%.2e", a.Reynolds)},
-		{"CG X (X_CG)", fmt.Sprintf("%.3f m", a.XCG)},
-		{"Neutral Point (X_NP)", fmt.Sprintf("%.3f m", a.XNP)},
+		{"CG X (X_CG)", components.FormatUnitValue(th.Units, components.QuantityLength, a.XCG, 3)},
+		{"Neutral Point (X_NP)", components.FormatUnitValue(th.Units, components.QuantityLength, a.XNP, 3)},
 		{"Static Margin", fmt.Sprintf("%.1f%% MAC", a.StaticMarginPct)},
 		{"Cm0 (alpha=0)", fmt.Sprintf("%+.4f", a.Cm0)},
 		{"Trim Alpha", fmt.Sprintf("%.2f deg", a.TrimAlphaDeg)},
@@ -135,11 +135,11 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	if a.RocketMode {
 		perfProps = [][2]string{
 			{"Aero Mode", "Barrowman Rocket"},
-			{"Center of Pressure (X_CP)", fmt.Sprintf("%.3f m", a.RocketXCP)},
-			{"CG Wet / Dry (X_CG)", fmt.Sprintf("%.3f / %.3f m", a.RocketXCGWet, a.RocketXCGDry)},
+			{"Center of Pressure (X_CP)", components.FormatUnitValue(th.Units, components.QuantityLength, a.RocketXCP, 3)},
+			{"CG Wet / Dry (X_CG)", components.FormatUnitValue(th.Units, components.QuantityLength, a.RocketXCGWet, 3) + " / " + components.FormatUnitValue(th.Units, components.QuantityLength, a.RocketXCGDry, 3)},
 			{"Static Margin Wet", fmt.Sprintf("%.2f cal", a.RocketStaticMarginWetCal)},
 			{"Static Margin Dry", fmt.Sprintf("%.2f cal", a.RocketStaticMarginDryCal)},
-			{"Body Caliber (D)", fmt.Sprintf("%.3f m", a.RocketCaliberD)},
+			{"Body Caliber (D)", components.FormatUnitValue(th.Units, components.QuantityLength, a.RocketCaliberD, 3)},
 			{"CN_alpha Total", fmt.Sprintf("%.2f /rad", a.RocketCNAlpha)},
 			{"CD Base", fmt.Sprintf("%.4f", a.RocketCDBase)},
 			{"CD0 + Base", fmt.Sprintf("%.4f", a.CD0Total)},
@@ -149,6 +149,17 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	}
 
 	var rows []layout.Widget
+	if a.SolverError != "" {
+		errMsg := a.SolverError
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layoutSolverDiagnosticBanner(gtx, th, true, "FAULT", errMsg)
+		})
+	} else if a.SolverWarning != "" {
+		warnMsg := a.SolverWarning
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layoutSolverDiagnosticBanner(gtx, th, false, "WARN", warnMsg)
+		})
+	}
 	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 		return components.PropCategoryHeader(gtx, th, &p.catCondClick, "Flight Condition", p.condOpen, func() {
 			p.condOpen = !p.condOpen
@@ -156,14 +167,14 @@ func (p *AeroDeckPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 	})
 	if p.condOpen {
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Altitude", fmt.Sprintf("%.0f m", a.AltM), &p.slAlt, a.AltM, 0.0, 25000.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Altitude", components.QuantityAltitude, 0, &p.slAlt, a.AltM, 0.0, 25000.0)
 			if ev.Changed || ev.DragEnd {
 				p.ctrl.SetAeroAltM(ev.Value)
 			}
 			return dims
 		})
 		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-			dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Airspeed (TAS)", fmt.Sprintf("%.1f m/s", a.VelocityMS), &p.slVel, a.VelocityMS, 5.0, 1500.0)
+			dims, ev := components.UnitSliderRow(gtx, th, "Airspeed (TAS)", components.QuantitySpeed, 1, &p.slVel, a.VelocityMS, 5.0, 1500.0)
 			if ev.Changed || ev.DragEnd {
 				p.ctrl.SetAeroVelocityMS(ev.Value)
 			}
@@ -275,6 +286,15 @@ func (p *AeroPolarPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dime
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return p.overlay.layoutDeltaStrip(gtx, th, a)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if a.SolverError != "" {
+				return layoutSolverDiagnosticBanner(gtx, th, true, "FAULT", a.SolverError)
+			}
+			if a.SolverWarning != "" {
+				return layoutSolverDiagnosticBanner(gtx, th, false, "WARN", a.SolverWarning)
+			}
+			return layout.Dimensions{}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.ctrl.AeroChartKind {
@@ -480,8 +500,8 @@ func (p *PropSchematicPanel) Layout(gtx layout.Context, th *theme.Theme) layout.
 
 	plaLabels := [3]string{"Idle", "Mil", "Max AB"}
 	plaVals := [3]float64{0.25, 1.0, 1.8}
-	altLabels := [3]string{"Sea Level", "10 km", "15 km"}
 	altVals := [3]float64{0.0, 10000.0, 15000.0}
+	altLabels := [3]string{"Sea Level", components.FormatAltitude(th, altVals[1]), components.FormatAltitude(th, altVals[2])}
 
 	var uavParams *ElectricUAVSizingParams
 	if pr.IsElectric || pr.PropType == "electric" {
@@ -568,17 +588,21 @@ func (p *StructVnPanel) Title() string    { return "Structures & FSI" }
 func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimensions {
 	vn := p.ctrl.LiveVnSnapshot()
 	st := p.ctrl.LiveStructSnapshot()
+	structErr := p.ctrl.LiveStructError()
 
-	mosVal, massVal, vfVal, qdVal := "+1.20", "—", "—", "—"
+	mosVal, massVal, vfVal, qdVal := "—", "—", "—", "—"
 	mosCol := th.Pal.TextPrimary
 	if st != nil {
 		mosVal = fmt.Sprintf("%+.2f", st.Sizing.MinOverallMoS)
 		if st.Sizing.MinOverallMoS < 0 {
 			mosCol = th.Pal.StatusCritical
 		}
-		massVal = fmt.Sprintf("%.0f kg", st.Sizing.WingboxMassKg)
-		vfVal = fmt.Sprintf("%.0f m/s", st.Flutter.FlutterSpeedMS)
+		massVal = components.FormatMass(th, st.Sizing.WingboxMassKg)
+		vfVal = components.FormatSpeed(th, st.Flutter.FlutterSpeedMS)
 		qdVal = fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)
+	} else if structErr != "" {
+		mosVal = "FAULT"
+		mosCol = th.Pal.StatusCritical
 	}
 
 	tabs := [9]string{"V-n", "Wingbox", "Flutter/FSI", "Thermal", "Sizing", "Materials", "Mass & CG", "Health", "W5 Flutter"}
@@ -622,6 +646,12 @@ func (p *StructVnPanel) Layout(gtx layout.Context, th *theme.Theme) layout.Dimen
 				}),
 			)
 			return layout.Dimensions{Size: image.Pt(w, h)}
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if structErr != "" {
+				return layoutSolverDiagnosticBanner(gtx, th, true, "FAULT", structErr)
+			}
+			return layout.Dimensions{}
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch p.tab {
@@ -739,10 +769,10 @@ func (p *StructVnPanel) layoutWingbox(gtx layout.Context, th *theme.Theme) layou
 			return components.PropRowText(gtx, th, "Minimum Overall MoS", fmt.Sprintf("%+.2f (Ultimate FS=1.5)", st.Sizing.MinOverallMoS), false)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Wingbox Structural Mass", fmt.Sprintf("%.1f kg", st.Sizing.WingboxMassKg), true)
+			return components.PropRowText(gtx, th, "Wingbox Structural Mass", components.FormatMass(th, st.Sizing.WingboxMassKg), true)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return components.PropRowText(gtx, th, "Flutter Margin", fmt.Sprintf("%.1f%% (Vf = %.0f m/s)", st.Sizing.FlutterMarginPct, st.Flutter.FlutterSpeedMS), false)
+			return components.PropRowText(gtx, th, "Flutter Margin", fmt.Sprintf("%.1f%% (Vf = %s)", st.Sizing.FlutterMarginPct, components.FormatSpeed(th, st.Flutter.FlutterSpeedMS)), false)
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return components.PropCategoryHeader(gtx, th, nil, "Skin Panels (Bending & Buckling)", true, nil)
@@ -786,14 +816,14 @@ func (p *StructVnPanel) layoutFSI(gtx layout.Context, th *theme.Theme) layout.Di
 	if fsiRes != nil {
 		props = append(props,
 			[2]string{"Elastic / Rigid CL Ratio", fmt.Sprintf("%.3f", fsiRes.CLRatio)},
-			[2]string{"Max Tip Deflection", fmt.Sprintf("%.3f m", fsiRes.MaxTipDeflectionM)},
+			[2]string{"Max Tip Deflection", components.FormatUnitValue(th.Units, components.QuantityLength, fsiRes.MaxTipDeflectionM, 3)},
 			[2]string{"Max Elastic Twist", fmt.Sprintf("%+.2f deg", fsiRes.MaxAbsElasticTwistDeg)},
 		)
 	}
 	if st != nil {
 		props = append(props,
 			[2]string{"Divergence Dynamic Pressure qD", fmt.Sprintf("%.1f kPa", st.StaticAero.QDivergencePa/1000.0)},
-			[2]string{"Flutter Speed Vf", fmt.Sprintf("%.1f m/s", st.Flutter.FlutterSpeedMS)},
+			[2]string{"Flutter Speed Vf", components.FormatSpeed(th, st.Flutter.FlutterSpeedMS)},
 			[2]string{"Flutter Margin", fmt.Sprintf("%.1f%%", st.Sizing.FlutterMarginPct)},
 		)
 	}

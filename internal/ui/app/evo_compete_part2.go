@@ -23,8 +23,10 @@ import (
 )
 
 // StartEvo launches evolutionary optimization asynchronously in a cancelable background goroutine.
+// Optional overrides (e.g., ConstraintStudioState.BuildConfig) are applied outside Controller.mu
+// so UI panels can safely merge variable locks, [Min, Max] bounds, target wing, and stall/fuel limits.
 // It returns immediately (<1ms) so the Gio UI and 3D Vulkan viewport never freeze.
-func (c *Controller) StartEvo() bool {
+func (c *Controller) StartEvo(overrides ...func(evo.EvolutionConfig) evo.EvolutionConfig) bool {
 	if err := evalgate.CheckFeature(evalgate.FeatureOptimize); err != nil {
 		c.mu.Lock()
 		c.LiveEvo.LastError = "Offline .nplic license required for Evolution Optimizer & MAP-Elites."
@@ -42,6 +44,23 @@ func (c *Controller) StartEvo() bool {
 	st := c.LiveEvo
 	mach := c.AeroMach
 	cfg := buildEvoConfig(st, mach)
+	c.mu.Unlock()
+
+	for _, fn := range overrides {
+		if fn != nil {
+			cfg = fn(cfg)
+		}
+	}
+
+	c.mu.Lock()
+	if c.LiveEvo.Running {
+		c.mu.Unlock()
+		return false
+	}
+	st = c.LiveEvo
+	if cfg.Part != "" {
+		st.Part = cfg.Part
+	}
 
 	totalGens := cfg.Generations
 	if cfg.Part == evo.PartWingboxRibTopology && cfg.SIMPConfig != nil && cfg.SIMPConfig.MaxIter > 0 {

@@ -7,10 +7,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/bom"
 	blueprintbridge "github.com/NullPunktsystems/Aperture/pkg/blueprint/bridge"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
@@ -19,6 +21,7 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/dfm"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/sheets"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
+	"github.com/NullPunktsystems/Aperture/pkg/mass/sawe"
 	"github.com/NullPunktsystems/Aperture/pkg/mcp"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render"
@@ -474,6 +477,9 @@ func (lb *LiveBackend) handleBlueprintExportCMM(ctx context.Context, m *model.Ai
 }
 
 func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
+	if m == nil {
+		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: "active aircraft model is nil"}
+	}
 	rawPath, _ := args["output_path"].(string)
 	outPath, err := resolveSafeExportPath(rawPath)
 	if err != nil {
@@ -483,12 +489,123 @@ func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftMo
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return nil, err
 	}
+
+	// Compute real SAWE mass & balance ledger from the active aircraft and any placed hardware.
+	lb.mu.RLock()
+	var hw *hardware.HardwareLayout
+	if lb.activeHardware != nil {
+		hw = lb.activeHardware.Clone()
+	}
+	lb.mu.RUnlock()
+	ledger, saweErr := sawe.BuildFromAircraft(m, hw)
+	totalMassKg, bowKg, cgX, cgY, cgZ := 0.0, 0.0, 0.0, 0.0, 0.0
+	if saweErr == nil && ledger != nil {
+		totalMassKg = ledger.TotalMassKg
+		bowKg = ledger.BOWKg
+		cgX, cgY, cgZ = ledger.CGCAD.X, ledger.CGCAD.Y, ledger.CGCAD.Z
+	}
+
+	// Determine cruise evaluation condition from args or active aircraft class/scale.
+	defaultMach := 0.25
+	defaultAlt := 1500.0
+	if m.Ref.SRef > 0 && m.Ref.SRef < 2.0 {
+		defaultMach = 0.08
+		defaultAlt = 300.0
+	} else if m.Meta.Classification == "airliner" || m.Meta.Classification == "transport" {
+		defaultMach = 0.78
+		defaultAlt = 10000.0
+	}
+	mach := floatArg(args, "mach", defaultMach)
+	altM := floatArg(args, "altitude_m", defaultAlt)
+	alphas := floatSliceArg(args, "alpha_deg", []float64{-4, -2, 0, 2, 4, 6, 8, 10})
+	if len(alphas) == 0 {
+		alphas = []float64{-4, -2, 0, 2, 4, 6, 8, 10}
+	}
+
+	n := len(alphas)
+	machCol := make([]float64, n)
+	clCol := make([]float64, n)
+	cdCol := make([]float64, n)
+	cd0Col := make([]float64, n)
+	cdiCol := make([]float64, n)
+	cmCol := make([]float64, n)
+	ldCol := make([]float64, n)
+	clAlphaCol := make([]float64, n)
+	cmAlphaCol := make([]float64, n)
+	cyBetaCol := make([]float64, n)
+	clBetaCol := make([]float64, n)
+	cnBetaCol := make([]float64, n)
+	massCol := make([]float64, n)
+	bowCol := make([]float64, n)
+	cgXCol := make([]float64, n)
+	cgYCol := make([]float64, n)
+	cgZCol := make([]float64, n)
+	sRefCol := make([]float64, n)
+	bRefCol := make([]float64, n)
+	cRefCol := make([]float64, n)
+
+	for i, alphaDeg := range alphas {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rep, evalErr := geombridge.EvaluateAircraftAero(ctx, m, geombridge.FlowCondition{
+			Mach:      mach,
+			AltitudeM: altM,
+			AlphaRad:  alphaDeg * math.Pi / 180.0,
+		})
+		if evalErr != nil {
+			return nil, &mcp.DomainError{Code: mcp.ErrSolverNonConv, Message: fmt.Sprintf("aero evaluation at alpha=%.2f deg failed: %v", alphaDeg, evalErr)}
+		}
+		machCol[i] = mach
+		clCol[i] = rep.CL
+		cdCol[i] = rep.CD
+		cd0Col[i] = rep.CD0
+		cdiCol[i] = rep.CDi
+		cmCol[i] = rep.Cm
+		if rep.CD > 1e-9 {
+			ldCol[i] = rep.CL / rep.CD
+		}
+		if rep.L2 != nil {
+			clAlphaCol[i] = rep.L2.Derivs.CLAlpha
+			cmAlphaCol[i] = rep.L2.Derivs.CmAlpha
+			cyBetaCol[i] = rep.L2.Derivs.CYBeta
+			clBetaCol[i] = rep.L2.Derivs.ClBeta
+			cnBetaCol[i] = rep.L2.Derivs.CnBeta
+		}
+		massCol[i] = totalMassKg
+		bowCol[i] = bowKg
+		cgXCol[i] = cgX
+		cgYCol[i] = cgY
+		cgZCol[i] = cgZ
+		sRefCol[i] = m.Ref.SRef
+		bRefCol[i] = m.Ref.BRef
+		cRefCol[i] = m.Ref.CRef
+	}
+
 	cs := &storage.ColumnStore{
 		Schema: model.SchemaAeroDB,
 		Columns: []storage.Column{
-			{Name: "alpha_deg", Unit: "deg", Values: []float64{-2, 0, 2, 4, 6, 8}},
-			{Name: "CL", Unit: "1", Values: []float64{0.05, 0.25, 0.45, 0.65, 0.85, 1.05}},
-			{Name: "CD", Unit: "1", Values: []float64{0.025, 0.028, 0.036, 0.049, 0.068, 0.092}},
+			{Name: "alpha_deg", Unit: "deg", Values: alphas},
+			{Name: "mach", Unit: "1", Values: machCol},
+			{Name: "CL", Unit: "1", Values: clCol},
+			{Name: "CD", Unit: "1", Values: cdCol},
+			{Name: "CD0", Unit: "1", Values: cd0Col},
+			{Name: "CDi", Unit: "1", Values: cdiCol},
+			{Name: "Cm", Unit: "1", Values: cmCol},
+			{Name: "L_over_D", Unit: "1", Values: ldCol},
+			{Name: "CL_alpha", Unit: "1/rad", Values: clAlphaCol},
+			{Name: "Cm_alpha", Unit: "1/rad", Values: cmAlphaCol},
+			{Name: "CY_beta", Unit: "1/rad", Values: cyBetaCol},
+			{Name: "Cl_beta", Unit: "1/rad", Values: clBetaCol},
+			{Name: "Cn_beta", Unit: "1/rad", Values: cnBetaCol},
+			{Name: "total_mass_kg", Unit: "kg", Values: massCol},
+			{Name: "bow_kg", Unit: "kg", Values: bowCol},
+			{Name: "cg_x_m", Unit: "m", Values: cgXCol},
+			{Name: "cg_y_m", Unit: "m", Values: cgYCol},
+			{Name: "cg_z_m", Unit: "m", Values: cgZCol},
+			{Name: "s_ref_m2", Unit: "m2", Values: sRefCol},
+			{Name: "b_ref_m", Unit: "m", Values: bRefCol},
+			{Name: "c_ref_m", Unit: "m", Values: cRefCol},
 		},
 	}
 	var buf bytes.Buffer
@@ -509,9 +626,13 @@ func (lb *LiveBackend) handleDataExport(ctx context.Context, m *model.AircraftMo
 	sum := sha256.Sum256(buf.Bytes())
 	return map[string]any{
 		"revision_id":   m.Revision,
+		"aircraft_id":   m.Meta.ID,
 		"format":        format,
 		"output_path":   outPath,
-		"row_count":     6,
+		"row_count":     n,
+		"column_count":  len(cs.Columns),
+		"total_mass_kg": totalMassKg,
+		"cg_x_m":        cgX,
 		"bytes_written": buf.Len(),
 		"sha256":        hex.EncodeToString(sum[:]),
 	}, nil

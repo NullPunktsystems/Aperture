@@ -8,6 +8,7 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/prop"
 )
 
 // PropulsionMode distinguishes fuel-burning aircraft from battery-electric UAVs.
@@ -394,10 +395,23 @@ func BuildPerfModelFromAircraft(
 	ar := (bRefM * bRefM) / sRefM2
 	kBase := 1.0 / (math.Pi * ar * oswaldE)
 
+	type elecUnit struct {
+		spec  prop.ElectricPowertrainSpec
+		count float64
+	}
+	type pistonUnit struct {
+		spec  prop.PistonSpec
+		count float64
+	}
 	nMax := 3.8
 	nEng := 1
-	isPropOrElec := false
-	powerW := 0.0
+	var elecUnits []elecUnit
+	var elecPowerOnlyW float64
+	var pistonUnits []pistonUnit
+	var turbopropPowerW float64
+	hasElectric := false
+	hasPistonOrTurboprop := false
+	hasJetOrOther := false
 	if m != nil {
 		if m.Structure.NLimitPos > 0 {
 			nMax = m.Structure.NLimitPos
@@ -411,9 +425,32 @@ func BuildPerfModelFromAircraft(
 				}
 				nEng += cnt
 				pt := strings.ToLower(p.Type)
-				if pt == "electric" || pt == "piston_prop" || pt == "turboprop" {
-					isPropOrElec = true
-					powerW += p.PowerW * float64(cnt)
+				switch pt {
+				case "electric":
+					hasElectric = true
+					if p.BatteryCellsS > 0 || p.PropDiamM > 0 || p.MotorKV > 0 || p.PowerW <= 0 {
+						elecUnits = append(elecUnits, elecUnit{
+							spec:  prop.DefaultElectricPowertrain(p, 18.0, 0.0, 1.0),
+							count: float64(cnt),
+						})
+					} else {
+						elecPowerOnlyW += p.PowerW * float64(cnt)
+					}
+				case "piston_prop":
+					hasPistonOrTurboprop = true
+					pw := p.PowerW
+					if pw <= 0 && p.MaxThrustN > 0 {
+						pw = p.MaxThrustN * 25.0
+					}
+					pistonUnits = append(pistonUnits, pistonUnit{
+						spec:  prop.PistonSpec{RatedPowerW: pw},
+						count: float64(cnt),
+					})
+				case "turboprop":
+					hasPistonOrTurboprop = true
+					turbopropPowerW += p.PowerW * float64(cnt)
+				default:
+					hasJetOrOther = true
 				}
 			}
 		}
@@ -472,18 +509,53 @@ func BuildPerfModelFromAircraft(
 			if pla <= 0 {
 				return 0, tsfcKgNS
 			}
+			if pla > 1.0 {
+				pla = 1.0
+			}
 			atm := atmo.DefaultISA().Sample(math.Max(0, altM))
 			sigma := atm.Rho / atmo.Rho0
-			if isPropOrElec && powerW > 0 {
-				v := math.Max(mach*atm.SpeedOfSound, 10.0)
-				lapse := math.Pow(sigma, 0.75)
-				etaP := 0.80
-				t := (powerW * lapse * etaP * pla) / v
-				if t > slMaxThrustN*lapse*pla*1.5 && slMaxThrustN > 0 {
-					t = slMaxThrustN * lapse * pla * 1.5
+			v := math.Max(0.0, mach*atm.SpeedOfSound)
+
+			// Electric propulsion: motor shaft torque/power has zero air-breathing density lapse.
+			// Propeller thrust responds physically to rho via pkg/prop BLDC+BEMT coupling.
+			if hasElectric && !hasJetOrOther && !hasPistonOrTurboprop {
+				var totalT float64
+				for _, eu := range elecUnits {
+					ep := eu.spec
+					ep.Throttle = pla
+					pt := prop.SolveElectricPoint(ep, v, atm.Rho, nil, 0.0)
+					totalT += pt.ThrustN * eu.count
+				}
+				if elecPowerOnlyW > 0 {
+					vEff := math.Max(v, 10.0)
+					totalT += (elecPowerOnlyW * 0.80 * pla) / vEff
+				}
+				return totalT, 0.0
+			}
+
+			// Piston / turboprop aircraft: air-breathing density lapse (Gagg-Farrar for piston, sigma^0.75 for turboprop).
+			if hasPistonOrTurboprop && !hasJetOrOther {
+				vEff := math.Max(v, 10.0)
+				const etaP = 0.80
+				var totalShaftW float64
+				for _, pu := range pistonUnits {
+					pw, _ := pu.spec.AvailablePower(atm.Rho, math.Max(0, altM), pla)
+					totalShaftW += pw * pu.count
+				}
+				if turbopropPowerW > 0 {
+					totalShaftW += turbopropPowerW * math.Pow(sigma, 0.75) * pla
+				}
+				t := (totalShaftW * etaP) / vEff
+				if slMaxThrustN > 0 {
+					capLapse := math.Pow(sigma, 0.75)
+					if t > slMaxThrustN*capLapse*pla*1.5 {
+						t = slMaxThrustN * capLapse * pla * 1.5
+					}
 				}
 				return t, tsfcKgNS
 			}
+
+			// Turbofan / turbojet / default fallback.
 			lapse := math.Pow(sigma, 0.70)
 			t := slMaxThrustN * lapse * pla * (1.0 + 0.12*mach)
 			return t, tsfcKgNS

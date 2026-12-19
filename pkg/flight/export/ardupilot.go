@@ -59,13 +59,43 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 		name string
 		val  string
 	}
+	servo1Fn := "4"  // Left Aileron
+	servo2Fn := "19" // Elevator
+	servo4Fn := "21" // Rudder
+	servo2Rev := "0"
+	switch in.Topology {
+	case TopologyFlyingWing:
+		servo1Fn = "77" // Elevon Left
+		servo2Fn = "78" // Elevon Right
+		servo4Fn = "0"  // Disabled (tailless)
+	case TopologyVTail:
+		servo2Fn = "79" // V-Tail Left Ruddervator
+		servo4Fn = "80" // V-Tail Right Ruddervator
+	case TopologyCanard:
+		servo2Fn = "19" // Forward Canard Pitch
+		servo2Rev = "1" // Inverted relative to aft elevator
+	}
+
+	rllRateP := clampRange(0.28*rllP, 0.04, 0.45)
+	rllRateFF := clampRange(0.55/math.Sqrt(rollAccel), 0.10, 1.20)
+	ptchRateP := clampRange(0.30*ptchP, 0.04, 0.50)
+	ptchRateFF := clampRange(0.60/math.Sqrt(pitchAccel), 0.10, 1.40)
+
+	// TECS climb/sink and cruise throttle estimates from thrust-to-weight and L/D.
+	twRatio := in.Propulsion.MaxThrustN / math.Max(in.MassKg*9.80665, 1.0)
+	clmbMax := clampRange(math.Max(2.5, vTrim*(twRatio-0.10)), 2.5, 15.0)
+	sinkMin := clampRange(vMin*0.08, 1.0, 4.0)
+	sinkMax := clampRange(vMin*0.20, 3.0, 10.0)
+	cruiseThr := int(math.Round(clampRange(100.0*(0.12/math.Max(twRatio, 0.15)), 25.0, 75.0)))
+
 	params := []param{
 		// Servo function assignments & differential travel stops
-		{"SERVO1_FUNCTION", "4"}, // Left Aileron
+		{"SERVO1_FUNCTION", servo1Fn},
 		{"SERVO1_MIN", fmt.Sprintf("%d", 1500-ailUpPWM)},
 		{"SERVO1_TRIM", "1500"},
 		{"SERVO1_MAX", fmt.Sprintf("%d", 1500+ailDnPWM)},
-		{"SERVO2_FUNCTION", "19"}, // Elevator
+		{"SERVO2_FUNCTION", servo2Fn},
+		{"SERVO2_REVERSED", servo2Rev},
 		{"SERVO2_MIN", "1100"},
 		{"SERVO2_TRIM", fmt.Sprintf("%d", 1500+int(math.Round(elevTrimDeg*12.0)))},
 		{"SERVO2_MAX", "1900"},
@@ -73,7 +103,7 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 		{"SERVO3_MIN", "1000"},
 		{"SERVO3_TRIM", "1000"},
 		{"SERVO3_MAX", "2000"},
-		{"SERVO4_FUNCTION", "21"}, // Rudder
+		{"SERVO4_FUNCTION", servo4Fn},
 		{"SERVO4_MIN", "1100"},
 		{"SERVO4_TRIM", "1500"},
 		{"SERVO4_MAX", "1900"},
@@ -94,7 +124,19 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 		{"SERVO8_TRIM", "1100"},
 		{"SERVO8_MAX", "1900"},
 
-		// Roll & Pitch attitude-to-servo controllers
+		// ArduPlane 4.2+ Roll & Pitch Rate PID/FF Controllers
+		{"RLL_RATE_P", fmt.Sprintf("%.4f", rllRateP)},
+		{"RLL_RATE_I", fmt.Sprintf("%.4f", 0.35*rllRateP)},
+		{"RLL_RATE_D", fmt.Sprintf("%.4f", 0.015*rllRateP)},
+		{"RLL_RATE_FF", fmt.Sprintf("%.4f", rllRateFF)},
+		{"RLL_RATE_IMAX", "0.6660"},
+		{"PTCH_RATE_P", fmt.Sprintf("%.4f", ptchRateP)},
+		{"PTCH_RATE_I", fmt.Sprintf("%.4f", 0.40*ptchRateP)},
+		{"PTCH_RATE_D", fmt.Sprintf("%.4f", 0.015*ptchRateP)},
+		{"PTCH_RATE_FF", fmt.Sprintf("%.4f", ptchRateFF)},
+		{"PTCH_RATE_IMAX", "0.6660"},
+
+		// Legacy RLL2SRV/PTCH2SRV attitude-to-servo gains for backward compatibility
 		{"RLL2SRV_P", fmt.Sprintf("%.4f", rllP)},
 		{"RLL2SRV_I", fmt.Sprintf("%.4f", 0.22*rllP)},
 		{"RLL2SRV_D", fmt.Sprintf("%.4f", 0.05*rllP)},
@@ -105,6 +147,17 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 		{"PTCH2SRV_D", fmt.Sprintf("%.4f", 0.06*ptchP)},
 		{"PTCH2SRV_TCONST", "0.5000"},
 		{"PTCH2SRV_RLL", "1.0500"},
+
+		// ArduPlane 4.2+ Airspeed & TECS Total Energy Control System
+		{"AIRSPEED_CRUISE", fmt.Sprintf("%.1f", vTrim)},
+		{"AIRSPEED_MIN", fmt.Sprintf("%.1f", vMin)},
+		{"AIRSPEED_MAX", fmt.Sprintf("%.1f", vMax)},
+		{"TECS_CRUISE_THR", fmt.Sprintf("%d", cruiseThr)},
+		{"TECS_CLMB_MAX", fmt.Sprintf("%.2f", clmbMax)},
+		{"TECS_SINK_MIN", fmt.Sprintf("%.2f", sinkMin)},
+		{"TECS_SINK_MAX", fmt.Sprintf("%.2f", sinkMax)},
+		{"TECS_TIME_CONST", "5.00"},
+		{"TECS_PTCH_DAMP", "0.30"},
 
 		// ARI, Flap-to-Elevator Pitch Compensation, and Dynamic-Pressure Q-Feel Scaling
 		{"KFF_RDDRMIX", fmt.Sprintf("%.4f", clampRange(in.Mixer.ARI.KARI, 0.0, 2.0))},
@@ -122,6 +175,12 @@ func ExportArduPilot(in ExportInput) ([]byte, error) {
 		{"FLAP_2_SPEED", fmt.Sprintf("%.1f", vMin*1.15)},
 		{"TKOFF_FLAP_PCNT", fmt.Sprintf("%d", tkFlapPct)},
 		{"LAND_FLAP_PERCNT", fmt.Sprintf("%d", landFlapPct)},
+	}
+	switch in.Topology {
+	case TopologyFlyingWing:
+		params = append(params, param{"ELEVON_OUTPUT", "1"}, param{"MIXING_GAIN", "0.5000"})
+	case TopologyVTail:
+		params = append(params, param{"VTAIL_OUTPUT", "1"}, param{"MIXING_GAIN", "0.5000"})
 	}
 
 	// QuadPlane / Tiltrotor Q_* transition parameters.

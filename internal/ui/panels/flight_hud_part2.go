@@ -433,7 +433,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, fmt.Sprintf("%.0f m/s", t.AirspeedMS))
+				lbl := panelLabel(th, components.FormatSpeed(th, t.AirspeedMS))
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = hudDim
 				lbl.MaxLines = 1
@@ -451,7 +451,8 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 
 	altFooterY := altBox.Max.Y - footerH
 	altTapeMidY := float32(altBox.Min.Y+gtx.Dp(unit.Dp(26))+altFooterY) * 0.5
-	drawOverlayText(gtx, th, "ALT / m", altBox.Min.X+gtx.Dp(unit.Dp(14)), altBox.Min.Y+gtx.Dp(unit.Dp(6)), unit.Sp(12), hudDim)
+	altHeader := "ALT / " + components.UnitSuffix(th.Units, components.QuantityAltitude)
+	drawOverlayText(gtx, th, altHeader, altBox.Min.X+gtx.Dp(unit.Dp(14)), altBox.Min.Y+gtx.Dp(unit.Dp(6)), unit.Sp(12), hudDim)
 
 	var altTicks clip.Path
 	altTicks.Begin(gtx.Ops)
@@ -476,7 +477,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 	altValGtx := gtx
 	altValGtx.Constraints = layout.Exact(altCallout.Size())
 	layout.Center.Layout(altValGtx, func(gtx layout.Context) layout.Dimensions {
-		lbl := panelLabel(th, fmt.Sprintf("%5.0f m", t.AltM))
+		lbl := panelLabel(th, components.FormatAltitude(th, t.AltM))
 		lbl.TextSize = unit.Sp(14)
 		lbl.Color = hudInk
 		lbl.MaxLines = 1
@@ -538,7 +539,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 	layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(blGtx, func(gtx layout.Context) layout.Dimensions {
 		rows := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, fmt.Sprintf("AOA %+.1f°   G %+.2f   FUEL %.0f kg", t.AoADeg, t.GLoad, fuelKg))
+				lbl := panelLabel(th, fmt.Sprintf("AOA %+.1f°   G %+.2f   FUEL %s", t.AoADeg, t.GLoad, components.FormatMass(th, fuelKg)))
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = hudInk
 				lbl.MaxLines = 1
@@ -546,7 +547,7 @@ func LayoutFlyViewportOverlay(gtx layout.Context, th *theme.Theme, ctrl *app.Con
 			}),
 			layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := panelLabel(th, fmt.Sprintf("%s · %.1f kN   FLAPS %2.0f°", thrLabel, t.ThrustKN, flapDeg))
+				lbl := panelLabel(th, fmt.Sprintf("%s · %s   FLAPS %2.0f°", thrLabel, components.FormatForce(th, t.ThrustKN*1000.0), flapDeg))
 				lbl.TextSize = unit.Sp(12)
 				lbl.Color = thrCol
 				lbl.MaxLines = 1
