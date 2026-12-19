@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	stdIO "io"
@@ -15,8 +14,9 @@ import (
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/mesh"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/fastjson"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
 
@@ -189,9 +189,15 @@ func WriteGLTF2(w stdIO.Writer, m *mesh.PanelMesh, name string) error {
 			{"bufferView": 2, "componentType": 5125, "count": len(rb.Indices), "type": "SCALAR"},
 		},
 	}
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(doc)
+	raw, err := fastjson.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(raw); err != nil {
+		return err
+	}
+	_, err = w.Write([]byte{'\n'})
+	return err
 }
 
 // WriteAVL exports an aircraft's lifting surfaces in Mark Drela's AVL (.avl) geometry format.

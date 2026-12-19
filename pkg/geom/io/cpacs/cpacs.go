@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
@@ -58,19 +59,20 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 		for fi, f := range m.Geometry.Fuselages {
 			fUID := strings.TrimSpace(f.ID)
 			if fUID == "" {
-				fUID = fmt.Sprintf("fuselage_%d", fi+1)
+				fUID = cpacsIndexedUID("fuselage_", fi+1)
 			}
 			secs := make([]FuselageSecXML, 0, len(f.Sections))
 			pos := make([]PositioningXML, 0, len(f.Sections))
 			segs := make([]SegmentXML, 0, max(0, len(f.Sections)-1))
 
+			var prevSecUID, prevElemUID string
 			for idx, s := range f.Sections {
 				if !allFinite(s.StationX, s.CenterZ, s.OffsetY, s.RotateDeg, s.Width, s.Height, s.ExpTop, s.ExpBot) {
 					return nil, fmt.Errorf("cpacs: non-finite fuselage section in %q", fUID)
 				}
-				secUID := fmt.Sprintf("%s_sec_%02d", fUID, idx)
-				elemUID := fmt.Sprintf("%s_elem_%02d", fUID, idx)
-				profUID := fmt.Sprintf("%s_prof_%02d", fUID, idx)
+				secUID := cpacsPad2UID(fUID, "_sec_", idx)
+				elemUID := cpacsPad2UID(fUID, "_elem_", idx)
+				profUID := cpacsPad2UID(fUID, "_prof_", idx)
 
 				fuseProfiles = append(fuseProfiles, FuselageProfileXML{
 					UID:       profUID,
@@ -84,24 +86,28 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 				var fromSec string
 				dx := s.StationX
 				if idx > 0 {
-					fromSec = fmt.Sprintf("%s_sec_%02d", fUID, idx-1)
+					fromSec = prevSecUID
 					dx = s.StationX - f.Sections[idx-1].StationX
+					segUID := cpacsPad2UID(fUID, "_seg_", idx)
 					segs = append(segs, SegmentXML{
-						UID:            fmt.Sprintf("%s_seg_%02d", fUID, idx),
-						Name:           fmt.Sprintf("%s_seg_%02d", fUID, idx),
-						FromElementUID: fmt.Sprintf("%s_elem_%02d", fUID, idx-1),
+						UID:            segUID,
+						Name:           segUID,
+						FromElementUID: prevElemUID,
 						ToElementUID:   elemUID,
 					})
 				}
+				posUID := cpacsPad2UID(fUID, "_pos_", idx)
 				pos = append(pos, PositioningXML{
-					UID:            fmt.Sprintf("%s_pos_%02d", fUID, idx),
-					Name:           fmt.Sprintf("%s_pos_%02d", fUID, idx),
+					UID:            posUID,
+					Name:           posUID,
 					Length:         dx,
 					SweepAngle:     90.0,
 					DihedralAngle:  0.0,
 					FromSectionUID: fromSec,
 					ToSectionUID:   secUID,
 				})
+				prevSecUID = secUID
+				prevElemUID = elemUID
 
 				var elemRot *Point3XML
 				if s.RotateDeg != 0 {
@@ -183,7 +189,7 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 		for wi, w := range m.Geometry.Wings {
 			wUID := strings.TrimSpace(w.ID)
 			if wUID == "" {
-				wUID = fmt.Sprintf("wing_%d", wi+1)
+				wUID = cpacsIndexedUID("wing_", wi+1)
 			}
 			sym := "none"
 			if w.Symmetric {
@@ -193,13 +199,14 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 			pos := make([]PositioningXML, 0, len(w.Sections))
 			segs := make([]SegmentXML, 0, max(0, len(w.Sections)-1))
 
+			var prevSecUID, prevElemUID string
 			for idx, s := range w.Sections {
 				if !allFinite(s.SpanY, s.Chord, s.TwistRad, s.Dihedral, s.SweepRad, s.SweepFrac, s.OffsetCAD.X, s.OffsetCAD.Y, s.OffsetCAD.Z) {
 					return nil, fmt.Errorf("cpacs: non-finite wing section in %q", wUID)
 				}
-				secUID := fmt.Sprintf("%s_sec_%02d", wUID, idx)
-				elemUID := fmt.Sprintf("%s_elem_%02d", wUID, idx)
-				afUID := fmt.Sprintf("%s_af_%02d", wUID, idx)
+				secUID := cpacsPad2UID(wUID, "_sec_", idx)
+				elemUID := cpacsPad2UID(wUID, "_elem_", idx)
+				afUID := cpacsPad2UID(wUID, "_af_", idx)
 
 				var cst *CST2DXML
 				if len(s.Airfoil.UpperCST) > 0 || len(s.Airfoil.LowerCST) > 0 {
@@ -227,24 +234,28 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 				var fromSec string
 				segLen := s.SpanY
 				if idx > 0 {
-					fromSec = fmt.Sprintf("%s_sec_%02d", wUID, idx-1)
+					fromSec = prevSecUID
 					segLen = s.SpanY - w.Sections[idx-1].SpanY
+					segUID := cpacsPad2UID(wUID, "_seg_", idx)
 					segs = append(segs, SegmentXML{
-						UID:            fmt.Sprintf("%s_seg_%02d", wUID, idx),
-						Name:           fmt.Sprintf("%s_seg_%02d", wUID, idx),
-						FromElementUID: fmt.Sprintf("%s_elem_%02d", wUID, idx-1),
+						UID:            segUID,
+						Name:           segUID,
+						FromElementUID: prevElemUID,
 						ToElementUID:   elemUID,
 					})
 				}
+				posUID := cpacsPad2UID(wUID, "_pos_", idx)
 				pos = append(pos, PositioningXML{
-					UID:            fmt.Sprintf("%s_pos_%02d", wUID, idx),
-					Name:           fmt.Sprintf("%s_pos_%02d", wUID, idx),
+					UID:            posUID,
+					Name:           posUID,
 					Length:         segLen,
 					SweepAngle:     s.SweepRad * rad2deg,
 					DihedralAngle:  s.Dihedral * rad2deg,
 					FromSectionUID: fromSec,
 					ToSectionUID:   secUID,
 				})
+				prevSecUID = secUID
+				prevElemUID = elemUID
 
 				var offPtr *Point3XML
 				if s.OffsetCAD.X != 0 || s.OffsetCAD.Y != 0 || s.OffsetCAD.Z != 0 {
@@ -310,7 +321,7 @@ func ExportXML(m *model.AircraftModel) ([]byte, error) {
 			}
 			nUID := strings.TrimSpace(n.ID)
 			if nUID == "" {
-				nUID = fmt.Sprintf("nacelle_%d", ni+1)
+				nUID = cpacsIndexedUID("nacelle_", ni+1)
 			}
 			sym := "none"
 			if n.Symmetric {
@@ -778,6 +789,25 @@ func ExportFile(path string, m *model.AircraftModel) error {
 		return fmt.Errorf("cpacs: mkdir: %w", err)
 	}
 	return os.WriteFile(clean, raw, 0o600)
+}
+
+func cpacsIndexedUID(prefix string, idx int) string {
+	var buf [64]byte
+	b := append(buf[:0], prefix...)
+	b = strconv.AppendInt(b, int64(idx), 10)
+	return string(b)
+}
+
+func cpacsPad2UID(base, kind string, idx int) string {
+	var buf [96]byte
+	b := append(buf[:0], base...)
+	b = append(b, kind...)
+	if idx >= 0 && idx < 10 {
+		b = append(b, '0', byte('0'+idx))
+	} else {
+		b = strconv.AppendInt(b, int64(idx), 10)
+	}
+	return string(b)
 }
 
 func allFinite(vals ...float64) bool {

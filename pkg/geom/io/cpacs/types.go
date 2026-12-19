@@ -270,14 +270,17 @@ func formatCPACSVector(vals []float64) string {
 	if len(vals) == 0 {
 		return ""
 	}
-	parts := make([]string, len(vals))
+	buf := make([]byte, 0, len(vals)*14)
 	for i, v := range vals {
+		if i > 0 {
+			buf = append(buf, ';')
+		}
 		if math.Abs(v) < 1e-15 {
 			v = 0
 		}
-		parts[i] = strconv.FormatFloat(v, 'g', 12, 64)
+		buf = strconv.AppendFloat(buf, v, 'g', 12, 64)
 	}
-	return strings.Join(parts, ";")
+	return string(buf)
 }
 
 func parseCPACSVector(raw string) ([]float64, error) {
