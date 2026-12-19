@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -139,7 +138,14 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 	if m == nil {
 		return nil, errors.New("sawe: nil aircraft model")
 	}
-	items := make([]Item, 0, 32)
+	capEst := len(m.Geometry.Wings) + len(m.Geometry.Fuselages) + len(m.Geometry.Stores) + 2*len(m.Propulsion)
+	if hw != nil {
+		capEst += 2 * len(hw.Items)
+	}
+	if capEst < 8 {
+		capEst = 8
+	}
+	items := make([]Item, 0, capEst)
 
 	// 1. Structural Wing & Empennage groups derived from planform geometry.
 	for _, w := range m.Geometry.Wings {
@@ -339,30 +345,101 @@ func BuildFromAircraft(m *model.AircraftModel, hw *hardware.HardwareLayout) (*Le
 		})
 	}
 
-	return EvaluateLedger(m.Meta.Name, items)
+	return evaluateLedger(m.Meta.Name, items, false)
+}
+
+var canonicalGroupsAlpha = [7]Group{
+	GroupAlightingGear,
+	GroupEmpennage,
+	GroupFuselage,
+	GroupPropulsion,
+	GroupSystems,
+	GroupUsefulLoad,
+	GroupWing,
+}
+
+func groupIndex(g Group) int {
+	switch g {
+	case GroupAlightingGear:
+		return 0
+	case GroupEmpennage:
+		return 1
+	case GroupFuselage:
+		return 2
+	case GroupPropulsion:
+		return 3
+	case GroupSystems:
+		return 4
+	case GroupUsefulLoad:
+		return 5
+	case GroupWing:
+		return 6
+	default:
+		return -1
+	}
+}
+
+var canonicalMaturities = [5]MaturityTag{
+	MaturityConceptual,
+	MaturityParametric,
+	MaturityAnalyticalCAD,
+	MaturityVendorGuaranteed,
+	MaturityWeighed,
+}
+
+func maturityIndex(t MaturityTag) int {
+	switch t {
+	case MaturityConceptual:
+		return 0
+	case MaturityParametric:
+		return 1
+	case MaturityAnalyticalCAD:
+		return 2
+	case MaturityVendorGuaranteed:
+		return 3
+	case MaturityWeighed:
+		return 4
+	default:
+		return -1
+	}
 }
 
 // EvaluateLedger computes exact group totals, RSS uncertainty, 3D parallel-axis
 // inertia tensor, maturity breakdown, and SAWE RP7 target margins.
 func EvaluateLedger(aircraftName string, items []Item) (*Ledger, error) {
+	return evaluateLedger(aircraftName, items, true)
+}
+
+func evaluateLedger(aircraftName string, items []Item, copyItems bool) (*Ledger, error) {
 	if len(items) == 0 {
 		return nil, errors.New("sawe: empty weight ledger")
 	}
+	outItems := items
+	if copyItems {
+		outItems = make([]Item, len(items))
+	}
 	out := &Ledger{
-		AircraftName:      aircraftName,
-		Items:             make([]Item, len(items)),
-		MaturityBreakdown: map[MaturityTag]float64{},
+		AircraftName: aircraftName,
+		Items:        outItems,
 	}
 
-	grpMap := map[Group]*GroupSummary{}
-	grpVar := map[Group]float64{}
-	grpMom := map[Group]math3d.Vec3{}
+	var (
+		grpSeen [7]bool
+		grpSum  [7]GroupSummary
+		grpVar  [7]float64
+		grpMom  [7]math3d.Vec3
+		matSeen [5]bool
+		matMass [5]float64
+		nGroups int
+		nMats   int
+	)
+	var extraMat map[MaturityTag]float64
 
 	var totalMass, bowMass, usefulMass, targetBOW, totalVar float64
 	var totalMom math3d.Vec3
-	matMass := map[MaturityTag]float64{}
 
-	for i, it := range items {
+	for i := range items {
+		it := items[i]
 		if it.MassKg < 0 || math.IsNaN(it.MassKg) || math.IsInf(it.MassKg, 0) {
 			return nil, fmt.Errorf("sawe: invalid mass on item %q", it.ID)
 		}
@@ -375,12 +452,27 @@ func EvaluateLedger(aircraftName string, items []Item) (*Ledger, error) {
 		if it.TargetKg <= 0 {
 			it.TargetKg = it.MassKg
 		}
-		out.Items[i] = it
+		outItems[i] = it
 
 		totalMass += it.MassKg
-		totalMom = totalMom.Add(it.CGCAD.Scale(it.MassKg))
-		totalVar += it.SigmaKg * it.SigmaKg
-		matMass[it.Maturity] += it.MassKg
+		totalMom.X += it.CGCAD.X * it.MassKg
+		totalMom.Y += it.CGCAD.Y * it.MassKg
+		totalMom.Z += it.CGCAD.Z * it.MassKg
+		sig2 := it.SigmaKg * it.SigmaKg
+		totalVar += sig2
+
+		if mi := maturityIndex(it.Maturity); mi >= 0 {
+			if !matSeen[mi] {
+				matSeen[mi] = true
+				nMats++
+			}
+			matMass[mi] += it.MassKg
+		} else {
+			if extraMat == nil {
+				extraMat = make(map[MaturityTag]float64, 2)
+			}
+			extraMat[it.Maturity] += it.MassKg
+		}
 
 		if it.Group == GroupUsefulLoad {
 			usefulMass += it.MassKg
@@ -389,21 +481,26 @@ func EvaluateLedger(aircraftName string, items []Item) (*Ledger, error) {
 			targetBOW += it.TargetKg
 		}
 
-		gs, ok := grpMap[it.Group]
-		if !ok {
-			gs = &GroupSummary{Group: it.Group}
-			grpMap[it.Group] = gs
+		if gi := groupIndex(it.Group); gi >= 0 {
+			if !grpSeen[gi] {
+				grpSeen[gi] = true
+				grpSum[gi].Group = canonicalGroupsAlpha[gi]
+				nGroups++
+			}
+			grpSum[gi].MassKg += it.MassKg
+			grpSum[gi].TargetKg += it.TargetKg
+			grpVar[gi] += sig2
+			grpMom[gi].X += it.CGCAD.X * it.MassKg
+			grpMom[gi].Y += it.CGCAD.Y * it.MassKg
+			grpMom[gi].Z += it.CGCAD.Z * it.MassKg
 		}
-		gs.MassKg += it.MassKg
-		gs.TargetKg += it.TargetKg
-		grpVar[it.Group] += it.SigmaKg * it.SigmaKg
-		grpMom[it.Group] = grpMom[it.Group].Add(it.CGCAD.Scale(it.MassKg))
 	}
 
 	if totalMass <= 0 {
 		return nil, errors.New("sawe: total mass must be positive")
 	}
-	cg := totalMom.Scale(1.0 / totalMass)
+	invTotalMass := 1.0 / totalMass
+	cg := math3d.Vec3{X: totalMom.X * invTotalMass, Y: totalMom.Y * invTotalMass, Z: totalMom.Z * invTotalMass}
 	out.BOWKg = bowMass
 	out.UsefulLoadKg = usefulMass
 	out.TotalMassKg = totalMass
@@ -413,38 +510,51 @@ func EvaluateLedger(aircraftName string, items []Item) (*Ledger, error) {
 	out.BOWMarginKg = targetBOW - bowMass
 
 	// Exact parallel-axis 3x3 inertia tensor composition about combined CG.
-	for _, it := range out.Items {
-		r := it.CGCAD.Sub(cg)
-		out.IxxKgM2 += it.MassKg * (r.Y*r.Y + r.Z*r.Z)
-		out.IyyKgM2 += it.MassKg * (r.X*r.X + r.Z*r.Z)
-		out.IzzKgM2 += it.MassKg * (r.X*r.X + r.Y*r.Y)
-		out.IxzKgM2 += it.MassKg * (r.X * r.Z)
+	for i := range outItems {
+		it := &outItems[i]
+		rx := it.CGCAD.X - cg.X
+		ry := it.CGCAD.Y - cg.Y
+		rz := it.CGCAD.Z - cg.Z
+		m := it.MassKg
+		out.IxxKgM2 += m * (ry*ry + rz*rz)
+		out.IyyKgM2 += m * (rx*rx + rz*rz)
+		out.IzzKgM2 += m * (rx*rx + ry*ry)
+		out.IxzKgM2 += m * (rx * rz)
 	}
 
-	for tag, m := range matMass {
-		out.MaturityBreakdown[tag] = (m / totalMass) * 100.0
+	out.MaturityBreakdown = make(map[MaturityTag]float64, nMats+len(extraMat))
+	pctScale := 100.0 * invTotalMass
+	for mi := 0; mi < len(canonicalMaturities); mi++ {
+		if matSeen[mi] {
+			out.MaturityBreakdown[canonicalMaturities[mi]] = matMass[mi] * pctScale
+		}
+	}
+	for tag, m := range extraMat {
+		out.MaturityBreakdown[tag] = m * pctScale
 	}
 
-	order := []Group{
-		GroupWing, GroupEmpennage, GroupFuselage,
-		GroupAlightingGear, GroupPropulsion, GroupSystems, GroupUsefulLoad,
+	// Emit canonical groups directly in alphabetical Group order (zero sort.Slice).
+	out.Groups = make([]GroupSummary, 0, nGroups)
+	var invBowPct float64
+	if bowMass > 0 {
+		invBowPct = 100.0 / bowMass
 	}
-	for _, g := range order {
-		gs, ok := grpMap[g]
-		if !ok {
+	for gi := 0; gi < len(canonicalGroupsAlpha); gi++ {
+		if !grpSeen[gi] {
 			continue
 		}
+		gs := grpSum[gi]
 		gs.MarginKg = gs.TargetKg - gs.MassKg
-		gs.SigmaKg = math.Sqrt(grpVar[g])
+		gs.SigmaKg = math.Sqrt(grpVar[gi])
 		if gs.MassKg > 0 {
-			gs.CGCAD = grpMom[g].Scale(1.0 / gs.MassKg)
+			invM := 1.0 / gs.MassKg
+			gs.CGCAD = math3d.Vec3{X: grpMom[gi].X * invM, Y: grpMom[gi].Y * invM, Z: grpMom[gi].Z * invM}
 		}
 		if bowMass > 0 {
-			gs.PctOfBOW = (gs.MassKg / bowMass) * 100.0
+			gs.PctOfBOW = gs.MassKg * invBowPct
 		}
-		out.Groups = append(out.Groups, *gs)
+		out.Groups = append(out.Groups, gs)
 	}
-	sort.Slice(out.Groups, func(i, j int) bool { return out.Groups[i].Group < out.Groups[j].Group })
 	return out, nil
 }
 

@@ -816,6 +816,13 @@ func (lb *LiveBackend) handleAeroWaveDrag(ctx context.Context, m *model.Aircraft
 func (lb *LiveBackend) handleAeroSweep(ctx context.Context, m *model.AircraftModel, args map[string]any) (any, error) {
 	machs := floatSliceArg(args, "mach", []float64{0.25})
 	alphas := floatSliceArg(args, "alpha_deg", []float64{0, 2, 4, 6})
+	const maxMCPAeroSweepPoints = 10000
+	if len(machs) > maxMCPAeroSweepPoints || len(alphas) > maxMCPAeroSweepPoints || (len(machs) > 0 && len(alphas) > maxMCPAeroSweepPoints/len(machs)) {
+		return nil, &mcp.DomainError{
+			Code:    mcp.ErrInvalidParameter,
+			Message: fmt.Sprintf("aero sweep grid (%d x %d) exceeds limit of %d points", len(machs), len(alphas), maxMCPAeroSweepPoints),
+		}
+	}
 	points := make([]map[string]any, 0, len(machs)*len(alphas))
 	for _, mach := range machs {
 		for _, alpha := range alphas {
@@ -827,7 +834,11 @@ func (lb *LiveBackend) handleAeroSweep(ctx context.Context, m *model.AircraftMod
 			if err != nil {
 				return nil, err
 			}
-			points = append(points, pt.(map[string]any))
+			ptMap, ok := pt.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("unexpected aero_vlm payload type %T", pt)
+			}
+			points = append(points, ptMap)
 		}
 	}
 	return map[string]any{
@@ -846,8 +857,12 @@ func (lb *LiveBackend) handleAeroBuildDB(ctx context.Context, m *model.AircraftM
 	if err != nil {
 		return nil, err
 	}
+	swMap, ok := sw.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("unexpected aero_sweep payload type %T", sw)
+	}
 	lb.mu.Lock()
-	lb.lastAeroDB = sw.(map[string]any)
+	lb.lastAeroDB = swMap
 	lb.mu.Unlock()
 	return map[string]any{
 		"revision_id": m.Revision,

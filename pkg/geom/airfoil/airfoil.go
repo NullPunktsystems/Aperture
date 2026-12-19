@@ -39,17 +39,58 @@ type Section struct {
 	TEGap          float64 // Trailing-edge gap / c
 }
 
+var (
+	cosineSpacing65 [65]float64
+	pascalTable     [16][16]float64
+)
+
+func init() {
+	for i := range cosineSpacing65 {
+		beta := math.Pi * float64(i) / 64.0
+		cosineSpacing65[i] = 0.5 * (1.0 - math.Cos(beta))
+	}
+	for n := 0; n < len(pascalTable); n++ {
+		pascalTable[n][0] = 1
+		pascalTable[n][n] = 1
+		for k := 1; k < n; k++ {
+			pascalTable[n][k] = pascalTable[n-1][k-1] + pascalTable[n-1][k]
+		}
+	}
+}
+
+func fillCosineSpacing(buf []float64) []float64 {
+	n := len(buf)
+	if n == 65 {
+		copy(buf, cosineSpacing65[:])
+		return buf
+	}
+	inv := math.Pi / float64(n-1)
+	for i := 0; i < n; i++ {
+		buf[i] = 0.5 * (1.0 - math.Cos(inv*float64(i)))
+	}
+	return buf
+}
+
 // CosineSpacing returns n points in [0, 1] clustered near 0 (LE) and 1 (TE).
 func CosineSpacing(n int) []float64 {
 	if n < 2 {
 		n = 2
 	}
 	xs := make([]float64, n)
-	for i := 0; i < n; i++ {
-		beta := math.Pi * float64(i) / float64(n-1)
-		xs[i] = 0.5 * (1.0 - math.Cos(beta))
+	return fillCosineSpacing(xs)
+}
+
+func formatNACA4ID(m, p, t float64) string {
+	var buf [16]byte
+	b := append(buf[:0], "NACA "...)
+	b = strconv.AppendInt(b, int64(math.Round(m*100)), 10)
+	b = strconv.AppendInt(b, int64(math.Round(p*10)), 10)
+	ti := int64(math.Round(t * 100))
+	if ti >= 0 && ti < 10 {
+		b = append(b, '0')
 	}
-	return xs
+	b = strconv.AppendInt(b, ti, 10)
+	return string(b)
 }
 
 // FromSpec evaluates a model.AirfoilSpec into a canonical Section with nPerSide points per surface.
@@ -128,40 +169,69 @@ func NACA4Code(code string, nPerSide int, closedTE bool) (*Section, error) {
 
 // NACA4 generates a NACA 4-digit airfoil with max camber m, camber position p, thickness t.
 func NACA4(m, p, t float64, nPerSide int, closedTE bool) *Section {
-	xs := CosineSpacing(nPerSide)
+	if nPerSide < 2 {
+		nPerSide = 2
+	}
+	var xs []float64
+	var xBuf [129]float64
+	if nPerSide == 65 {
+		xs = cosineSpacing65[:]
+	} else if nPerSide <= len(xBuf) {
+		xs = fillCosineSpacing(xBuf[:nPerSide])
+	} else {
+		xs = CosineSpacing(nPerSide)
+	}
 	a4 := 0.1015
 	if closedTE {
 		a4 = 0.1036
 	}
-	upper := make([]math3d.Vec2, len(xs))
-	lower := make([]math3d.Vec2, len(xs))
+	n := len(xs)
+	slab := make([]math3d.Vec2, 4*n-1)
+	upper := slab[0:n:n]
+	lower := slab[n : 2*n : 2*n]
+	pts := slab[2*n : 4*n-1 : 4*n-1]
+
+	hasCamber := m > 0 && p > 0 && p < 1
+	var invP2, invOM2, twoMInvP2, twoMInvOM2, oneMinus2P float64
+	if hasCamber {
+		invP2 = m / (p * p)
+		om := 1.0 - p
+		invOM2 = m / (om * om)
+		twoMInvP2 = 2.0 * invP2
+		twoMInvOM2 = 2.0 * invOM2
+		oneMinus2P = 1.0 - 2.0*p
+	}
+	fiveT := 5.0 * t
 
 	for i, x := range xs {
-		yt := 5.0 * t * (0.2969*math.Sqrt(x) - 0.1260*x - 0.3516*x*x + 0.2843*x*x*x - a4*x*x*x*x)
-		var yc, dyc float64
-		if m > 0 && p > 0 && p < 1 {
-			if x < p {
-				yc = (m / (p * p)) * (2*p*x - x*x)
-				dyc = (2 * m / (p * p)) * (p - x)
-			} else {
-				om := 1 - p
-				yc = (m / (om * om)) * ((1 - 2*p) + 2*p*x - x*x)
-				dyc = (2 * m / (om * om)) * (p - x)
-			}
+		yt := fiveT * (0.2969*math.Sqrt(x) + x*(-0.1260+x*(-0.3516+x*(0.2843-a4*x))))
+		if !hasCamber {
+			upper[i] = math3d.Vec2{X: x, Y: yt}
+			lower[i] = math3d.Vec2{X: x, Y: -yt}
+			continue
 		}
-		theta := math.Atan(dyc)
-		st, ct := math.Sincos(theta)
+		var yc, dyc float64
+		if x < p {
+			yc = invP2 * (2.0*p*x - x*x)
+			dyc = twoMInvP2 * (p - x)
+		} else {
+			yc = invOM2 * (oneMinus2P + 2.0*p*x - x*x)
+			dyc = twoMInvOM2 * (p - x)
+		}
+		invHyp := 1.0 / math.Sqrt(1.0+dyc*dyc)
+		st := dyc * invHyp
+		ct := invHyp
 		upper[i] = math3d.Vec2{X: x - yt*st, Y: yc + yt*ct}
 		lower[i] = math3d.Vec2{X: x + yt*st, Y: yc - yt*ct}
 	}
 	upper[0] = math3d.Vec2{X: 0, Y: 0}
 	lower[0] = math3d.Vec2{X: 0, Y: 0}
 	if closedTE {
-		upper[len(xs)-1] = math3d.Vec2{X: 1, Y: 0}
-		lower[len(xs)-1] = math3d.Vec2{X: 1, Y: 0}
+		upper[n-1] = math3d.Vec2{X: 1, Y: 0}
+		lower[n-1] = math3d.Vec2{X: 1, Y: 0}
 	}
 
-	sec := buildSection(fmt.Sprintf("NACA %d%d%02d", int(math.Round(m*100)), int(math.Round(p*10)), int(math.Round(t*100))), upper, lower)
+	sec := buildSectionInto(formatNACA4ID(m, p, t), upper, lower, pts)
 	sec.LERadius = 1.1019 * t * t
 	return sec
 }
@@ -368,6 +438,44 @@ func Diamond(t, xMax float64, nPerSide int) (*Section, error) {
 	return sec, nil
 }
 
+func evalClassFunc(psi, n1, n2 float64) float64 {
+	if n1 == 0.5 && n2 == 1.0 {
+		return math.Sqrt(psi) * (1.0 - psi)
+	}
+	return math.Pow(psi, n1) * math.Pow(1.0-psi, n2)
+}
+
+func evalBernstein(psi float64, weights []float64) float64 {
+	order := len(weights) - 1
+	if order < 0 {
+		return 0
+	}
+	if order == 0 {
+		return weights[0]
+	}
+	om := 1.0 - psi
+	if order < len(pascalTable) {
+		var pOm [16]float64
+		pOm[0] = 1.0
+		for k := 1; k <= order; k++ {
+			pOm[k] = pOm[k-1] * om
+		}
+		row := &pascalTable[order]
+		var shape float64
+		pPsi := 1.0
+		for i, w := range weights {
+			shape += w * row[i] * pPsi * pOm[order-i]
+			pPsi *= psi
+		}
+		return shape
+	}
+	var shape float64
+	for i, w := range weights {
+		shape += w * binomial(order, i) * math.Pow(psi, float64(i)) * math.Pow(om, float64(order-i))
+	}
+	return shape
+}
+
 // EvalCST evaluates Kulfan's Class-Shape Transformation at psi in [0, 1].
 func EvalCST(psi float64, weights []float64, n1, n2, teOffset float64) float64 {
 	if psi <= 0 {
@@ -376,13 +484,7 @@ func EvalCST(psi float64, weights []float64, n1, n2, teOffset float64) float64 {
 	if psi >= 1 {
 		return teOffset
 	}
-	class := math.Pow(psi, n1) * math.Pow(1.0-psi, n2)
-	order := len(weights) - 1
-	var shape float64
-	for i, w := range weights {
-		shape += w * binomial(order, i) * math.Pow(psi, float64(i)) * math.Pow(1.0-psi, float64(order-i))
-	}
-	return class*shape + psi*teOffset
+	return evalClassFunc(psi, n1, n2)*evalBernstein(psi, weights) + psi*teOffset
 }
 
 // FromCST constructs an airfoil Section from upper and lower CST Bernstein weights.
@@ -390,16 +492,71 @@ func FromCST(id string, upperW, lowerW []float64, n1, n2, teGap float64, nPerSid
 	if len(upperW) == 0 || len(lowerW) == 0 {
 		return nil, errors.New("airfoil: empty CST weights")
 	}
-	xs := CosineSpacing(nPerSide)
-	upper := make([]math3d.Vec2, len(xs))
-	lower := make([]math3d.Vec2, len(xs))
-	for i, x := range xs {
-		upper[i] = math3d.Vec2{X: x, Y: EvalCST(x, upperW, n1, n2, 0.5*teGap)}
-		lower[i] = math3d.Vec2{X: x, Y: EvalCST(x, lowerW, n1, n2, -0.5*teGap)}
+	if nPerSide < 2 {
+		nPerSide = 2
 	}
-	sec := buildSection(id, upper, lower)
-	sec.UpperCST = append([]float64(nil), upperW...)
-	sec.LowerCST = append([]float64(nil), lowerW...)
+	var xs []float64
+	var xBuf [129]float64
+	if nPerSide == 65 {
+		xs = cosineSpacing65[:]
+	} else if nPerSide <= len(xBuf) {
+		xs = fillCosineSpacing(xBuf[:nPerSide])
+	} else {
+		xs = CosineSpacing(nPerSide)
+	}
+	n := len(xs)
+	slab := make([]math3d.Vec2, 4*n-1)
+	upper := slab[0:n:n]
+	lower := slab[n : 2*n : 2*n]
+	pts := slab[2*n : 4*n-1 : 4*n-1]
+	halfTE := 0.5 * teGap
+
+	if len(upperW) == len(lowerW) && len(upperW)-1 < len(pascalTable) {
+		order := len(upperW) - 1
+		row := &pascalTable[order]
+		var pOm [16]float64
+		pOm[0] = 1.0
+		for i, x := range xs {
+			if x <= 0 {
+				upper[i] = math3d.Vec2{X: x, Y: 0}
+				lower[i] = math3d.Vec2{X: x, Y: 0}
+				continue
+			}
+			if x >= 1 {
+				upper[i] = math3d.Vec2{X: x, Y: halfTE}
+				lower[i] = math3d.Vec2{X: x, Y: -halfTE}
+				continue
+			}
+			class := evalClassFunc(x, n1, n2)
+			om := 1.0 - x
+			for k := 1; k <= order; k++ {
+				pOm[k] = pOm[k-1] * om
+			}
+			var sU, sL float64
+			pPsi := 1.0
+			for k := 0; k <= order; k++ {
+				b := row[k] * pPsi * pOm[order-k]
+				sU += upperW[k] * b
+				sL += lowerW[k] * b
+				pPsi *= x
+			}
+			te := x * halfTE
+			upper[i] = math3d.Vec2{X: x, Y: class*sU + te}
+			lower[i] = math3d.Vec2{X: x, Y: class*sL - te}
+		}
+	} else {
+		for i, x := range xs {
+			upper[i] = math3d.Vec2{X: x, Y: EvalCST(x, upperW, n1, n2, halfTE)}
+			lower[i] = math3d.Vec2{X: x, Y: EvalCST(x, lowerW, n1, n2, -halfTE)}
+		}
+	}
+
+	sec := buildSectionInto(id, upper, lower, pts)
+	wSlab := make([]float64, len(upperW)+len(lowerW))
+	copy(wSlab, upperW)
+	copy(wSlab[len(upperW):], lowerW)
+	sec.UpperCST = wSlab[0:len(upperW):len(upperW)]
+	sec.LowerCST = wSlab[len(upperW) : len(wSlab) : len(wSlab)]
 	if n1 == 0.5 && len(upperW) > 0 {
 		sec.LERadius = 0.5 * upperW[0] * upperW[0]
 	}
@@ -591,27 +748,73 @@ func ImportSeligDatFromPath(path string) (model.AirfoilSpec, error) {
 }
 
 func buildSection(id string, upper, lower []math3d.Vec2) *Section {
+	pts := make([]math3d.Vec2, len(upper)+len(lower)-1)
+	return buildSectionInto(id, upper, lower, pts)
+}
+
+func buildSectionInto(id string, upper, lower, pts []math3d.Vec2) *Section {
 	// Assemble canonical TE-upper -> LE -> TE-lower loop without duplicating LE.
-	pts := make([]math3d.Vec2, 0, len(upper)+len(lower)-1)
+	k := 0
 	for i := len(upper) - 1; i >= 0; i-- {
-		pts = append(pts, upper[i])
+		pts[k] = upper[i]
+		k++
 	}
 	for i := 1; i < len(lower); i++ {
-		pts = append(pts, lower[i])
+		pts[k] = lower[i]
+		k++
 	}
 
 	sec := &Section{
 		ID:     id,
-		Points: pts,
+		Points: pts[:k],
 		Upper:  upper,
 		Lower:  lower,
 		Chord:  1.0,
 	}
 
-	// Compute max thickness, max camber, and TE gap.
+	// Compute max thickness, max camber, and TE gap using O(N + 101) monotonic cursors.
+	uLast := len(upper) - 1
+	lLast := len(lower) - 1
+	ui, li := 0, 0
 	for i := 0; i <= 100; i++ {
-		x := float64(i) / 100.0
-		yc, th := sec.CamberAt(x)
+		x := float64(i) * 0.01
+		var yu, yl float64
+		if len(upper) > 0 {
+			if x <= upper[0].X {
+				yu = upper[0].Y
+			} else if x >= upper[uLast].X {
+				yu = upper[uLast].Y
+			} else {
+				for ui < uLast-1 && upper[ui+1].X < x {
+					ui++
+				}
+				dx := upper[ui+1].X - upper[ui].X
+				if dx <= 1e-15 {
+					yu = upper[ui].Y
+				} else {
+					yu = upper[ui].Y + ((x-upper[ui].X)/dx)*(upper[ui+1].Y-upper[ui].Y)
+				}
+			}
+		}
+		if len(lower) > 0 {
+			if x <= lower[0].X {
+				yl = lower[0].Y
+			} else if x >= lower[lLast].X {
+				yl = lower[lLast].Y
+			} else {
+				for li < lLast-1 && lower[li+1].X < x {
+					li++
+				}
+				dx := lower[li+1].X - lower[li].X
+				if dx <= 1e-15 {
+					yl = lower[li].Y
+				} else {
+					yl = lower[li].Y + ((x-lower[li].X)/dx)*(lower[li+1].Y-lower[li].Y)
+				}
+			}
+		}
+		yc := 0.5 * (yu + yl)
+		th := yu - yl
 		if th > sec.ThicknessRatio {
 			sec.ThicknessRatio = th
 			sec.MaxThickX = x
@@ -621,7 +824,7 @@ func buildSection(id string, upper, lower []math3d.Vec2) *Section {
 			sec.MaxCamberX = x
 		}
 	}
-	sec.TEGap = math.Abs(upper[len(upper)-1].Y - lower[len(lower)-1].Y)
+	sec.TEGap = math.Abs(upper[uLast].Y - lower[lLast].Y)
 	return sec
 }
 

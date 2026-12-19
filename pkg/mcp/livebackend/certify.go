@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 
 	"github.com/NullPunktsystems/Aperture/pkg/aero/geombridge"
 	"github.com/NullPunktsystems/Aperture/pkg/atmo"
@@ -145,11 +147,19 @@ func (lb *LiveBackend) handleAircraftCertifyBuild(ctx context.Context, m *model.
 	}
 
 	pngPath := filepath.Join(outDir, "contact_sheet.png")
-	if fi, lErr := os.Lstat(pngPath); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("refusing to overwrite symlink %q", pngPath)}
-	}
-	if err := os.WriteFile(pngPath, pngBytes, 0o644); err != nil {
+	pngFile, err := os.OpenFile(pngPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, &mcp.DomainError{Code: mcp.ErrInvalidParameter, Message: fmt.Sprintf("refusing to overwrite symlink %q", pngPath)}
+		}
 		return nil, fmt.Errorf("write contact sheet %q: %w", pngPath, err)
+	}
+	if _, err := pngFile.Write(pngBytes); err != nil {
+		_ = pngFile.Close()
+		return nil, fmt.Errorf("write contact sheet %q: %w", pngPath, err)
+	}
+	if err := pngFile.Close(); err != nil {
+		return nil, fmt.Errorf("close contact sheet %q: %w", pngPath, err)
 	}
 
 	sum := sha256.Sum256(pngBytes)

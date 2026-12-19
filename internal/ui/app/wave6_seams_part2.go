@@ -29,6 +29,9 @@ import (
 )
 
 func clampWave6(v, lo, hi float64) float64 {
+	if math.IsNaN(v) {
+		return lo
+	}
 	if v < lo {
 		return lo
 	}

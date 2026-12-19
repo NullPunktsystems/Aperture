@@ -140,11 +140,16 @@ func EvaluateHover(cfg RotorConfig, grossMassKg, altM, rhoOverride float64) (Hov
 	if err != nil {
 		return HoverResult{}, err
 	}
+	res, _, err := evaluateHoverSanitized(rc, grossMassKg, altM, rhoOverride)
+	return res, err
+}
+
+func evaluateHoverSanitized(rc RotorConfig, grossMassKg, altM, rhoOverride float64) (HoverResult, float64, error) {
 	if !isFinite(grossMassKg) || grossMassKg <= 0 {
-		return HoverResult{}, errors.New("rotorcraft: grossMassKg must be > 0")
+		return HoverResult{}, 0, errors.New("rotorcraft: grossMassKg must be > 0")
 	}
 	if !isFinite(altM) {
-		return HoverResult{}, errors.New("rotorcraft: non-finite altitude")
+		return HoverResult{}, 0, errors.New("rotorcraft: non-finite altitude")
 	}
 	atmoSt := atmo.DefaultISA().Sample(altM)
 	rho := atmoSt.Rho
@@ -152,16 +157,17 @@ func EvaluateHover(cfg RotorConfig, grossMassKg, altM, rhoOverride float64) (Hov
 		rho = rhoOverride
 	}
 	if rho <= 1e-6 {
-		return HoverResult{}, errors.New("rotorcraft: invalid air density")
+		return HoverResult{}, 0, errors.New("rotorcraft: invalid air density")
 	}
 
 	weightN := grossMassKg * g0
 	totalThrustN := weightN * (1.0 + rc.DownloadFrac)
-	perRotorT := totalThrustN / float64(rc.NumRotors)
+	numRotorsF := float64(rc.NumRotors)
+	perRotorT := totalThrustN / numRotorsF
 
 	fullDisk1 := math.Pi * rc.RadiusM * rc.RadiusM
 	effDisk1 := fullDisk1 * (1.0 - rc.HubCutoutFrac*rc.HubCutoutFrac)
-	totalDiskArea := float64(rc.NumRotors) * effDisk1
+	totalDiskArea := numRotorsF * effDisk1
 	dlNm2 := weightN / totalDiskArea
 	dlKgm2 := grossMassKg / totalDiskArea
 
@@ -171,14 +177,16 @@ func EvaluateHover(cfg RotorConfig, grossMassKg, altM, rhoOverride float64) (Hov
 
 	// Non-dimensional rotor thrust coefficient & wake swirl + induced power:
 	vTip := rc.TipSpeedMS
-	ct := perRotorT / (rho * fullDisk1 * vTip * vTip)
+	rhoFullV2 := rho * fullDisk1 * vTip * vTip
+	ct := perRotorT / rhoFullV2
 	pInducedBase := rc.InducedKappa * rc.CoaxialFactor * pIdeal
 	pSwirl := pInducedBase * (rc.SwirlFactor * ct)
 	pInducedTot := pInducedBase + pSwirl
 
 	// Blade-element profile power P0 = N_rotors * (sigma * Cd0 / 8) * rho * A_1 * V_tip^3:
 	cp0 := (rc.Solidity * rc.Cd0Blade) / 8.0
-	pProfile := float64(rc.NumRotors) * cp0 * rho * fullDisk1 * vTip * vTip * vTip
+	rhoFullV3 := rhoFullV2 * vTip
+	pProfile := numRotorsF * cp0 * rhoFullV3
 
 	pRotorTot := pInducedTot + pProfile
 	pShaft := pRotorTot * (1.0 + rc.AuxShaftFrac)
@@ -188,7 +196,7 @@ func EvaluateHover(cfg RotorConfig, grossMassKg, altM, rhoOverride float64) (Hov
 	if pRotorTot > 1e-9 {
 		fm = clamp(pIdeal/pRotorTot, 0.0, 1.0)
 	}
-	cp := (pRotorTot / float64(rc.NumRotors)) / (rho * fullDisk1 * vTip * vTip * vTip)
+	cp := (pRotorTot / numRotorsF) / rhoFullV3
 	meanCL := 6.0 * ct / math.Max(rc.Solidity, 1e-4)
 	tipMach := vTip / math.Max(atmoSt.SpeedOfSound, 1.0)
 	pLoad := 0.0
@@ -218,7 +226,7 @@ func EvaluateHover(cfg RotorConfig, grossMassKg, altM, rhoOverride float64) (Hov
 		TipMach:             tipMach,
 		BladeStallRisk:      meanCL > 1.25,
 		CompressibilityRisk: tipMach > 0.82,
-	}, nil
+	}, rho, nil
 }
 
 // EvaluateForwardRotorPower solves Glauert oblique-inflow momentum balance and blade profile
@@ -230,11 +238,14 @@ func EvaluateForwardRotorPower(cfg RotorConfig, grossMassKg, airspeedMS, flatPla
 	if !isFinite(flatPlateAreaM2) || flatPlateAreaM2 < 0 {
 		return ForwardFlightResult{}, errors.New("rotorcraft: invalid flatPlateAreaM2")
 	}
-	hov, err := EvaluateHover(cfg, grossMassKg, altM, rhoOverride)
+	rc, err := cfg.Sanitize()
 	if err != nil {
 		return ForwardFlightResult{}, err
 	}
-	rc, _ := cfg.Sanitize()
+	hov, rho, err := evaluateHoverSanitized(rc, grossMassKg, altM, rhoOverride)
+	if err != nil {
+		return ForwardFlightResult{}, err
+	}
 	if airspeedMS < 1e-4 {
 		return ForwardFlightResult{
 			AirspeedMS:        0,
@@ -251,12 +262,6 @@ func EvaluateForwardRotorPower(cfg RotorConfig, grossMassKg, airspeedMS, flatPla
 		}, nil
 	}
 
-	atmoSt := atmo.DefaultISA().Sample(altM)
-	rho := atmoSt.Rho
-	if isFinite(rhoOverride) && rhoOverride > 0 {
-		rho = rhoOverride
-	}
-
 	fEq := flatPlateAreaM2
 	if fEq <= 0 {
 		fEq = 0.025 * hov.TotalDiskAreaM2
@@ -265,22 +270,27 @@ func EvaluateForwardRotorPower(cfg RotorConfig, grossMassKg, airspeedMS, flatPla
 	// Download vanishes rapidly once wake washes aft in forward flight:
 	dlFade := math.Exp(-airspeedMS / 6.0)
 	vertForceN := hov.GrossWeightN * (1.0 + rc.DownloadFrac*dlFade)
-	thrustN := math.Hypot(vertForceN, dragN)
+	thrustN := math.Sqrt(vertForceN*vertForceN + dragN*dragN)
 	alphaD := math.Atan2(dragN, vertForceN)
 
 	// Glauert forward-flight inflow fixed-point / Newton iteration:
 	// vi = vhT^2 / sqrt((V*cos(alphaD))^2 + (V*sin(alphaD) + vi)^2)
 	vhT2 := thrustN / (2.0 * rho * hov.TotalDiskAreaM2)
-	vx := airspeedMS * math.Cos(alphaD)
-	vz := airspeedMS * math.Sin(alphaD)
+	invThrust := 1.0 / thrustN
+	vx := airspeedMS * (vertForceN * invThrust)
+	vz := airspeedMS * (dragN * invThrust)
+	vx2 := vx * vx
 	vi := math.Sqrt(vhT2)
 	for iter := 0; iter < 20; iter++ {
-		uTot := math.Hypot(vx, vz+vi)
+		vzvi := vz + vi
+		uTot2 := vx2 + vzvi*vzvi
+		uTot := math.Sqrt(uTot2)
 		if uTot < 1e-6 {
 			break
 		}
-		f := vi - vhT2/uTot
-		df := 1.0 + vhT2*(vz+vi)/(uTot*uTot*uTot)
+		invU := 1.0 / uTot
+		f := vi - vhT2*invU
+		df := 1.0 + vhT2*vzvi*(invU/uTot2)
 		step := f / df
 		vi = math.Max(0, vi-step)
 		if math.Abs(step) < 1e-10 {
@@ -323,17 +333,20 @@ func SolveGlauertObliqueInflow(thrustN, rho, diskAreaM2, vAxialMS, vEdgeMS float
 	}
 	vh2 := thrustN / (2.0 * rho * diskAreaM2)
 	vi := math.Sqrt(vh2)
-	if math.Hypot(vAxialMS, vEdgeMS) < 1e-5 {
+	vEdge2 := vEdgeMS * vEdgeMS
+	if vAxialMS*vAxialMS+vEdge2 < 1e-10 {
 		return vi
 	}
 	for iter := 0; iter < 24; iter++ {
 		vzTot := math.Max(0, vAxialMS+vi)
-		uTot := math.Hypot(vEdgeMS, vzTot)
+		uTot2 := vEdge2 + vzTot*vzTot
+		uTot := math.Sqrt(uTot2)
 		if uTot < 1e-6 {
 			return math.Sqrt(vh2)
 		}
-		f := vi - vh2/uTot
-		df := 1.0 + vh2*vzTot/(uTot*uTot*uTot)
+		invU := 1.0 / uTot
+		f := vi - vh2*invU
+		df := 1.0 + vh2*vzTot*(invU/uTot2)
 		step := f / math.Max(df, 0.2)
 		vi = math.Max(0, vi-step)
 		if math.Abs(step) < 1e-10 {

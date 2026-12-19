@@ -32,6 +32,7 @@ func main() {
 	flag.Parse()
 
 	var out *os.File
+	var outFile *os.File
 	if *outPath == "" {
 		out = os.Stdout
 	} else {
@@ -46,7 +47,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "aperture-datagen: create %s: %v\n", *outPath, err)
 			os.Exit(1)
 		}
-		defer f.Close()
+		outFile = f
 		out = f
 	}
 
@@ -76,8 +77,17 @@ func main() {
 		os.Exit(2)
 	}
 	if err != nil {
+		if outFile != nil {
+			_ = outFile.Close()
+		}
 		fmt.Fprintf(os.Stderr, "aperture-datagen: %v\n", err)
 		os.Exit(1)
+	}
+	if outFile != nil {
+		if err := outFile.Close(); err != nil {
+			fmt.Fprintf(os.Stderr, "aperture-datagen: close %s: %v\n", *outPath, err)
+			os.Exit(1)
+		}
 	}
 	fmt.Fprintf(os.Stderr, "aperture-datagen: task=%s wrote %d/%d clean samples (%s) in %v\n",
 		*task, n, *samples, *format, time.Since(t0).Round(time.Millisecond))

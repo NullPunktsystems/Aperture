@@ -442,7 +442,14 @@ func (s *AeroStructW8SubTab) WaitIdle(timeout time.Duration) bool {
 	if s == nil {
 		return true
 	}
-	deadline := time.Now().Add(timeout)
+	if timeout <= 0 {
+		s.mu.RLock()
+		idle := !s.coupledComputing && !s.flutterComputing
+		s.mu.RUnlock()
+		return idle
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	for {
 		s.mu.RLock()
 		cBusy, cCh := s.coupledComputing, s.coupledDone
@@ -451,10 +458,6 @@ func (s *AeroStructW8SubTab) WaitIdle(timeout time.Duration) bool {
 
 		if !cBusy && !fBusy {
 			return true
-		}
-		rem := time.Until(deadline)
-		if rem <= 0 {
-			return false
 		}
 		var waitCh chan struct{}
 		if cBusy && cCh != nil {
@@ -466,7 +469,7 @@ func (s *AeroStructW8SubTab) WaitIdle(timeout time.Duration) bool {
 		}
 		select {
 		case <-waitCh:
-		case <-time.After(rem):
+		case <-timer.C:
 			return false
 		}
 	}

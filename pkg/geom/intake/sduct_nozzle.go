@@ -104,6 +104,8 @@ func SDuctLoft(spec SDuctSpec) (*EvaluatedSDuct, error) {
 	uAxis = uAxis.Sub(tangents[0].Scale(uAxis.Dot(tangents[0]))).Normalized()
 	vAxis := tangents[0].Cross(uAxis).Normalized()
 
+	innerSlab := make([]math3d.Vec3, nSt*sductCircSegs)
+	outerSlab := make([]math3d.Vec3, nSt*sductCircSegs)
 	innerRings := make([][]math3d.Vec3, nSt)
 	outerRings := make([][]math3d.Vec3, nSt)
 	stations := make([]SDuctStation, nSt)
@@ -141,8 +143,9 @@ func SDuctLoft(spec SDuctSpec) (*EvaluatedSDuct, error) {
 		hh := math.Sqrt(targetArea / math.Max(unitFactor*aspect, 1e-9))
 		hw := aspect * hh
 
-		innerRings[i] = sampleFrameSuperellipseRing(centers[i], uAxis, vAxis, hw, hh, exp, topE, botE, sductCircSegs)
-		outerRings[i] = sampleFrameSuperellipseRing(centers[i], uAxis, vAxis, hw+wall, hh+wall, exp, topE, botE, sductCircSegs)
+		off := i * sductCircSegs
+		innerRings[i] = sampleFrameSuperellipseRingInto(innerSlab[off:off+sductCircSegs:off+sductCircSegs], centers[i], uAxis, vAxis, hw, hh, exp, topE, botE)
+		outerRings[i] = sampleFrameSuperellipseRingInto(outerSlab[off:off+sductCircSegs:off+sductCircSegs], centers[i], uAxis, vAxis, hw+wall, hh+wall, exp, topE, botE)
 
 		stations[i] = SDuctStation{
 			Frac:            u,
@@ -206,23 +209,48 @@ func diffusionFraction(kind DiffusionScheduleKind, u float64) float64 {
 
 // sampleSuperellipseUnitArea returns Area / (hw * hh) for unit semi-axes (close to pi for exp=2, 4 for exp->inf).
 func sampleSuperellipseUnitArea(baseExp, topExp, botExp float64, n int) float64 {
+	topE := baseExp
+	if topExp > 0 {
+		topE = topExp
+	}
+	if topE <= 0 {
+		topE = 2.0
+	}
+	botE := baseExp
+	if botExp > 0 {
+		botE = botExp
+	}
+	if botE <= 0 {
+		botE = 2.0
+	}
+	pTop := 2.0 / topE
+	pBot := 2.0 / botE
+	tbl := unitCircleTable(n)
 	dTh := 2.0 * math.Pi / float64(n)
 	var sum2 float64
 	var prevY, prevZ float64
 	for j := 0; j <= n; j++ {
-		st, ct := math.Sincos(dTh * float64(j%n))
-		exp := baseExp
-		if st >= 0 && topExp > 0 {
-			exp = topExp
-		} else if st < 0 && botExp > 0 {
-			exp = botExp
+		idx := j
+		if idx == n {
+			idx = 0
 		}
-		if exp <= 0 {
-			exp = 2.0
+		var st, ct float64
+		if tbl != nil {
+			st, ct = tbl[idx][0], tbl[idx][1]
+		} else {
+			st, ct = math.Sincos(dTh * float64(idx))
 		}
-		p := 2.0 / exp
-		y := signedPow(ct, p)
-		z := signedPow(st, p)
+		p := pBot
+		if st >= 0 {
+			p = pTop
+		}
+		var y, z float64
+		if p == 1.0 {
+			y, z = ct, st
+		} else {
+			y = signedPow(ct, p)
+			z = signedPow(st, p)
+		}
 		if j > 0 {
 			sum2 += prevY*z - y*prevZ
 		}
@@ -232,23 +260,68 @@ func sampleSuperellipseUnitArea(baseExp, topExp, botExp float64, n int) float64 
 }
 
 func sampleFrameSuperellipseRing(center, uAxis, vAxis math3d.Vec3, hw, hh, baseExp, topExp, botExp float64, nCirc int) []math3d.Vec3 {
-	ring := make([]math3d.Vec3, nCirc)
+	return sampleFrameSuperellipseRingInto(make([]math3d.Vec3, nCirc), center, uAxis, vAxis, hw, hh, baseExp, topExp, botExp)
+}
+
+func sampleFrameSuperellipseRingInto(ring []math3d.Vec3, center, uAxis, vAxis math3d.Vec3, hw, hh, baseExp, topExp, botExp float64) []math3d.Vec3 {
+	nCirc := len(ring)
+	tbl := unitCircleTable(nCirc)
 	dTh := 2.0 * math.Pi / float64(nCirc)
+	topE := baseExp
+	if topExp > 0 {
+		topE = topExp
+	}
+	if topE <= 0 {
+		topE = 2.0
+	}
+	botE := baseExp
+	if botExp > 0 {
+		botE = botExp
+	}
+	if botE <= 0 {
+		botE = 2.0
+	}
+	pTop := 2.0 / topE
+	pBot := 2.0 / botE
+
+	if pTop == 1.0 && pBot == 1.0 && tbl != nil {
+		uScaled := math3d.Vec3{X: uAxis.X * hw, Y: uAxis.Y * hw, Z: uAxis.Z * hw}
+		vScaled := math3d.Vec3{X: vAxis.X * hh, Y: vAxis.Y * hh, Z: vAxis.Z * hh}
+		for j := 0; j < nCirc; j++ {
+			st, ct := tbl[j][0], tbl[j][1]
+			ring[j] = math3d.Vec3{
+				X: center.X + uScaled.X*ct + vScaled.X*st,
+				Y: center.Y + uScaled.Y*ct + vScaled.Y*st,
+				Z: center.Z + uScaled.Z*ct + vScaled.Z*st,
+			}
+		}
+		return ring
+	}
+
 	for j := 0; j < nCirc; j++ {
-		st, ct := math.Sincos(dTh * float64(j))
-		exp := baseExp
-		if st >= 0 && topExp > 0 {
-			exp = topExp
-		} else if st < 0 && botExp > 0 {
-			exp = botExp
+		var st, ct float64
+		if tbl != nil {
+			st, ct = tbl[j][0], tbl[j][1]
+		} else {
+			st, ct = math.Sincos(dTh * float64(j))
 		}
-		if exp <= 0 {
-			exp = 2.0
+		p := pBot
+		if st >= 0 {
+			p = pTop
 		}
-		p := 2.0 / exp
-		dy := hw * signedPow(ct, p)
-		dz := hh * signedPow(st, p)
-		ring[j] = center.Add(uAxis.Scale(dy)).Add(vAxis.Scale(dz))
+		var dy, dz float64
+		if p == 1.0 {
+			dy = hw * ct
+			dz = hh * st
+		} else {
+			dy = hw * signedPow(ct, p)
+			dz = hh * signedPow(st, p)
+		}
+		ring[j] = math3d.Vec3{
+			X: center.X + uAxis.X*dy + vAxis.X*dz,
+			Y: center.Y + uAxis.Y*dy + vAxis.Y*dz,
+			Z: center.Z + uAxis.Z*dy + vAxis.Z*dz,
+		}
 	}
 	return ring
 }
@@ -295,6 +368,8 @@ func EvaluateNozzle(spec NozzleSpec) (*EvaluatedNozzle, error) {
 		nDiv = 10
 	}
 	nTot := nConv + nDiv
+	innerSlab := make([]math3d.Vec3, nTot*nozzleCircSegs)
+	outerSlab := make([]math3d.Vec3, nTot*nozzleCircSegs)
 	innerRings := make([][]math3d.Vec3, nTot)
 	outerRings := make([][]math3d.Vec3, nTot)
 	uAxis := math3d.Vec3{X: 0, Y: 1, Z: 0}
@@ -321,8 +396,9 @@ func EvaluateNozzle(spec NozzleSpec) (*EvaluatedNozzle, error) {
 			rOuter = rInner + 0.004
 		}
 		c := math3d.Vec3{X: spec.OriginCAD.X + xRel, Y: spec.OriginCAD.Y, Z: spec.OriginCAD.Z}
-		innerRings[i] = sampleFrameSuperellipseRing(c, uAxis, vAxis, rInner, rInner, 2.0, 0, 0, nozzleCircSegs)
-		outerRings[i] = sampleFrameSuperellipseRing(c, uAxis, vAxis, rOuter, rOuter, 2.0, 0, 0, nozzleCircSegs)
+		off := i * nozzleCircSegs
+		innerRings[i] = sampleFrameSuperellipseRingInto(innerSlab[off:off+nozzleCircSegs:off+nozzleCircSegs], c, uAxis, vAxis, rInner, rInner, 2.0, 0, 0)
+		outerRings[i] = sampleFrameSuperellipseRingInto(outerSlab[off:off+nozzleCircSegs:off+nozzleCircSegs], c, uAxis, vAxis, rOuter, rOuter, 2.0, 0, 0)
 	}
 
 	aIn := math.Pi * rIn * rIn
