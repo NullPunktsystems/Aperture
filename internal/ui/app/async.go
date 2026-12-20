@@ -81,15 +81,29 @@ func (c *Controller) ActiveWorkspace() WorkspaceKind {
 func (c *Controller) SetWorkspace(ws WorkspaceKind) {
 	switch ws {
 	case WorkspaceModel:
+		c.mu.Lock()
 		c.Mode = ModeCAD
+		c.mu.Unlock()
 	case WorkspaceAnalyze:
-		c.SetAnalyzeSubTab(c.AnalyzeSubTab)
+		c.mu.RLock()
+		tab := c.AnalyzeSubTab
+		c.mu.RUnlock()
+		c.SetAnalyzeSubTab(tab)
+		return
 	case WorkspaceFly:
+		c.mu.Lock()
 		c.Mode = ModeFlightFBW
+		c.mu.Unlock()
 	case WorkspaceOptimize:
+		c.mu.Lock()
 		c.Mode = ModeEvolution
+		c.mu.Unlock()
 	case WorkspaceExport:
-		c.SetExportSubTab(c.ExportSubTab)
+		c.mu.RLock()
+		tab := c.ExportSubTab
+		c.mu.RUnlock()
+		c.SetExportSubTab(tab)
+		return
 	}
 	c.MarkDirty(DirtyLayout)
 }
@@ -99,6 +113,7 @@ func (c *Controller) SetAnalyzeSubTab(tab int) {
 	if tab < 0 || tab > 3 {
 		tab = 0
 	}
+	c.mu.Lock()
 	c.AnalyzeSubTab = tab
 	switch tab {
 	case 0:
@@ -108,6 +123,7 @@ func (c *Controller) SetAnalyzeSubTab(tab int) {
 	case 3:
 		c.Mode = ModeStealthRadar
 	}
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 }
 
@@ -116,6 +132,7 @@ func (c *Controller) SetExportSubTab(tab int) {
 	if tab < 0 || tab > 3 {
 		tab = 0
 	}
+	c.mu.Lock()
 	c.ExportSubTab = tab
 	switch tab {
 	case 0, 1, 2:
@@ -123,6 +140,7 @@ func (c *Controller) SetExportSubTab(tab int) {
 	case 3:
 		c.Mode = ModeAIMCP
 	}
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 }
 
@@ -745,19 +763,21 @@ func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
 // updateFastHardwareCoupling recomputes lightweight packaging audit, built-up mass/CG,
 // and coupled hardware deltas without running synchronous UI-thread VLM/RCS or RebuildScene.
 func (c *Controller) updateFastHardwareCoupling(cur *model.AircraftModel) {
-	c.updateFastHardwareCouplingWith(cur, nil, true)
+	c.updateFastHardwareCouplingWith(cur, nil, true, true)
 }
 
 // updateFastMassDeltas recomputes built-up mass/CG and coupled T/W deltas synchronously
-// during live drag previews without mutating LiveHWPack (preserving the HardwareParts cache).
+// during live drag previews without mutating LiveHWPack or bumping physicsGen
+// (so transient previews/cancels never discard in-flight RefreshLivePhysics).
 func (c *Controller) updateFastMassDeltas(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout) {
-	c.updateFastHardwareCouplingWith(cur, hwOverride, false)
+	c.updateFastHardwareCouplingWith(cur, hwOverride, false, false)
 }
 
-func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout, includePackaging bool) {
+func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout, includePackaging bool, bumpPhysicsGen bool) {
 	if c == nil || cur == nil {
 		return
 	}
+	suppressed := c.SuppressedFeaturesSnapshot()
 	c.mu.RLock()
 	var hwSnap *hardware.HardwareLayout
 	if hwOverride != nil {
@@ -777,12 +797,18 @@ func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hw
 		mach = 0.65
 	}
 
+	effM, effHW := FilterSuppressedAircraft(cur, hwSnap, suppressed)
+
 	var packRep hardware.PackagingReport
 	if includePackaging {
-		packRep = hardware.AuditPackaging(cur, hwSnap)
+		packRep = hardware.AuditPackaging(effM, effHW)
 	}
-	massRep := hardware.ComputeBuiltUpMass(cur, hwSnap, matID)
-	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
+	massRep := hardware.ComputeBuiltUpMass(effM, effHW, matID)
+	deltas := hardware.ComputeCoupledDeltas(effM, effHW, mach)
+	rollup, _ := c.buildLiveMassRollup(effM, effHW, matID)
+	if len(effM.MassItems) == 0 && rollup.HasMass {
+		syncBuiltUpReportWithRollup(&massRep, rollup)
+	}
 
 	c.mu.Lock()
 	if includePackaging {
@@ -790,7 +816,11 @@ func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hw
 	}
 	c.LiveHWMass = massRep
 	c.LiveHWDeltas = deltas
-	c.physicsGen.Add(1)
+	c.LiveMass = rollup.Inertia
+	c.storeLiveMassRollup(rollup)
+	if bumpPhysicsGen {
+		c.physicsGen.Add(1)
+	}
 	c.mu.Unlock()
 }
 

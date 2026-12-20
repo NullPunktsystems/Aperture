@@ -555,6 +555,51 @@ func computeLiveBlueprint(ctx context.Context, m *model.AircraftModel, hw *hardw
 	return bp, findings
 }
 
+// EffectiveModelSnapshot returns the current AircraftModel with all Feature Tree
+// suppressed components excluded (suitable for CAD/geometry exports).
+func (c *Controller) EffectiveModelSnapshot() *model.AircraftModel {
+	if c == nil || c.Store == nil {
+		return nil
+	}
+	effM, _ := c.ActiveAircraftForPhysics()
+	return effM
+}
+
+// ensureFreshBlueprintForExport returns the cached LiveBlueprint if it matches
+// the current physicsGen and has populated sheets and TDP bytes; otherwise it
+// synchronously rebuilds them from ActiveAircraftForPhysics() so exports never
+// emit stale or suppressed geometry.
+func (c *Controller) ensureFreshBlueprintForExport() LiveBlueprintState {
+	if c == nil || c.Store == nil {
+		return LiveBlueprintState{}
+	}
+	curGen := c.physicsGen.Load()
+	c.mu.RLock()
+	bp := c.LiveBlueprint
+	stale := bp.PhysGen != curGen || len(bp.Sheets) == 0 || len(bp.TDPArchive) == 0
+	c.mu.RUnlock()
+	if !stale {
+		return bp
+	}
+	effM, effHW := c.ActiveAircraftForPhysics()
+	if effM == nil {
+		return bp
+	}
+	freshBP, freshDFM := computeLiveBlueprint(context.Background(), effM, effHW)
+	freshBP.PhysGen = curGen
+	c.mu.Lock()
+	if c.physicsGen.Load() == curGen {
+		freshBP.LastExported = c.LiveBlueprint.LastExported
+		freshBP.ActiveSheet = c.LiveBlueprint.ActiveSheet
+		c.LiveBlueprint = freshBP
+		if len(freshDFM) > 0 {
+			c.DFMFindings = freshDFM
+		}
+	}
+	c.mu.Unlock()
+	return freshBP
+}
+
 // ExportTDPToPath writes the active Engineering TDP ZIP to outPath, updates
 // LiveBlueprint.LastExported, logs to console, and pushes a toast.
 func (c *Controller) ExportTDPToPath(outPath string) (string, error) {
@@ -568,9 +613,8 @@ func (c *Controller) ExportTDPToPath(outPath string) (string, error) {
 	if err := evalgate.CheckASMETDPExport(); err != nil {
 		return "", err
 	}
-	c.mu.RLock()
-	data := c.LiveBlueprint.TDPArchive
-	c.mu.RUnlock()
+	bp := c.ensureFreshBlueprintForExport()
+	data := bp.TDPArchive
 	if len(data) == 0 {
 		return "", fmt.Errorf("no TDP archive built yet")
 	}

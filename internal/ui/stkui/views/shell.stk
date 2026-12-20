@@ -9,15 +9,15 @@ isRelease: false
 isProjectHub: false
 showExplorer: false
 showInspector: true
-aeroActive: false
 menuFileActive: false
 menuEditActive: false
 menuViewActive: false
 menuAircraftActive: false
 menuToolsActive: false
-showBottomConsole: false
 showHardwareModal: false
 showQuitModal: false
+showSaveAsModal: false
+saveAsPath:
 showCmdPalette: false
 themeLabel: Light
 aircraftName: Cessna 172
@@ -52,7 +52,6 @@ statusHint: Ready
   <overlay anchor="top-right" inset-x="10" inset-y="8">
     <glass class="topPill">
       <hstack gap="2" align="center">
-        <button ghost active="aeroActive" on:click="toggle_aero">Aero</button>
         <button ghost on:click="open_cmd_palette">Cmd</button>
         <button ghost active="showExplorer" on:click="toggle_explorer">Explorer</button>
         <button ghost active="showInspector" on:click="toggle_inspector">Inspector</button>

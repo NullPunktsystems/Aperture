@@ -159,7 +159,7 @@ func (c *Controller) ApplyParentingAttachments(specs []parenting.AttachmentSpec)
 	if err := c.CommitEditInteractive(cmd); err != nil {
 		return nil, err
 	}
-	c.SetWave4ParentingSpecs(specs)
+	c.setWave4ParentingSpecsRaw(specs)
 	c.RefreshCompGeomAsync()
 	return resolved, nil
 }

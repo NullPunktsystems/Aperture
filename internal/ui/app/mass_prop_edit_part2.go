@@ -188,10 +188,10 @@ func (c *Controller) AddParametricPropeller(diamM, pitchM float64, blades int, s
 	if cur == nil {
 		return false
 	}
-	if math.IsNaN(diamM) || math.IsInf(diamM, 0) || diamM <= 0.05 {
+	if math.IsNaN(diamM) || math.IsInf(diamM, 0) || diamM < 0.01 {
 		diamM = 0.45
 	}
-	if math.IsNaN(pitchM) || math.IsInf(pitchM, 0) || pitchM <= 0.02 {
+	if math.IsNaN(pitchM) || math.IsInf(pitchM, 0) || pitchM < 0.005 {
 		pitchM = 0.60 * diamM
 	}
 	if blades < 2 {
@@ -199,7 +199,7 @@ func (c *Controller) AddParametricPropeller(diamM, pitchM float64, blades int, s
 	} else if blades > 8 {
 		blades = 8
 	}
-	if math.IsNaN(spinnerDiaM) || math.IsInf(spinnerDiaM, 0) || spinnerDiaM <= 0.01 {
+	if math.IsNaN(spinnerDiaM) || math.IsInf(spinnerDiaM, 0) || spinnerDiaM < 0.001 {
 		spinnerDiaM = 0.16 * diamM
 	}
 	cfg := strings.ToLower(strings.TrimSpace(config))
@@ -257,10 +257,10 @@ func (c *Controller) UpdatePropellerParams(nIdx int, diamM, pitchM float64, blad
 	if cur == nil || nIdx < 0 || nIdx >= len(cur.Geometry.Nacelles) {
 		return false
 	}
-	if math.IsNaN(diamM) || math.IsInf(diamM, 0) || diamM <= 0.05 {
+	if math.IsNaN(diamM) || math.IsInf(diamM, 0) || diamM < 0.01 {
 		return false
 	}
-	if math.IsNaN(pitchM) || math.IsInf(pitchM, 0) || pitchM <= 0.02 {
+	if math.IsNaN(pitchM) || math.IsInf(pitchM, 0) || pitchM < 0.005 {
 		pitchM = 0.60 * diamM
 	}
 	if blades < 2 {
@@ -268,7 +268,7 @@ func (c *Controller) UpdatePropellerParams(nIdx int, diamM, pitchM float64, blad
 	} else if blades > 8 {
 		blades = 8
 	}
-	if math.IsNaN(spinnerDiaM) || math.IsInf(spinnerDiaM, 0) || spinnerDiaM <= 0.01 {
+	if math.IsNaN(spinnerDiaM) || math.IsInf(spinnerDiaM, 0) || spinnerDiaM < 0.001 {
 		spinnerDiaM = 0.16 * diamM
 	}
 	cfg := strings.ToLower(strings.TrimSpace(config))

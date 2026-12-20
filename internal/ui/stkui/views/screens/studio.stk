@@ -20,7 +20,7 @@ studioSamplesLabel: 64 spp
   <overlay anchor="bottom-center" inset-y="44">
     <glass class="topPill">
       <hstack gap="8" align="center">
-        <segmented bind="studioEnvIdx" on:change="set_studio_env" items="Hangar, Overcast, High Alt, Night" />
+        <segmented bind="studioEnvIdx" on:change="set_studio_env" items="Studio Dark, Hangar Day, Sunset, X-Ray" />
         <divider vertical height="18" />
         <button primary on:click="studio_render">Render Still</button>
         <button ghost on:click="fit_camera">Reset Cam</button>

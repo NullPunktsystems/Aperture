@@ -5,13 +5,15 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
-	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
@@ -68,13 +70,15 @@ type RunConfig struct {
 // Vulkan DMABUF viewport engine, and live state bindings to Aperture's Controller.
 // It imports ONLY github.com/NullPunktsystems/santokki/stk.
 type Shell struct {
-	proj      *stk.Project
-	app       *stk.App
-	ctrl      *uiapp.Controller
-	vp        *viewportEngine
-	onCommand func(cmd string)
-	onQuit    func(save bool)
-	forceQuit bool
+	proj         *stk.Project
+	app          *stk.App
+	liveApp      atomic.Pointer[stk.App]
+	ctrl         *uiapp.Controller
+	vp           *viewportEngine
+	onCommand    func(cmd string)
+	onQuit       func(save bool)
+	customOnQuit bool
+	forceQuit    bool
 
 	actions stk.Actions
 
@@ -92,24 +96,30 @@ type Shell struct {
 	releaseTabIdx     int
 	hwCategoryIdx     int
 	activeTool        string
-	showProjectHub    bool
-	showHardwareModal bool
-	showQuitModal     bool
-	showCmdPalette    bool
-	showCtxMenu       bool
-	ctxMenuOnPart     bool
-	ctxMenuX          int
-	ctxMenuY          int
-	activeTopMenu     string // "", "file", "edit", "view", "aircraft", "tools"
-	activeSwatch      string
-	physAoADeg        float64
-	flightThrottlePct int
-	showConsole       bool
-	lastFPS           float64
-	lastRenderMs      float64
-	statusHint        string
-	partCompIDs       []uint32
-	hwIDs             []string
+	showProjectHub       bool
+	showHardwareModal    bool
+	showQuitModal        bool
+	showSaveAsModal      bool
+	saveAsPath           string
+	pendingQuitAfterSave bool
+	showCmdPalette       bool
+	showCtxMenu          bool
+	ctxMenuOnPart        bool
+	ctxMenuX             int
+	ctxMenuY             int
+	activeTopMenu        string // "", "file", "edit", "view", "aircraft", "tools"
+	activeSwatch         string
+	physAoADeg           float64
+	flightThrottlePct    int
+	lastFlightStep       time.Time
+	lastFPS              float64
+	lastRenderMs         float64
+	statusHint           string
+	asyncHintMu          sync.Mutex
+	pendingHint          string
+	hasPendingHint       bool
+	partCompIDs          []uint32
+	hwIDs                []string
 }
 
 // NewShell initializes Aperture's multi-file .stk UI and constructs a headless
@@ -131,17 +141,7 @@ func NewShell(ctrl *uiapp.Controller, devDir string, lightTheme bool, onCommand 
 		flightThrottlePct: 72,
 		statusHint:        "Ready",
 	}
-	s.onQuit = func(save bool) {
-		if save && ctrl != nil {
-			if p, err := ctrl.AutosaveNow(); err == nil && p != "" {
-				ctrl.MarkSaved()
-			}
-		}
-		s.forceQuit = true
-		if s.app != nil {
-			s.app.Close()
-		}
-	}
+	s.onQuit = s.defaultOnQuit
 	s.wireViewportCallbacks()
 	s.centerCameraOnAircraft()
 	if ctrl != nil && ctrl.IsStartScreenOpen() {
@@ -154,6 +154,7 @@ func NewShell(ctrl *uiapp.Controller, devDir string, lightTheme bool, onCommand 
 		return nil, fmt.Errorf("stkui: init app: %w", err)
 	}
 	s.app = a
+	s.liveApp.Store(a)
 	s.syncState()
 	return s, nil
 }
@@ -225,17 +226,7 @@ func Run(cfg RunConfig) error {
 		flightThrottlePct: 72,
 		statusHint:        "Ready",
 	}
-	s.onQuit = func(save bool) {
-		if save && ctrl != nil {
-			if p, err := ctrl.AutosaveNow(); err == nil && p != "" {
-				ctrl.MarkSaved()
-			}
-		}
-		s.forceQuit = true
-		if s.app != nil {
-			s.app.Close()
-		}
-	}
+	s.onQuit = s.defaultOnQuit
 	s.wireViewportCallbacks()
 	s.centerCameraOnAircraft()
 	if os.Getenv("APERTURE_STK_EXPLORER") == "1" {
@@ -261,6 +252,7 @@ func Run(cfg RunConfig) error {
 	appCfg.OnStart = func(a *stk.App) {
 		liveApp = a
 		s.app = a
+		s.liveApp.Store(a)
 		s.syncState()
 	}
 	return stk.Run(appCfg)
@@ -272,11 +264,11 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		WidthDp:       widthDp,
 		HeightDp:      heightDp,
 		LightTheme:    !s.dark,
-		LiveHUDHz:     240,
 		Project:       s.proj,
 		InitialScreen: ScreenShell,
 		OnAction: func(a *stk.App, ev stk.Event) {
 			s.app = a
+			s.liveApp.Store(a)
 			if fn, ok := s.actions[ev.Action]; ok && fn != nil {
 				fn(ev)
 			}
@@ -287,6 +279,7 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		},
 		OnChange: func(a *stk.App, ev stk.Event) {
 			s.app = a
+			s.liveApp.Store(a)
 			if fn, ok := s.actions[ev.Action]; ok && fn != nil {
 				fn(ev)
 			}
@@ -297,11 +290,28 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		},
 		OnViewportRender: func(a *stk.App, _ string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
 			s.app = a
+			s.liveApp.Store(a)
 			if s.ctrl != nil {
 				// Keep 3D orbit pivot dead-center on the aircraft mesh centroid
 				// with zero artificial NDC horizontal/vertical offset.
 				s.ctrl.Camera.OffsetX = 0
 				s.ctrl.Camera.OffsetY = 0
+				if s.ctrl.LiveFlyActive {
+					now := time.Now()
+					dt := 1.0 / 60.0
+					if !s.lastFlightStep.IsZero() {
+						dt = now.Sub(s.lastFlightStep).Seconds()
+						if dt < 1.0/240.0 {
+							dt = 1.0 / 240.0
+						} else if dt > 0.05 {
+							dt = 0.05
+						}
+					}
+					s.lastFlightStep = now
+					s.ctrl.StepLiveFlight(dt)
+				} else if !s.lastFlightStep.IsZero() {
+					s.lastFlightStep = time.Time{}
+				}
 			}
 			frame, fps, renderMs := s.vp.render(physW, physH, s.dark)
 			if fps >= 1.0 {
@@ -311,7 +321,7 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 				s.lastRenderMs = renderMs
 			}
 			s.syncState()
-			if a != nil {
+			if a != nil && s.needsContinuousRedraw() {
 				a.Invalidate()
 			}
 			return frame
@@ -368,7 +378,60 @@ func (s *Shell) Project() *stk.Project {
 func (s *Shell) SetOnQuit(fn func(save bool)) {
 	if s != nil {
 		s.onQuit = fn
+		s.customOnQuit = fn != nil
 	}
+}
+
+func (s *Shell) defaultOnQuit(save bool) {
+	if save && s.ctrl != nil {
+		_ = s.saveProject(true)
+		return
+	}
+	s.forceQuit = true
+	if s.app != nil {
+		s.app.Close()
+	}
+}
+
+func (s *Shell) openSaveAsModal(quitAfter bool) {
+	if s == nil {
+		return
+	}
+	s.closePopups()
+	s.showSaveAsModal = true
+	s.pendingQuitAfterSave = quitAfter
+	s.showQuitModal = false
+	s.showHardwareModal = false
+	s.showCmdPalette = false
+	if strings.TrimSpace(s.saveAsPath) == "" && s.ctrl != nil {
+		s.saveAsPath = filepath.Join(uiapp.DefaultProjectsDir(), s.ctrl.DefaultProjectSaveName())
+	}
+	s.statusHint = "Choose save path (.aperture)"
+}
+
+func (s *Shell) saveProject(quitAfter bool) bool {
+	if s == nil || s.ctrl == nil {
+		return false
+	}
+	if !s.ctrl.HasProjectPath() {
+		s.openSaveAsModal(quitAfter)
+		s.dispatch("save_as")
+		return false
+	}
+	dest, err := s.ctrl.SaveActiveProject(context.Background())
+	if err != nil {
+		s.statusHint = fmt.Sprintf("Save failed: %v", err)
+		return false
+	}
+	s.statusHint = "Saved " + filepath.Base(dest)
+	s.dispatch("save_project")
+	if quitAfter {
+		s.forceQuit = true
+		if s.app != nil {
+			s.app.Close()
+		}
+	}
+	return true
 }
 
 // OpenQuitModal displays the glass Confirm Quit modal.
@@ -503,8 +566,17 @@ func (s *Shell) syncState() {
 	st["releaseTabIdx"] = s.releaseTabIdx
 	st["hwCategoryIdx"] = s.hwCategoryIdx
 
+	s.asyncHintMu.Lock()
+	if s.hasPendingHint {
+		s.statusHint = s.pendingHint
+		s.hasPendingHint = false
+	}
+	s.asyncHintMu.Unlock()
+
 	st["showHardwareModal"] = s.showHardwareModal
 	st["showQuitModal"] = s.showQuitModal
+	st["showSaveAsModal"] = s.showSaveAsModal
+	st["saveAsPath"] = s.saveAsPath
 	st["showCmdPalette"] = s.showCmdPalette
 	st["showCtxMenu"] = s.showCtxMenu
 	st["ctxMenuOnPart"] = s.ctxMenuOnPart
@@ -526,8 +598,6 @@ func (s *Shell) syncState() {
 	st["swatchOrangeActive"] = s.activeSwatch == "orange"
 	st["swatchBlueActive"] = s.activeSwatch == "blue"
 	st["swatchGreenActive"] = s.activeSwatch == "green"
-	st["showBottomConsole"] = s.showConsole
-	st["consoleActive"] = s.showConsole
 	st["statusHint"] = s.statusHint
 
 	st["toolSelectActive"] = s.activeTool == "select"
@@ -561,7 +631,6 @@ func (s *Shell) syncState() {
 	}
 	st["showExplorer"] = s.ctrl.ShowLeftDock
 	st["showInspector"] = s.ctrl.ShowRightDock
-	st["aeroActive"] = s.ctrl.IsIntentBarOpen()
 	st["showCGNP"] = s.ctrl.CGNPOverlayVisible()
 	st["showGizmo"] = s.ctrl.GizmoOverlayVisible()
 	st["xrayActive"] = s.ctrl.Shading == swrast.ShadingXRay
@@ -831,150 +900,5 @@ func (s *Shell) centerCameraOnAircraft() {
 	s.ctrl.Camera.OffsetY = 0
 	if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
 		s.ctrl.Camera.Target = sc.Primary.BBox.Center()
-	}
-}
-
-func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
-	if s == nil {
-		return
-	}
-	name := strings.ToLower(strings.TrimSpace(ev.Name))
-	if name == "shift" || name == "lshift" || name == "rshift" || name == "shift_l" || name == "shift_r" {
-		s.vp.setShiftHeld(ev.Pressed)
-	} else {
-		s.vp.setShiftHeld(ev.Modifiers.Contain(stk.ModShift))
-	}
-	if !ev.Pressed {
-		return
-	}
-	ctrlMod := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
-
-	switch name {
-	case "escape":
-		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
-			s.showCtxMenu = false
-			s.activeTopMenu = ""
-			s.showCmdPalette = false
-			s.showHardwareModal = false
-			s.showQuitModal = false
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		} else if s.ctrl != nil && s.ctrl.SelectionCount() > 0 {
-			s.ctrl.SetMultiSelection(nil, nil, false, true)
-			s.statusHint = "Selection cleared"
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "k":
-		if ctrlMod {
-			s.OpenCmdPalette()
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "z":
-		if ctrlMod && s.ctrl != nil {
-			_ = s.ctrl.Undo()
-			s.statusHint = "Undo"
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "y":
-		if ctrlMod && s.ctrl != nil {
-			_ = s.ctrl.Redo()
-			s.statusHint = "Redo"
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	}
-
-	// Suppress single-key CAD shortcuts while a modal is open.
-	if s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
-		return
-	}
-
-	switch name {
-	case "f":
-		s.fitCamera()
-	case "q":
-		if s.ctrl != nil {
-			if s.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD {
-				s.viewLayoutIdx = 0
-				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeSingle)
-			} else {
-				s.viewLayoutIdx = 1
-				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
-			}
-		}
-	case "x":
-		if s.ctrl != nil {
-			s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "w":
-		if s.ctrl != nil {
-			s.shadingIdx = 2
-			s.ctrl.ViewportShading = gpuvk.ShadingWireframe
-			s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "g":
-		s.activeTool = "move"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("move")
-		}
-	case "r":
-		s.activeTool = "rotate"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("rotate")
-		}
-	case "s":
-		s.activeTool = "scale"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("scale")
-		}
-	case "1":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetFront)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "2":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetRight)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "3":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetTop)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "7":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetIso)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "delete", "deleteforward", "backspace":
-		if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
-			s.statusHint = "Deleted selected component"
-		}
-	default:
-		return
-	}
-	s.syncState()
-	if a != nil {
-		a.Invalidate()
 	}
 }

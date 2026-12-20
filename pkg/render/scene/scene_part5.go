@@ -31,10 +31,13 @@ func appendWingWithControlsCore(
 
 		// Resolve physically separated control surfaces ONLY for real configured ControlSurfaceSpec entries.
 		var surfaces []resolvedControlSurface
-		if totalSpan > 0.15 && len(configuredSpecs) > 0 {
+		if totalSpan > 0.03 && len(configuredSpecs) > 0 {
 			specs := configuredSpecs
 			surfaces = make([]resolvedControlSurface, 0, len(specs))
 			for _, sp := range specs {
+				if sp.side != 0 && ((sp.side < 0 && sign > 0) || (sp.side > 0 && sign < 0)) {
+					continue
+				}
 				sMid := 0.5 * (sp.sStart + sp.sEnd)
 				meanChord := math.Max(0.25, evalWingStationAtS(anchors, sMid).chord)
 				chordGapFrac := math.Max(0.006, math.Min(0.028, 0.025/meanChord))

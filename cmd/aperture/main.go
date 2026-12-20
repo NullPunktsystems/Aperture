@@ -38,6 +38,7 @@ type launchOpts struct {
 	licensePath     string
 	benchFirstFrame bool
 	stkUI           bool
+	legacyGio       bool
 	stkDevDir       string
 }
 
@@ -65,7 +66,8 @@ func main() {
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.StringVar(&opts.licensePath, "license", "", "Optional explicit path to .nplic offline license file")
 	flag.BoolVar(&opts.benchFirstFrame, "bench-first-frame", false, "Run headless cold-start benchmark (Vulkan + shaders + Aero model + 1st frame), print JSON metrics, and exit")
-	flag.BoolVar(&opts.stkUI, "stk-ui", os.Getenv("APERTURE_STK_UI") == "1", "Enable Aperture's multi-file .stk GPU Liquid Glass UI")
+	flag.BoolVar(&opts.stkUI, "stk-ui", true, "Enable Aperture's multi-file .stk GPU Liquid Glass UI (default)")
+	flag.BoolVar(&opts.legacyGio, "legacy-gio", os.Getenv("APERTURE_LEGACY_GIO") == "1", "Opt in to legacy Gio UI instead of default .stk UI")
 	flag.StringVar(&opts.stkDevDir, "stk-dev-dir", os.Getenv("APERTURE_STK_DEV_DIR"), "Optional .stk views directory for live hot-reload via stk.LoadDir")
 	flag.Parse()
 
@@ -89,7 +91,7 @@ func main() {
 		}
 	})
 
-	if opts.stkUI {
+	if opts.stkUI && !opts.legacyGio {
 		if err := stkui.Run(stkui.RunConfig{
 			Title:       "Aperture - Industrial Aerospace Engineering IDE",
 			WidthDp:     1440,
@@ -101,6 +103,9 @@ func main() {
 			StartHub:    opts.startScreen,
 			GPUName:     opts.gpuName,
 			GPUVRAMGB:   opts.gpuVRAMGB,
+			OnCommand: func(cmd string) {
+				log.Printf("stkui command: %s", cmd)
+			},
 		}); err != nil {
 			log.Fatal(err)
 		}

@@ -11,6 +11,7 @@ import (
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/blueprint/cad"
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/livery"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -90,11 +91,10 @@ func (s *Shell) mutateWing(cmdID, desc string, fn func(w *model.WingSpec) bool) 
 			return nil
 		},
 	}
-	if err := s.ctrl.CommitEdit(cmd); err != nil {
+	if err := s.ctrl.CommitEditInteractive(cmd); err != nil {
 		return false
 	}
-	s.ctrl.RebuildScene()
-	s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtySceneAero | uiapp.DirtyCamera | uiapp.DirtyLayout)
+	s.ctrl.MarkDirty(uiapp.DirtyCamera)
 	return true
 }
 
@@ -251,11 +251,10 @@ func (s *Shell) setSelectedPosAxis(axis int, valM float64) bool {
 			return nil
 		},
 	}
-	if err := s.ctrl.CommitEdit(cmd); err != nil {
+	if err := s.ctrl.CommitEditInteractive(cmd); err != nil {
 		return false
 	}
-	s.ctrl.RebuildScene()
-	s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera | uiapp.DirtyLayout)
+	s.ctrl.MarkDirty(uiapp.DirtyCamera)
 	return true
 }
 
@@ -301,27 +300,53 @@ func (s *Shell) setActiveWingAirfoilCamberPct(pct float64) bool {
 	})
 }
 
+func (s *Shell) setAircraftFCSArchitecture(arch, desc string) bool {
+	if s == nil || s.ctrl == nil || s.ctrl.Store == nil {
+		return false
+	}
+	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
+	prevArch := snap.FCS.Architecture
+	if prevArch == arch {
+		return true
+	}
+	cmd := &model.FuncCommand{
+		CmdID: "stk_set_fcs_arch",
+		Desc:  desc,
+		DoFn: func(m *model.AircraftModel) error {
+			m.FCS.Architecture = arch
+			return nil
+		},
+		UndoFn: func(m *model.AircraftModel) error {
+			m.FCS.Architecture = prevArch
+			return nil
+		},
+	}
+	return s.ctrl.CommitEditInteractive(cmd) == nil
+}
+
 func (s *Shell) applyPaintSwatch(name, matID string, accent color.RGBA) {
 	if s == nil || s.ctrl == nil {
 		return
 	}
-	if s.ctrl.ActiveLivery == nil {
-		liv := livery.DefaultForAircraft(s.ctrl.ActiveModelSnapshot())
-		s.ctrl.ActiveLivery = &liv
-	}
-	cp := s.ctrl.ActiveLivery.Clone()
-	cp.Name = name
-	cp.AccentColor = accent
-	if cp.ComponentMaterials == nil {
-		cp.ComponentMaterials = make(map[string]string)
-	}
-	if matID != "" {
-		cp.ComponentMaterials["fuselage"] = matID
-		cp.ComponentMaterials["main_wing"] = matID
-	}
-	s.ctrl.ActiveLivery = &cp
-	s.ctrl.RebuildScene()
-	s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera | uiapp.DirtyLayout)
+	s.ctrl.ApplyLiveryWithUndo("Paint: "+name, func(dst *livery.LiverySpec) {
+		if dst.Name == "" {
+			def := livery.DefaultForAircraft(s.ctrl.ActiveModelSnapshot())
+			*dst = def.Clone()
+		}
+		dst.Name = name
+		dst.AccentColor = accent
+		if dst.ComponentMaterials == nil {
+			dst.ComponentMaterials = make(map[string]string)
+		}
+		if matID != "" {
+			dst.ComponentMaterials["fuselage"] = matID
+			dst.ComponentMaterials["main_wing"] = matID
+		}
+	})
+	s.ctrl.MarkDirty(uiapp.DirtyCamera)
 	s.statusHint = "Paint: " + name
 }
 
@@ -337,6 +362,20 @@ func (s *Shell) commitGizmoTransform(mode string, axis int, delta float64) bool 
 	if len(comps) == 0 && len(hws) == 0 {
 		return false
 	}
+	hwSet := make(map[string]bool, len(hws))
+	for _, id := range hws {
+		if id != "" {
+			hwSet[id] = true
+		}
+	}
+	nFus := len(snap.Geometry.Fuselages)
+	nWing := len(snap.Geometry.Wings)
+
+	var (
+		cmd   model.Command
+		hwMut func(*hardware.HardwareLayout) bool
+		desc  string
+	)
 
 	switch mode {
 	case "rotate":
@@ -349,86 +388,132 @@ func (s *Shell) commitGizmoTransform(mode string, axis int, delta float64) bool 
 		case 2:
 			rotDelta.Z = delta
 		}
-		nFus := len(snap.Geometry.Fuselages)
-		nWing := len(snap.Geometry.Wings)
-		changed := false
-		for _, cid := range comps {
-			sel := int(cid)
-			if sel >= 1 && sel <= nFus {
-				cur := snap.Geometry.Fuselages[sel-1].RotationDeg
-				if s.ctrl.SetFuselageRotation(sel-1, cur.Add(rotDelta)) {
-					changed = true
-				}
-			} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
-				cur := snap.Geometry.Wings[wIdx].RotationDeg
-				if s.ctrl.SetWingRotation(wIdx, cur.Add(rotDelta)) {
-					changed = true
-				}
-			} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < len(snap.Geometry.Nacelles) {
-				cur := snap.Geometry.Nacelles[nIdx].RotationDeg
-				if s.ctrl.SetNacelleRotation(nIdx, cur.Add(rotDelta)) {
-					changed = true
-				}
+		desc = fmt.Sprintf("Rotate selected (%.1f, %.1f, %.1f) deg", rotDelta.X, rotDelta.Y, rotDelta.Z)
+		if len(comps) > 0 {
+			prevSnap, err := snap.Clone()
+			if err != nil {
+				return false
+			}
+			cmd = &model.FuncCommand{
+				CmdID: "stk_gizmo_rotate",
+				Desc:  desc,
+				DoFn: func(m *model.AircraftModel) error {
+					for _, cid := range comps {
+						sel := int(cid)
+						if sel >= 1 && sel <= nFus && sel-1 < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[sel-1].RotationDeg = m.Geometry.Fuselages[sel-1].RotationDeg.Add(rotDelta)
+						} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+							m.Geometry.Wings[wIdx].RotationDeg = m.Geometry.Wings[wIdx].RotationDeg.Add(rotDelta)
+						} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+							m.Geometry.Nacelles[nIdx].RotationDeg = m.Geometry.Nacelles[nIdx].RotationDeg.Add(rotDelta)
+						}
+					}
+					return nil
+				},
+				UndoFn: func(m *model.AircraftModel) error {
+					cp, err := prevSnap.Clone()
+					if err != nil {
+						return err
+					}
+					m.Geometry = cp.Geometry
+					return nil
+				},
 			}
 		}
-		return changed
+		if len(hwSet) > 0 {
+			hwMut = func(layout *hardware.HardwareLayout) bool {
+				changed := false
+				for i := range layout.Items {
+					if hwSet[layout.Items[i].ID] {
+						layout.Items[i].RotationDeg = layout.Items[i].RotationDeg.Add(rotDelta)
+						changed = true
+					}
+				}
+				return changed
+			}
+		}
 
 	case "scale":
 		factor := math.Max(0.25, math.Min(4.0, 1.0+delta))
-		prevSnap, err := snap.Clone()
-		if err != nil {
-			return false
-		}
-		nFus := len(snap.Geometry.Fuselages)
-		cmd := &model.FuncCommand{
-			CmdID: "stk_gizmo_scale",
-			Desc:  fmt.Sprintf("Scale selected %.2fx", factor),
-			DoFn: func(m *model.AircraftModel) error {
-				for _, cid := range comps {
-					sel := int(cid)
-					if sel >= 1 && sel <= nFus && sel-1 < len(m.Geometry.Fuselages) {
-						f := &m.Geometry.Fuselages[sel-1]
-						for i := range f.Sections {
-							switch axis {
-							case 0:
-								f.Sections[i].StationX *= factor
-							case 1:
-								f.Sections[i].Width = math.Max(0.08, f.Sections[i].Width*factor)
-							case 2:
-								f.Sections[i].Height = math.Max(0.08, f.Sections[i].Height*factor)
+		desc = fmt.Sprintf("Scale selected %.2fx", factor)
+		if len(comps) > 0 {
+			prevSnap, err := snap.Clone()
+			if err != nil {
+				return false
+			}
+			cmd = &model.FuncCommand{
+				CmdID: "stk_gizmo_scale",
+				Desc:  desc,
+				DoFn: func(m *model.AircraftModel) error {
+					for _, cid := range comps {
+						sel := int(cid)
+						if sel >= 1 && sel <= nFus && sel-1 < len(m.Geometry.Fuselages) {
+							f := &m.Geometry.Fuselages[sel-1]
+							for i := range f.Sections {
+								switch axis {
+								case 0:
+									f.Sections[i].StationX *= factor
+								case 1:
+									f.Sections[i].Width = math.Max(0.08, f.Sections[i].Width*factor)
+								case 2:
+									f.Sections[i].Height = math.Max(0.08, f.Sections[i].Height*factor)
+								}
 							}
-						}
-					} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
-						w := &m.Geometry.Wings[wIdx]
-						for i := range w.Sections {
+						} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+							w := &m.Geometry.Wings[wIdx]
+							for i := range w.Sections {
+								switch axis {
+								case 0:
+									w.Sections[i].Chord = math.Max(0.08, w.Sections[i].Chord*factor)
+								case 1:
+									w.Sections[i].SpanY *= factor
+								case 2:
+									w.Sections[i].Airfoil.ThickMax = math.Max(0.03, math.Min(0.30, w.Sections[i].Airfoil.ThickMax*factor))
+								}
+							}
+						} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+							n := &m.Geometry.Nacelles[nIdx]
 							switch axis {
 							case 0:
-								w.Sections[i].Chord = math.Max(0.08, w.Sections[i].Chord*factor)
-							case 1:
-								w.Sections[i].SpanY *= factor
-							case 2:
-								w.Sections[i].Airfoil.ThickMax = math.Max(0.03, math.Min(0.30, w.Sections[i].Airfoil.ThickMax*factor))
+								n.Length = math.Max(0.05, n.Length*factor)
+							default:
+								n.InletDia = math.Max(0.03, n.InletDia*factor)
+								n.MaxDia = math.Max(0.04, n.MaxDia*factor)
+								n.ExitDia = math.Max(0.03, n.ExitDia*factor)
 							}
 						}
 					}
-				}
-				return nil
-			},
-			UndoFn: func(m *model.AircraftModel) error {
-				cp, err := prevSnap.Clone()
-				if err != nil {
-					return err
-				}
-				m.Geometry = cp.Geometry
-				return nil
-			},
+					return nil
+				},
+				UndoFn: func(m *model.AircraftModel) error {
+					cp, err := prevSnap.Clone()
+					if err != nil {
+						return err
+					}
+					m.Geometry = cp.Geometry
+					return nil
+				},
+			}
 		}
-		if err := s.ctrl.CommitEdit(cmd); err != nil {
-			return false
+		if len(hwSet) > 0 {
+			hwMut = func(layout *hardware.HardwareLayout) bool {
+				changed := false
+				for i := range layout.Items {
+					if hwSet[layout.Items[i].ID] {
+						switch axis {
+						case 0:
+							layout.Items[i].LengthM = math.Max(0.02, layout.Items[i].LengthM*factor)
+						case 1:
+							layout.Items[i].WidthM = math.Max(0.02, layout.Items[i].WidthM*factor)
+						case 2:
+							layout.Items[i].HeightM = math.Max(0.02, layout.Items[i].HeightM*factor)
+						}
+						changed = true
+					}
+				}
+				return changed
+			}
 		}
-		s.ctrl.RebuildScene()
-		s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera | uiapp.DirtyLayout)
-		return true
 
 	default: // "move"
 		var vec math3d.Vec3
@@ -440,45 +525,58 @@ func (s *Shell) commitGizmoTransform(mode string, axis int, delta float64) bool 
 		case 2:
 			vec.Z = delta
 		}
-		prevSnap, err := snap.Clone()
-		if err != nil {
-			return false
+		desc = fmt.Sprintf("Move selected (%.2f, %.2f, %.2f) m", vec.X, vec.Y, vec.Z)
+		if len(comps) > 0 {
+			prevSnap, err := snap.Clone()
+			if err != nil {
+				return false
+			}
+			cmd = &model.FuncCommand{
+				CmdID: "stk_gizmo_move",
+				Desc:  desc,
+				DoFn: func(m *model.AircraftModel) error {
+					for _, cid := range comps {
+						sel := int(cid)
+						if sel >= 1 && sel <= nFus && sel-1 < len(m.Geometry.Fuselages) {
+							m.Geometry.Fuselages[sel-1].OriginCAD = m.Geometry.Fuselages[sel-1].OriginCAD.Add(vec)
+						} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+							m.Geometry.Wings[wIdx].OriginCAD = m.Geometry.Wings[wIdx].OriginCAD.Add(vec)
+						} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+							m.Geometry.Nacelles[nIdx].OriginCAD = m.Geometry.Nacelles[nIdx].OriginCAD.Add(vec)
+						}
+					}
+					return nil
+				},
+				UndoFn: func(m *model.AircraftModel) error {
+					cp, err := prevSnap.Clone()
+					if err != nil {
+						return err
+					}
+					m.Geometry = cp.Geometry
+					return nil
+				},
+			}
 		}
-		nFus := len(snap.Geometry.Fuselages)
-		nWing := len(snap.Geometry.Wings)
-		cmd := &model.FuncCommand{
-			CmdID: "stk_gizmo_move",
-			Desc:  fmt.Sprintf("Move selected (%.2f, %.2f, %.2f) m", vec.X, vec.Y, vec.Z),
-			DoFn: func(m *model.AircraftModel) error {
-				for _, cid := range comps {
-					sel := int(cid)
-					if sel >= 1 && sel <= nFus && sel-1 < len(m.Geometry.Fuselages) {
-						m.Geometry.Fuselages[sel-1].OriginCAD = m.Geometry.Fuselages[sel-1].OriginCAD.Add(vec)
-					} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
-						m.Geometry.Wings[wIdx].OriginCAD = m.Geometry.Wings[wIdx].OriginCAD.Add(vec)
-					} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
-						m.Geometry.Nacelles[nIdx].OriginCAD = m.Geometry.Nacelles[nIdx].OriginCAD.Add(vec)
+		if len(hwSet) > 0 {
+			hwMut = func(layout *hardware.HardwareLayout) bool {
+				changed := false
+				for i := range layout.Items {
+					if hwSet[layout.Items[i].ID] {
+						layout.Items[i].PositionCAD = layout.Items[i].PositionCAD.Add(vec)
+						changed = true
 					}
 				}
-				return nil
-			},
-			UndoFn: func(m *model.AircraftModel) error {
-				cp, err := prevSnap.Clone()
-				if err != nil {
-					return err
-				}
-				m.Geometry = cp.Geometry
-				return nil
-			},
+				return changed
+			}
 		}
-		s.ctrl.ClearPreview()
-		if err := s.ctrl.CommitEdit(cmd); err != nil {
-			return false
-		}
-		s.ctrl.RebuildScene()
-		s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera | uiapp.DirtyLayout)
-		return true
 	}
+
+	s.ctrl.ClearPreview()
+	if err := s.ctrl.CommitCombinedEditInteractive(cmd, desc, hwMut); err != nil {
+		return false
+	}
+	s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	return true
 }
 
 func (s *Shell) exportSTEPNow() {
@@ -495,10 +593,43 @@ func (s *Shell) exportSTEPNow() {
 	s.statusHint = "Exporting STEP..."
 	s.ctrl.ExportSTEPExtendedAsync(context.Background(), outPath, cad.STEPExportOptions{}, true, func(err error) {
 		if err != nil {
-			s.statusHint = "STEP export failed"
+			s.setAsyncStatusHint("STEP export failed")
 		} else {
-			s.statusHint = "Exported " + filepath.Base(outPath)
+			s.setAsyncStatusHint("Exported " + filepath.Base(outPath))
 		}
-		s.syncState()
 	})
+}
+
+func (s *Shell) setAsyncStatusHint(msg string) {
+	if s == nil {
+		return
+	}
+	s.asyncHintMu.Lock()
+	s.pendingHint = msg
+	s.hasPendingHint = true
+	s.asyncHintMu.Unlock()
+	if app := s.liveApp.Load(); app != nil {
+		app.Invalidate()
+	}
+}
+
+func (s *Shell) needsContinuousRedraw() bool {
+	if s == nil {
+		return false
+	}
+	s.asyncHintMu.Lock()
+	hasHint := s.hasPendingHint
+	s.asyncHintMu.Unlock()
+	if hasHint {
+		return true
+	}
+	if s.ctrl != nil {
+		if s.ctrl.LiveFlyActive {
+			return true
+		}
+		if s.ctrl.EvoSnapshot().Running {
+			return true
+		}
+	}
+	return false
 }
