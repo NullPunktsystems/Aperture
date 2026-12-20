@@ -91,9 +91,7 @@ func (c *Controller) undoInternal(allowB5 bool) (editRecord, bool, error) {
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.physicsGen.Add(1)
 	c.mu.Unlock()
-	if isCombined {
-		c.updateFastHardwareCoupling(cur)
-	}
+	c.updateFastHardwareCoupling(cur)
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 	c.ScheduleBackgroundRefresh(120 * time.Millisecond)
@@ -185,9 +183,7 @@ func (c *Controller) redoInternal(allowB5 bool) (editRecord, bool, error) {
 	c.LiveRig = kinematics.DefaultRigForModel(cur)
 	c.physicsGen.Add(1)
 	c.mu.Unlock()
-	if isCombined {
-		c.updateFastHardwareCoupling(cur)
-	}
+	c.updateFastHardwareCoupling(cur)
 	c.RebuildScene()
 	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 	c.ScheduleBackgroundRefresh(120 * time.Millisecond)

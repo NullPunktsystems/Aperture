@@ -121,8 +121,13 @@ func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
 	c.previewModel = m
 	c.previewBaseScene = nil
 	c.mu.Unlock()
+	if m != nil {
+		c.updateFastMassDeltas(m, nil)
+	} else if c.Store != nil {
+		c.updateFastMassDeltas(c.Store.Snapshot(), nil)
+	}
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 }
 
 // SetPreviewHardware installs a transient cloned hardware layout for race-free
@@ -132,8 +137,11 @@ func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
 	c.previewHardware = hw
 	c.previewBaseScene = nil
 	c.mu.Unlock()
+	if cur := c.ActiveModelSnapshot(); cur != nil {
+		c.updateFastMassDeltas(cur, hw)
+	}
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 }
 
 // HasPreviewModel reports whether a transient interactive drag preview is active.
@@ -154,14 +162,17 @@ func (c *Controller) ClearPreview() {
 	c.previewBaseScene = nil
 	c.mu.Unlock()
 	if had {
+		if c.Store != nil {
+			c.updateFastMassDeltas(c.Store.Snapshot(), nil)
+		}
 		if base != nil {
 			c.sceneSnap.Store(base)
 			c.sceneVersion.Add(1)
 			c.geomVersion.Add(1)
-			c.MarkDirty(DirtyLayout | DirtySceneGeom)
+			c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 		} else {
 			c.RebuildScene()
-			c.MarkDirty(DirtyLayout | DirtySceneGeom)
+			c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 		}
 	}
 }
