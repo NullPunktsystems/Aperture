@@ -28,6 +28,10 @@ type vpCacheKey struct {
 	layoutMode      uiapp.ViewportLayoutMode
 	showMarkers     bool
 	showGizmo       bool
+	showCSE         bool
+	fusShape        bool
+	wingShape       bool
+	activeStation   int
 	activeTool      string
 	gizmoAxis       int
 	selCount        int
@@ -62,8 +66,12 @@ type viewportEngine struct {
 	lastDMABUF *stk.DMABUFDesc
 
 	dragging       bool
+	orbitPending   bool
 	panning        bool
 	shiftHeld      bool
+	pressStartX    float32
+	pressStartY    float32
+	shapeDrag      shapeHandleDragState
 	marqueeActive  bool
 	marqueeStartX  float32
 	marqueeStartY  float32
@@ -134,6 +142,21 @@ func (e *viewportEngine) ensureVulkanLocked() {
 	}
 }
 
+const orbitDeadzonePx = 4.0
+
+// FitSelectedOrScene frames the active selection (or the entire aircraft scene
+// when nothing is selected) while preserving Perspective or Orthographic mode.
+func (e *viewportEngine) FitSelectedOrScene(physW, physH int) bool {
+	if e == nil || e.ctrl == nil {
+		return false
+	}
+	aspect := 1.0
+	if physW > 0 && physH > 0 {
+		aspect = float64(physW) / float64(physH)
+	}
+	return e.ctrl.FitCameraToSelectionOrScene(aspect)
+}
+
 func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	if e == nil || e.ctrl == nil {
 		return
@@ -142,6 +165,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	var commitMode string
 	var commitAxis int = -1
 	var commitDelta float64
+	var commitShape shapeHandleDragState
 	var cbRightClick func(x, y float32, onPart bool)
 	var rightClickX, rightClickY float32
 	var rightClickOnPart bool
@@ -214,8 +238,12 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	case stk.PointerPress:
 		e.lastX = ev.X
 		e.lastY = ev.Y
+		e.pressStartX = ev.X
+		e.pressStartY = ev.Y
+		e.orbitPending = false
 		e.gizmoAxis = -1
 		e.gizmoAccum = 0
+		e.shapeDrag = shapeHandleDragState{}
 		e.marqueeActive = false
 
 		isPrimary := ev.Buttons.Contain(stk.ButtonPrimary)
@@ -224,8 +252,19 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		ctrlHeld := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
 		shiftHeld := ev.Modifiers.Contain(stk.ModShift) || e.shiftHeld
 
-		// 1. Check 3D Transform Gizmo handle hit first when a part is selected.
-		if isPrimary && !shiftHeld && !ctrlHeld && e.ctrl.GizmoOverlayVisible() && e.ctrl.SelectionCount() > 0 {
+		// 1. When 2D CSE or 3D Shape Mode is active, hit-test shape handles exclusively (gizmo suppressed).
+		if isPrimary && !shiftHeld && !ctrlHeld && e.IsCSEShapeExclusiveActive() {
+			if h, ok := e.hitTestShapeHandleLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH); ok {
+				if e.beginShapeHandleDragLocked(h) {
+					e.dragging = false
+					e.panning = false
+					break
+				}
+			}
+		}
+
+		// 2. Check 3D Transform Gizmo handle hit when a part is selected and CSE/Shape Mode is inactive.
+		if isPrimary && !shiftHeld && !ctrlHeld && !e.IsCSEShapeExclusiveActive() && e.ctrl.GizmoOverlayVisible() && e.ctrl.SelectionCount() > 0 {
 			if axis, origin, ok := e.hitTestGizmoLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH); ok {
 				e.gizmoAxis = axis
 				e.gizmoOrigin = origin
@@ -240,7 +279,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 			}
 		}
 
-		// 2. Ctrl+Primary drag => Marquee box multi-select.
+		// 3. Ctrl+Primary drag => Marquee box multi-select.
 		if isPrimary && ctrlHeld {
 			e.marqueeActive = true
 			e.marqueeStartX = ev.X
@@ -252,12 +291,13 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 			break
 		}
 
-		// 3. Middle-drag, Right-drag, or Shift+Primary drag (CADPan) => Pan camera.
+		// 4. Middle-drag, Right-drag, or Shift+Primary drag (CADPan) => Pan camera.
 		if ev.Action == stk.CADPan || isMiddle || isSecondary || (isPrimary && shiftHeld) {
 			e.panning = true
 			e.dragging = false
 		} else if ev.Action == stk.CADOrbit || isPrimary {
-			e.dragging = true
+			e.orbitPending = true
+			e.dragging = false
 			e.panning = false
 		}
 
@@ -267,7 +307,12 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		e.lastX = ev.X
 		e.lastY = ev.Y
 		if ev.PhysW > 0 && ev.PhysH > 0 {
-			if e.gizmoAxis >= 0 {
+			if e.shapeDrag.active {
+				e.updateShapeHandleDragLocked(dx, dy, ev.PhysW, ev.PhysH)
+				if a != nil {
+					a.Invalidate()
+				}
+			} else if e.gizmoAxis >= 0 {
 				delta := e.projectGizmoDragDeltaLocked(e.gizmoOrigin, e.gizmoAxis, dx, dy, ev.PhysW, ev.PhysH)
 				comps, hws := e.ctrl.SelectedSnapshots()
 				if e.gizmoMode == "rotate" {
@@ -305,6 +350,16 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 				if a != nil {
 					a.Invalidate()
 				}
+			} else if e.orbitPending {
+				if math.Hypot(float64(ev.X-e.pressStartX), float64(ev.Y-e.pressStartY)) >= orbitDeadzonePx {
+					e.orbitPending = false
+					e.dragging = true
+					e.ctrl.Camera.Orbit(-dx*0.0065, dy*0.0065)
+					e.ctrl.MarkDirty(uiapp.DirtyCamera)
+					if a != nil {
+						a.Invalidate()
+					}
+				}
 			} else if ev.Action == stk.CADOrbit || e.dragging {
 				e.ctrl.Camera.Orbit(-dx*0.0065, dy*0.0065)
 				e.ctrl.MarkDirty(uiapp.DirtyCamera)
@@ -316,6 +371,13 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 
 	case stk.PointerRelease, stk.PointerCancel:
 		cancelled := ev.Kind == stk.PointerCancel
+		if e.shapeDrag.active {
+			if !cancelled {
+				commitShape = e.shapeDrag
+			}
+			e.shapeDrag = shapeHandleDragState{}
+			e.ctrl.ClearPreview()
+		}
 		if e.gizmoAxis >= 0 {
 			if !cancelled {
 				commitMode = e.gizmoMode
@@ -335,6 +397,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 				pickedMulti = true
 			}
 		}
+		e.orbitPending = false
 		e.dragging = false
 		e.panning = false
 		if a != nil {
@@ -344,6 +407,9 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	cbGizmoCommit := e.onGizmoCommit
 	e.mu.Unlock()
 
+	if commitShape.active {
+		e.commitShapeHandleDrag(commitShape)
+	}
 	if commitAxis >= 0 && math.Abs(commitDelta) > 1e-6 && cbGizmoCommit != nil {
 		cbGizmoCommit(commitMode, commitAxis, commitDelta)
 	}
@@ -548,13 +614,14 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 
 	e.ensureVulkanLocked()
 	scrollActive := !e.lastScrollTime.IsZero() && now.Sub(e.lastScrollTime) < 200*time.Millisecond
-	interactive := e.dragging || e.panning || scrollActive || e.gizmoAxis >= 0 || e.ctrl.Animating || e.ctrl.LiveFlyActive
+	interactive := e.dragging || e.panning || scrollActive || e.gizmoAxis >= 0 || e.shapeDrag.active || e.ctrl.Animating || e.ctrl.LiveFlyActive
 
 	renderScene := e.ctrl.SceneWithFocus(e.ctrl.Scene())
 	if renderScene == nil {
 		return stk.ViewportFrame{}, e.displayFPS, e.renderMsEMA
 	}
-	if renderScene.Gizmo != nil && !e.ctrl.GizmoOverlayVisible() {
+	shapeExclusive := e.IsCSEShapeExclusiveActive()
+	if renderScene.Gizmo != nil && (shapeExclusive || !e.ctrl.GizmoOverlayVisible()) {
 		scCopy := *renderScene
 		scCopy.Gizmo = nil
 		renderScene = &scCopy
@@ -572,7 +639,11 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		viewportShading: e.ctrl.ViewportShading,
 		layoutMode:      e.ctrl.Viewport.LayoutMode,
 		showMarkers:     e.ctrl.CGNPOverlayVisible(),
-		showGizmo:       e.ctrl.GizmoOverlayVisible(),
+		showGizmo:       !shapeExclusive && e.ctrl.GizmoOverlayVisible(),
+		showCSE:         e.ctrl.ShowLoopEditor,
+		fusShape:        e.ctrl.FuselageHandlesVisible(),
+		wingShape:       e.ctrl.WingHandlesVisible(),
+		activeStation:   e.ctrl.ActiveStation,
 		activeTool:      e.ctrl.ActiveTool,
 		gizmoAxis:       gizmoAxisVal,
 		selCount:        e.ctrl.SelectionCount(),
@@ -590,9 +661,10 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 
 	isQuad := e.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD
 	gizmoOrigin, gizmoAxisLen, hasGizmoOrigin := e.resolveGizmoLocked(renderScene)
-	drawGizmoOverlay := !isQuad && e.ctrl.GizmoOverlayVisible() && hasGizmoOrigin
+	drawGizmoOverlay := !isQuad && !shapeExclusive && e.ctrl.GizmoOverlayVisible() && hasGizmoOrigin
+	drawShapeOverlay := !isQuad && shapeExclusive
 	drawMarquee := !isQuad && e.marqueeActive
-	hasOverlay := drawGizmoOverlay || drawMarquee
+	hasOverlay := drawGizmoOverlay || drawShapeOverlay || drawMarquee
 
 	needRender := !e.cacheValid || e.cacheKey != key || (isQuad && e.quadImg == nil) || (!isQuad && e.vk != nil && e.vkImg == nil) || (e.vk == nil && e.fb == nil)
 	if needRender {
@@ -683,6 +755,10 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 					mode = "move"
 				}
 				e.drawGizmoOverlayLocked(e.vkImg, gizmoOrigin, gizmoAxisLen, mode, gizmoAxisVal, physW, physH)
+				e.lastDMABUF = nil
+			}
+			if drawShapeOverlay && e.vkImg != nil {
+				e.drawShapeHandlesOverlayLocked(e.vkImg, physW, physH)
 				e.lastDMABUF = nil
 			}
 			if drawMarquee && e.vkImg != nil {
