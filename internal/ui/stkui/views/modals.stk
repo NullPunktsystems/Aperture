@@ -182,21 +182,24 @@ toastMessage:
     <button class="treeRow" fullwidth on:click="align_parts">Auto-Align &amp; Fit View</button>
   </popover>
 
-  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="300" onclose="close_ctx_menu">
+  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="336" onclose="close_ctx_menu">
     <hstack gap="4" align="start">
-      <vstack gap="1" width="138">
+      <vstack gap="1" width="172">
         <button class="treeRow" fullwidth on:click="ctx_focus">Focus (F)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_move">Move (G)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_rotate">Rotate (R)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_scale">Scale (S)</button>
+        <divider />
+        <button class="treeRow" fullwidth on:click="ctx_edit_shape">Edit Shape (Dbl-Click)</button>
+        <button class="treeRow" fullwidth on:click="cse_open">2D Cross-Section</button>
         <divider />
         <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate</button>
         <button class="treeRow" fullwidth on:click="ctx_mirror_y">Mirror Y</button>
         <button class="treeRow" fullwidth on:click="ctx_toggle_sym">Symmetry</button>
         <button class="treeRow" fullwidth on:click="ctx_delete">Delete (Del)</button>
       </vstack>
-      <divider vertical height="220" />
-      <vstack gap="1" width="138">
+      <divider vertical height="280" />
+      <vstack gap="1" width="140">
         <button class="treeRow" fullwidth on:click="ctx_add_part">+ Wing</button>
         <button class="treeRow" fullwidth on:click="ctx_add_fuselage">+ Fuselage</button>
         <button class="treeRow" fullwidth on:click="ctx_add_canard">+ Canard</button>
@@ -210,9 +213,9 @@ toastMessage:
     </hstack>
     <divider />
     <hstack gap="4">
-      <button class="treeRow" width="90" on:click="ctx_unhide_all">Unhide All</button>
-      <button class="treeRow" width="90" on:click="ctx_quad">Quad (Q)</button>
-      <button class="treeRow" width="90" on:click="ctx_reset_cam">Reset Cam</button>
+      <button class="treeRow" width="104" on:click="ctx_unhide_all">Unhide All</button>
+      <button class="treeRow" width="104" on:click="ctx_quad">Quad (Q)</button>
+      <button class="treeRow" width="104" on:click="ctx_reset_cam">Reset Cam</button>
     </hstack>
   </popover>
 
