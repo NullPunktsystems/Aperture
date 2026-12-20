@@ -49,16 +49,18 @@ func TestLoopEditorVertexDragCoalescedPreviewAndSingleCommit(t *testing.T) {
 	sIdx := ctrl.ActiveStation
 	origWidth := ctrl.Store.Snapshot().Geometry.Fuselages[fIdx].Sections[sIdx].Width
 
-	// Compute the exact screen position of vertex 0 on the 290dp canvas inside the 330x720 panel.
-	// Header (32) + UtilityBar (38) + Canvas top inset (8) = 78px; Canvas left inset = 8px, width = 314px, height = 290px.
+	// Compute the exact screen position of vertex 0 on the canvas inside the 330x720 panel.
+	// Header (32) + UtilityBar (38) + Canvas top inset (8) = 78px; Canvas left/right inset = 10px, width = 310px.
+	canvasH := float64(p.editor.CanvasHeightDp())
+	canvasW := 310.0
 	fus := ctrl.Store.Snapshot().Geometry.Fuselages[fIdx]
 	sec := fus.Sections[sIdx]
 	open, startDeg, endDeg := fus.EffectiveOpenArc(sec)
 	pts := loopEditorContourPoints(sec, open, startDeg, endDeg)
-	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08) * 1.46
-	pxPerM := 290.0 * 0.38 / maxHalf
-	cx := float32(8) + float32(314)*0.5
-	cy := float32(78) + float32(290)*0.48
+	maxHalf := math.Max(math.Max(sec.Width, sec.Height)*0.5, 0.08) * 1.54
+	pxPerM := math.Min(canvasW, canvasH) * 0.38 / maxHalf
+	cx := float32(10) + float32(canvasW)*0.5
+	cy := float32(78) + float32(canvasH)*0.48
 	v0 := f32.Pt(cx+float32(pts[0][0]*pxPerM), cy-float32(pts[0][1]*pxPerM))
 
 	// Press on vertex 0 and send 6 queued Drag events in a single frame.

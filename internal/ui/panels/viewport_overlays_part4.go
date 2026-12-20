@@ -91,7 +91,36 @@ func fuselageEndHandleWorldPositions(f model.FuselageSpec, moveDelta math3d.Vec3
 	return noseW.Sub(axisX.Scale(frontOff)), tailW.Add(axisX.Scale(rearOff)), true
 }
 
-const minPerimeterHandleOffM = 0.14
+const (
+	minPerimeterHandleOffM        = 0.14
+	minPerimHandleCenterClearPx   = 26.0
+	stationPillClearRightOffsetPx = 18
+)
+
+// perimeterHandleClearOfCenter reports whether a projected perimeter handle (W/T/B)
+// is far enough from the active station's center node in screen space that its badge
+// does not overlap the center station badge.
+func perimeterHandleClearOfCenter(hp, centerPt f32.Point, hasCenter bool) bool {
+	if !hasCenter {
+		return true
+	}
+	return math.Hypot(float64(hp.X-centerPt.X), float64(hp.Y-centerPt.Y)) >= minPerimHandleCenterClearPx
+}
+
+// resolveStationPillPos computes a non-overlapping screen position for the active
+// station pill ("STA i/N · ...") clear of the center node halo and visible W/T/B badges.
+func resolveStationPillPos(centerPt f32.Point, visibleHandles []f32.Point) (int, int) {
+	tx := int(centerPt.X) + stationPillClearRightOffsetPx
+	ty := int(centerPt.Y) - 11
+	for _, hp := range visibleHandles {
+		dx := float64(hp.X) - float64(tx)
+		dy := float64(hp.Y) - float64(ty+11)
+		if dx >= -16 && dx <= 104 && math.Abs(dy) < 22 {
+			return int(centerPt.X) + stationPillClearRightOffsetPx, int(centerPt.Y) + 16
+		}
+	}
+	return tx, ty
+}
 
 func fuselageStationPerimeterHandleWorldPositions(f model.FuselageSpec, sIdx int, moveDelta math3d.Vec3) (posY, posTop, posBot math3d.Vec3, ok bool) {
 	if sIdx < 0 || sIdx >= len(f.Sections) {
@@ -412,23 +441,24 @@ func (p *ViewportPanel) hitTestFuselageStationNodes(cam camera.State, pos f32.Po
 	activeSta := clampInt(p.ctrl.ActiveStation, 0, nSta-1)
 
 	// 1. Active station +Y Width / +Z Top / -Z Bottom outer-perimeter handles (highest priority).
+	activeCenterScr, activeCenterOK := projectWorldToScreen(cam, app.FuselageStationCenterWorld(f, activeSta).Add(moveDelta), physW, physH)
 	if posY, posTop, posBot, hasPerim := fuselageStationPerimeterHandleWorldPositions(f, activeSta, moveDelta); hasPerim {
 		const ringHitR = 15.0
 		bestKind := ""
 		bestDist := ringHitR + 1.0
-		if yp, okY := projectWorldToScreen(cam, posY, physW, physH); okY {
+		if yp, okY := projectWorldToScreen(cam, posY, physW, physH); okY && perimeterHandleClearOfCenter(yp, activeCenterScr, activeCenterOK) {
 			if d := math.Hypot(px-float64(yp.X), py-float64(yp.Y)); d <= ringHitR && d < bestDist {
 				bestKind = "ring_y"
 				bestDist = d
 			}
 		}
-		if tp, okT := projectWorldToScreen(cam, posTop, physW, physH); okT {
+		if tp, okT := projectWorldToScreen(cam, posTop, physW, physH); okT && perimeterHandleClearOfCenter(tp, activeCenterScr, activeCenterOK) {
 			if d := math.Hypot(px-float64(tp.X), py-float64(tp.Y)); d <= ringHitR && d < bestDist {
 				bestKind = "ring_z_top"
 				bestDist = d
 			}
 		}
-		if bp, okB := projectWorldToScreen(cam, posBot, physW, physH); okB {
+		if bp, okB := projectWorldToScreen(cam, posBot, physW, physH); okB && perimeterHandleClearOfCenter(bp, activeCenterScr, activeCenterOK) {
 			if d := math.Hypot(px-float64(bp.X), py-float64(bp.Y)); d <= ringHitR && d < bestDist {
 				bestKind = "ring_z_bot"
 				bestDist = d
@@ -805,17 +835,27 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 	p.drawActiveLoopGizmoOverlay(gtx, th, cam, pal, physW, physH)
 
 	// Draw +Y Width, +Z Top, and -Z Bottom outer-perimeter resize handles on the active station.
+	var centerPt f32.Point
+	hasCenter := activeSta < len(centerOK) && centerOK[activeSta]
+	if hasCenter {
+		centerPt = centerScr[activeSta]
+	}
+	var visiblePerimHandles []f32.Point
 	if posY, posTop, posBot, hasPerim := fuselageStationPerimeterHandleWorldPositions(f, activeSta, moveDelta); hasPerim {
 		drawPerimHandle := func(kind, axisTag, badge, dimPrefix string, handleW math3d.Vec3) {
 			hp, okH := projectWorldToScreen(cam, handleW, physW, physH)
 			if !okH {
 				return
 			}
-			if activeSta < len(centerOK) && centerOK[activeSta] {
-				drawDashedLine(gtx.Ops, centerScr[activeSta], hp, pal.slate, 1.3, 4, 3)
-			}
 			isDrag := p.fusNodeDragKind == kind
 			isHov := p.stationNodeHoverKind == kind
+			if !isDrag && !isHov && !perimeterHandleClearOfCenter(hp, centerPt, hasCenter) {
+				return
+			}
+			visiblePerimHandles = append(visiblePerimHandles, hp)
+			if hasCenter {
+				drawDashedLine(gtx.Ops, centerPt, hp, pal.slate, 1.3, 4, 3)
+			}
 			r := float32(8.2)
 			fillCol := pal.plateBg
 			strokeCol := pal.inkPrimary
@@ -852,13 +892,13 @@ func (p *ViewportPanel) drawFuselageStationRingsOverlay(
 		drawPerimHandle("ring_z_bot", "-Z BOTTOM", "B", "H", posBot)
 	}
 
-	// Render ONE clean compact station pill at the active ring center (zero L/R clutter).
-	var centerPt f32.Point
-	hasCenter := activeSta < len(centerOK) && centerOK[activeSta]
-	if hasCenter {
-		centerPt = centerScr[activeSta]
+	// Render ONE clean compact station pill at the active ring center (clear of node halo & W/T/B badges).
+	activeNodeHasTag := (p.fusNodeDragKind == "station" && p.fusNodeDragStaIdx == activeSta) ||
+		(p.stationNodeHoverKind == "station" && p.stationNodeHoverIdx == activeSta)
+	if hasCenter && !activeNodeHasTag {
 		staLbl := fmt.Sprintf("STA %d/%d · %s", activeSta+1, nSta, stationEndLabel(activeSta, nSta))
-		drawCanvasTag(gtx, th, pal, staLbl, int(centerPt.X)+12, int(centerPt.Y)-11, activeCol, physW, physH)
+		tagX, tagY := resolveStationPillPos(centerPt, visiblePerimHandles)
+		drawCanvasTag(gtx, th, pal, staLbl, tagX, tagY, activeCol, physW, physH)
 	}
 
 	// Show a subtle non-overlapping TOP marker ONLY when zoomed in (clear >= 42 px from center pill).

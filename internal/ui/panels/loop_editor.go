@@ -2,9 +2,13 @@ package panels
 
 import (
 	"fmt"
+	"image"
 	"math"
 
 	"github.com/NullPunktsystems/santokki/layout"
+	"github.com/NullPunktsystems/santokki/op"
+	"github.com/NullPunktsystems/santokki/op/clip"
+	"github.com/NullPunktsystems/santokki/op/paint"
 	"github.com/NullPunktsystems/santokki/unit"
 	"github.com/NullPunktsystems/santokki/widget"
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
@@ -342,14 +346,25 @@ func (p *LoopEditorPanel) layoutLoopActionStrip(
 	isCanopyArch := open && math.Abs(startDeg-0.0) < 5.0 && math.Abs(endDeg-180.0) < 5.0
 	underlayOn := p.CSEUnderlayEnabled()
 
-	return layout.Inset{Left: unit.Dp(8), Right: unit.Dp(8), Top: unit.Dp(4), Bottom: unit.Dp(4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lbl := "Open Canopy Arch"
+	var onTpl func()
+	var tplClick *widget.Clickable
+	if h := getLPTplHooks(p); h != nil {
+		h.mu.Lock()
+		onTpl = h.onLoopTpl
+		h.mu.Unlock()
+		tplClick = &h.loopClick
+	}
+
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		children := []layout.FlexChild{
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				lbl := "Canopy Arch"
 				if isCanopyArch {
-					lbl = "Close Canopy Loop"
+					lbl = "Close Canopy"
 				}
-				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return components.Button(gtx, th, &p.btnCanopyArch, lbl, components.ButtonSecondary, components.ButtonCompact, isCanopyArch, func() {
 						editFuselageStationSorted(p.ctrl, fIdx, sIdx, "canopy-arch", func(dst *model.FuselageSection) {
 							if isCanopyArch {
@@ -362,31 +377,41 @@ func (p *LoopEditorPanel) layoutLoopActionStrip(
 								dst.OpenArcEndDeg = 180
 							}
 						})
-					})
+					}, components.ButtonOpts{Machined: true})
 				})
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return components.Button(gtx, th, &p.btnUnderlay, "3-View Underlay", components.ButtonSecondary, components.ButtonCompact, underlayOn, func() {
-					p.SetCSEUnderlayEnabled(!underlayOn)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				h := getLPTplHooks(p)
-				if h == nil {
-					return layout.Dimensions{}
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				rightPad := unit.Dp(0)
+				if onTpl != nil {
+					rightPad = unit.Dp(3)
 				}
-				h.mu.Lock()
-				onTpl := h.onLoopTpl
-				h.mu.Unlock()
-				if onTpl == nil {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Left: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return components.Button(gtx, th, &h.loopClick, "Templates", components.ButtonSecondary, components.ButtonCompact, false, onTpl)
+				return layout.Inset{Left: unit.Dp(3), Right: rightPad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, &p.btnUnderlay, "3-View Underlay", components.ButtonSecondary, components.ButtonCompact, underlayOn, func() {
+						p.SetCSEUnderlayEnabled(!underlayOn)
+					}, components.ButtonOpts{Machined: true})
 				})
 			}),
-		)
+		}
+		if onTpl != nil && tplClick != nil {
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Constraints.Max.X
+					return components.Button(gtx, th, tplClick, "Templates", components.ButtonSecondary, components.ButtonCompact, false, onTpl, components.ButtonOpts{Machined: true})
+				})
+			}))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})
+	call := macro.Stop()
+
+	footerW := max(dims.Size.X, gtx.Constraints.Max.X)
+	if footerW > 0 && dims.Size.Y > 0 {
+		paint.FillShape(gtx.Ops, th.Pal.BgHeader, clip.Rect{Max: image.Pt(footerW, dims.Size.Y)}.Op())
+		paint.FillShape(gtx.Ops, th.Pal.BorderSubtle, clip.Rect{Max: image.Pt(footerW, 1)}.Op())
+	}
+	call.Add(gtx.Ops)
+	return layout.Dimensions{Size: image.Pt(footerW, dims.Size.Y)}
 }
 
 func (p *LoopEditorPanel) previewSection(sIdx int, sec cse.Section) {

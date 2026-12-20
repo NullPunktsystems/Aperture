@@ -225,6 +225,7 @@ func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string
 
 	c.sceneSnap.Store(&sc)
 	c.sceneVersion.Add(1)
+	c.geomVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtyCamera)
 	return true
 }
@@ -333,6 +334,7 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 	}
 	c.sceneSnap.Store(&sc)
 	c.sceneVersion.Add(1)
+	c.geomVersion.Add(1)
 	c.MarkDirty(DirtySceneGeom | DirtyCamera)
 	return true
 }
