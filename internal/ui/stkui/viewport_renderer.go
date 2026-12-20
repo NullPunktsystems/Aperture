@@ -22,6 +22,7 @@ import (
 
 type vpCacheKey struct {
 	sceneVersion    uint64
+	geomVersion     uint64
 	cam             camera.State
 	shading         swrast.ShadingMode
 	viewportShading gpuvk.ViewportShadingMode
@@ -308,13 +309,17 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		}
 
 	case stk.PointerRelease, stk.PointerCancel:
+		cancelled := ev.Kind == stk.PointerCancel
 		if e.gizmoAxis >= 0 {
-			commitMode = e.gizmoMode
-			commitAxis = e.gizmoAxis
-			commitDelta = e.gizmoAccum
+			if !cancelled {
+				commitMode = e.gizmoMode
+				commitAxis = e.gizmoAxis
+				commitDelta = e.gizmoAccum
+			}
 			e.gizmoAxis = -1
 			e.gizmoAccum = 0
 			e.ctrl.SetActiveGizmoAxis(-1)
+			e.ctrl.ClearPreview()
 		}
 		if e.marqueeActive {
 			e.marqueeActive = false
@@ -807,7 +812,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 
 	e.ensureVulkanLocked()
 	scrollActive := !e.lastScrollTime.IsZero() && now.Sub(e.lastScrollTime) < 200*time.Millisecond
-	interactive := e.dragging || e.panning || scrollActive || e.ctrl.Animating || e.ctrl.LiveFlyActive
+	interactive := e.dragging || e.panning || scrollActive || e.gizmoAxis >= 0 || e.ctrl.Animating || e.ctrl.LiveFlyActive
 
 	renderScene := e.ctrl.SceneWithFocus(e.ctrl.Scene())
 	if renderScene == nil {
@@ -825,6 +830,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 	}
 	key := vpCacheKey{
 		sceneVersion:    e.ctrl.SceneVersion(),
+		geomVersion:     e.ctrl.GeomVersion(),
 		cam:             e.ctrl.Camera,
 		shading:         e.ctrl.Shading,
 		viewportShading: e.ctrl.ViewportShading,
