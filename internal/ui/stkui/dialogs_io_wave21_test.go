@@ -29,6 +29,18 @@ const testSeligDatSample = `UAV NACA-LIKE TEST
  1.000000 -0.001260
 `
 
+func init() {
+	// Default native OS pickers to ErrUnavailable under go test so no test
+	// blocks on an OS GUI dialog; tests that exercise picker flows swap these
+	// seams via withMockFilePickers.
+	pickOpenFileFn = func(string, string, string) (string, error) {
+		return "", filedialog.ErrUnavailable
+	}
+	pickSaveFileFn = func(string, string, string, string) (string, error) {
+		return "", filedialog.ErrUnavailable
+	}
+}
+
 func withMockFilePickers(
 	t *testing.T,
 	openFn func(title, filterLabel, pattern string) (string, error),
@@ -328,5 +340,51 @@ func TestWave21SeligDatImportDialogAndShortcutsRoundTrip(t *testing.T) {
 	}
 	if sec, err := airfoil.FromSpec(spec, 41); err != nil || len(sec.Points) < 11 {
 		t.Fatalf("airfoil.FromSpec failed after reload: sec=%v err=%v", sec, err)
+	}
+}
+
+func TestWave21CancelledSaveAsClearsStalePendingAction(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+	tmpDir := t.TempDir()
+
+	// Make model dirty with no ProjectPath yet.
+	ctrl.ProjectPath = ""
+	sh.actions["prop_set_span"](stk.Event{Action: "prop_set_span", Value: float32(150)})
+	if !ctrl.Dirty() {
+		t.Fatal("expected dirty model")
+	}
+	origWings := len(ctrl.Store.Snapshot().Geometry.Wings)
+
+	// 1. Trigger file_new_blank -> opens unsaved modal with pendingNewBlank.
+	sh.actions["file_new_blank"](stk.Event{Action: "file_new_blank"})
+	if !sh.isUnsavedModalOpen() {
+		t.Fatal("expected unsaved modal to open for dirty file_new_blank")
+	}
+
+	// 2. Click Save & Continue, then cancel the Save As picker -> must clear pendingNewBlank.
+	cancelPicker := true
+	savePath := filepath.Join(tmpDir, "after_cancel.aperture")
+	withMockFilePickers(t,
+		func(string, string, string) (string, error) { return "", filedialog.ErrCanceled },
+		func(string, string, string, string) (string, error) {
+			if cancelPicker {
+				return "", filedialog.ErrCanceled
+			}
+			return savePath, nil
+		},
+	)
+	sh.actions["confirm_unsaved_save"](stk.Event{Action: "confirm_unsaved_save"})
+	if len(ctrl.Store.Snapshot().Geometry.Wings) != origWings {
+		t.Fatal("cancelled Save As must not wipe the active aircraft")
+	}
+
+	// 3. Subsequent normal File -> Save As must save the aircraft and NOT fire stale pendingNewBlank!
+	cancelPicker = false
+	sh.actions["file_save_as"](stk.Event{Action: "file_save_as"})
+	if _, err := os.Stat(savePath); err != nil {
+		t.Fatalf("expected normal Save As to write %s: %v", savePath, err)
+	}
+	if gotWings := len(ctrl.Store.Snapshot().Geometry.Wings); gotWings != origWings {
+		t.Fatalf("stale pendingNewBlank fired during later normal Save As (wings=%d, want %d)", gotWings, origWings)
 	}
 }

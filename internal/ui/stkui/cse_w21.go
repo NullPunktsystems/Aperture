@@ -14,15 +14,18 @@ import (
 )
 
 type cseShapeSidecar struct {
-	mu            sync.Mutex
-	selectedVert  int
-	mirrorY       bool
-	minX          float64
-	maxX          float64
-	maxDim        float64
-	stationX      float64
-	stationWidth  float64
-	stationHeight float64
+	mu             sync.Mutex
+	selectedVert   int
+	mirrorY        bool
+	boundsAnchored bool
+	boundsFusIdx   int
+	boundsStaIdx   int
+	minX           float64
+	maxX           float64
+	maxDim         float64
+	stationX       float64
+	stationWidth   float64
+	stationHeight  float64
 }
 
 var (
@@ -220,9 +223,13 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		t := math.Max(0, math.Min(1, norm/1000.0))
-		minX, maxX, _ := uiapp.AdaptiveFuselageStationBounds(*fus)
+		minX, maxX, _ := s.anchoredCSEBounds(fIdx, sIdx, *fus)
 		newX := minX + t*(maxX-minX)
 		if newIdx, moved := s.ctrl.MoveFuselageStationX(fIdx, sIdx, newX); moved {
+			st := s.cseState()
+			st.mu.Lock()
+			st.boundsStaIdx = newIdx
+			st.mu.Unlock()
 			s.statusHint = fmt.Sprintf("Station %d X = %.3f m", newIdx+1, newX)
 			s.syncCSEAndShapeState()
 		}
@@ -253,7 +260,7 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		t := math.Max(0, math.Min(1, norm/1000.0))
-		_, _, maxDim := uiapp.AdaptiveFuselageStationBounds(*fus)
+		_, _, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
 		w := uiapp.MinStationDimM + t*(maxDim-uiapp.MinStationDimM)
 		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, w, fus.Sections[sIdx].Height) {
 			s.syncCSEAndShapeState()
@@ -285,7 +292,7 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		t := math.Max(0, math.Min(1, norm/1000.0))
-		_, _, maxDim := uiapp.AdaptiveFuselageStationBounds(*fus)
+		_, _, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
 		h := uiapp.MinStationDimM + t*(maxDim-uiapp.MinStationDimM)
 		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, fus.Sections[sIdx].Width, h) {
 			s.syncCSEAndShapeState()
@@ -472,6 +479,27 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 }
 
 // syncCSEAndShapeState syncs 2D CSE & 3D Shape Mode state into s.app.
+func (s *Shell) anchoredCSEBounds(fIdx, sIdx int, fus model.FuselageSpec) (minX, maxX, maxDim float64) {
+	st := s.cseState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	needAnchor := !st.boundsAnchored || st.boundsFusIdx != fIdx || st.boundsStaIdx != sIdx
+	if !needAnchor && sIdx >= 0 && sIdx < len(fus.Sections) {
+		sec := fus.Sections[sIdx]
+		if sec.StationX < st.minX-1e-6 || sec.StationX > st.maxX+1e-6 ||
+			sec.Width > st.maxDim+1e-6 || sec.Height > st.maxDim+1e-6 {
+			needAnchor = true
+		}
+	}
+	if needAnchor {
+		st.minX, st.maxX, st.maxDim = uiapp.AdaptiveFuselageStationBounds(fus)
+		st.boundsFusIdx = fIdx
+		st.boundsStaIdx = sIdx
+		st.boundsAnchored = true
+	}
+	return st.minX, st.maxX, st.maxDim
+}
+
 func (s *Shell) syncCSEAndShapeState() {
 	if s == nil || s.ctrl == nil {
 		return
@@ -497,7 +525,7 @@ func (s *Shell) syncCSEAndShapeState() {
 	if fus != nil && sIdx >= 0 && sIdx < len(fus.Sections) {
 		staCount = len(fus.Sections)
 		sec := fus.Sections[sIdx]
-		minX, maxX, maxDim := uiapp.AdaptiveFuselageStationBounds(*fus)
+		minX, maxX, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
 		spanX := math.Max(1e-6, maxX-minX)
 		spanD := math.Max(1e-6, maxDim-uiapp.MinStationDimM)
 

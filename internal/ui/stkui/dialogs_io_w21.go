@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"sync"
-	"testing"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
@@ -98,18 +96,12 @@ func invokeOpenPicker(title, filterLabel, pattern string) (string, error) {
 	if fn == nil {
 		return "", filedialog.ErrUnavailable
 	}
-	if testing.Testing() && reflect.ValueOf(fn).Pointer() == reflect.ValueOf(filedialog.PickOpenFile).Pointer() {
-		return "", filedialog.ErrUnavailable
-	}
 	return fn(title, filterLabel, pattern)
 }
 
 func invokeSavePicker(title, defaultName, filterLabel, pattern string) (string, error) {
 	fn := pickSaveFileFn
 	if fn == nil {
-		return "", filedialog.ErrUnavailable
-	}
-	if testing.Testing() && reflect.ValueOf(fn).Pointer() == reflect.ValueOf(filedialog.PickSaveFile).Pointer() {
 		return "", filedialog.ErrUnavailable
 	}
 	return fn(title, defaultName, filterLabel, pattern)
@@ -417,6 +409,7 @@ func (s *Shell) saveProjectAsDialog(quitAfter bool) bool {
 	chosen, err := invokeSavePicker("Save Aperture Project As", defaultName, "Aperture Project (*.aperture)", "*.aperture")
 	if err != nil {
 		if errors.Is(err, filedialog.ErrCanceled) {
+			s.takePendingDirtyAction()
 			s.setStatusToast("info", "Save cancelled")
 			return false
 		}
@@ -424,6 +417,7 @@ func (s *Shell) saveProjectAsDialog(quitAfter bool) bool {
 			s.openSaveAsModal(quitAfter)
 			return false
 		}
+		s.takePendingDirtyAction()
 		s.setStatusToast("error", fmt.Sprintf("Save dialog failed: %v", err))
 		return false
 	}
@@ -686,9 +680,13 @@ func (s *Shell) registerDialogAndIOActions(a stk.Actions) {
 
 		quitAfter := kind == pendingQuit
 		if s.ctrl != nil && s.ctrl.HasProjectPath() {
-			if s.saveProject(quitAfter) && !quitAfter {
+			if s.saveProject(quitAfter) {
 				k, arg := s.takePendingDirtyAction()
-				s.executePendingDirtyAction(k, arg)
+				if !quitAfter {
+					s.executePendingDirtyAction(k, arg)
+				}
+			} else {
+				s.takePendingDirtyAction()
 			}
 			return
 		}

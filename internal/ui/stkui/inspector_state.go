@@ -71,8 +71,9 @@ type inspectorTreeState struct {
 	numericDraft   string
 	numericLabel   string
 
-	lastSelKey string
-	bounds     inspectorAdaptiveBounds
+	lastSelKey     string
+	boundsAnchored bool
+	bounds         inspectorAdaptiveBounds
 }
 
 var (
@@ -185,6 +186,13 @@ func adaptiveAxisRange(cur, scaleM float64) sliderRange {
 		half = math.Abs(cur) * 1.5
 	}
 	return sliderRange{Min: cur - half, Max: cur + half}
+}
+
+func ensureAnchoredRange(cur sliderRange, val float64, anchored bool, compute func() sliderRange) sliderRange {
+	if !anchored || cur.Max <= cur.Min || val < cur.Min-1e-6 || val > cur.Max+1e-6 {
+		return compute()
+	}
+	return cur
 }
 
 func normFromRange(val float64, r sliderRange) int {
@@ -641,9 +649,15 @@ func (s *Shell) syncInspectorAndTreeState() {
 	selectionChanged := ist.lastSelKey != selKey
 	if selectionChanged {
 		ist.lastSelKey = selKey
+		ist.boundsAnchored = false
 		ist.numericFocused = false
 		ist.numericField = ""
 		ist.numericDraft = ""
+	}
+	anchored := ist.boundsAnchored
+	bounds := ist.bounds
+	if !anchored {
+		bounds = defaultAdaptiveBounds()
 	}
 	renameActive := ist.renameActive
 	renameDraft := ist.renameDraft
@@ -676,7 +690,6 @@ func (s *Shell) syncInspectorAndTreeState() {
 		st["selectedPartName"] = hwItem.Name
 	}
 
-	bounds := defaultAdaptiveBounds()
 	var origin math3d.Vec3
 	scaleRefM := 2.0
 
@@ -693,9 +706,9 @@ func (s *Shell) syncInspectorAndTreeState() {
 				rootC := w.Sections[0].Chord
 				tipC := w.Sections[len(w.Sections)-1].Chord
 				scaleRefM = math.Max(span, 0.2)
-				bounds.SpanM = adaptivePositiveRange(span, 0.01, 120.0)
-				bounds.RootChordM = adaptivePositiveRange(rootC, 0.005, 30.0)
-				bounds.TipChordM = adaptivePositiveRange(tipC, 0.005, 30.0)
+				bounds.SpanM = ensureAnchoredRange(bounds.SpanM, span, anchored, func() sliderRange { return adaptivePositiveRange(span, 0.01, 120.0) })
+				bounds.RootChordM = ensureAnchoredRange(bounds.RootChordM, rootC, anchored, func() sliderRange { return adaptivePositiveRange(rootC, 0.005, 30.0) })
+				bounds.TipChordM = ensureAnchoredRange(bounds.TipChordM, tipC, anchored, func() sliderRange { return adaptivePositiveRange(tipC, 0.005, 30.0) })
 
 				st["wingSpanM"] = formatLengthUnit(span, s.unitSys)
 				st["rootChordM"] = formatLengthUnit(rootC, s.unitSys)
@@ -757,7 +770,7 @@ func (s *Shell) syncInspectorAndTreeState() {
 			origin = f.OriginCAD
 			fLen := fuselageLengthM(f)
 			scaleRefM = math.Max(fLen, 0.2)
-			bounds.FusLenM = adaptivePositiveRange(fLen, 0.02, 120.0)
+			bounds.FusLenM = ensureAnchoredRange(bounds.FusLenM, fLen, anchored, func() sliderRange { return adaptivePositiveRange(fLen, 0.02, 120.0) })
 			frontLen := f.FrontCapLenM
 			if frontLen <= 0 {
 				frontLen = math.Max(0.02, fLen*0.08)
@@ -766,7 +779,8 @@ func (s *Shell) syncInspectorAndTreeState() {
 			if rearLen <= 0 {
 				rearLen = math.Max(0.02, fLen*0.08)
 			}
-			bounds.CapLenM = adaptivePositiveRange(math.Max(frontLen, rearLen), 0.005, math.Max(fLen*0.5, 0.5))
+			capRef := math.Max(frontLen, rearLen)
+			bounds.CapLenM = ensureAnchoredRange(bounds.CapLenM, capRef, anchored, func() sliderRange { return adaptivePositiveRange(capRef, 0.005, math.Max(fLen*0.5, 0.5)) })
 
 			st["fusLengthLabel"] = formatLengthUnit(fLen, s.unitSys)
 			st["fusLengthNorm"] = normFromRange(fLen, bounds.FusLenM)
@@ -785,7 +799,7 @@ func (s *Shell) syncInspectorAndTreeState() {
 			n := ac.Geometry.Nacelles[idx]
 			origin = n.OriginCAD
 			scaleRefM = math.Max(n.Length, 0.1)
-			bounds.NacLenM = adaptivePositiveRange(n.Length, 0.01, 25.0)
+			bounds.NacLenM = ensureAnchoredRange(bounds.NacLenM, n.Length, anchored, func() sliderRange { return adaptivePositiveRange(n.Length, 0.01, 25.0) })
 			st["nacLengthLabel"] = formatLengthUnit(n.Length, s.unitSys)
 			st["nacLengthNorm"] = normFromRange(n.Length, bounds.NacLenM)
 
@@ -801,8 +815,8 @@ func (s *Shell) syncInspectorAndTreeState() {
 					cfgIdx = 1
 				}
 			}
-			bounds.NacDiaM = adaptivePositiveRange(diamM, 0.01, 10.0)
-			bounds.PropPitchM = adaptivePositiveRange(pitchM, 0.005, 8.0)
+			bounds.NacDiaM = ensureAnchoredRange(bounds.NacDiaM, diamM, anchored, func() sliderRange { return adaptivePositiveRange(diamM, 0.01, 10.0) })
+			bounds.PropPitchM = ensureAnchoredRange(bounds.PropPitchM, pitchM, anchored, func() sliderRange { return adaptivePositiveRange(pitchM, 0.005, 8.0) })
 
 			st["nacDiaLabel"] = formatLengthUnit(diamM, s.unitSys)
 			st["nacDiaNorm"] = normFromRange(diamM, bounds.NacDiaM)
@@ -821,7 +835,7 @@ func (s *Shell) syncInspectorAndTreeState() {
 	case partKindHardware:
 		if hwItem != nil {
 			origin = hwItem.PositionCAD
-			bounds.MassKg = adaptivePositiveRange(hwItem.DryMassKg, 0.005, 5000.0)
+			bounds.MassKg = ensureAnchoredRange(bounds.MassKg, hwItem.DryMassKg, anchored, func() sliderRange { return adaptivePositiveRange(hwItem.DryMassKg, 0.005, 5000.0) })
 			st["massItemKgLabel"] = formatMassUnit(hwItem.DryMassKg, s.unitSys)
 			st["massItemKgNorm"] = normFromRange(hwItem.DryMassKg, bounds.MassKg)
 			st["massItemCategory"] = hwItem.Category
@@ -831,19 +845,20 @@ func (s *Shell) syncInspectorAndTreeState() {
 		if idx >= 0 && idx < len(ac.MassItems) {
 			mi := ac.MassItems[idx]
 			origin = mi.CGCAD
-			bounds.MassKg = adaptivePositiveRange(mi.MassKg, 0.005, 5000.0)
+			bounds.MassKg = ensureAnchoredRange(bounds.MassKg, mi.MassKg, anchored, func() sliderRange { return adaptivePositiveRange(mi.MassKg, 0.005, 5000.0) })
 			st["massItemKgLabel"] = formatMassUnit(mi.MassKg, s.unitSys)
 			st["massItemKgNorm"] = normFromRange(mi.MassKg, bounds.MassKg)
 			st["massItemCategory"] = mi.Category
 		}
 	}
 
-	bounds.PosX = adaptiveAxisRange(origin.X, scaleRefM)
-	bounds.PosY = adaptiveAxisRange(origin.Y, scaleRefM)
-	bounds.PosZ = adaptiveAxisRange(origin.Z, scaleRefM)
+	bounds.PosX = ensureAnchoredRange(bounds.PosX, origin.X, anchored, func() sliderRange { return adaptiveAxisRange(origin.X, scaleRefM) })
+	bounds.PosY = ensureAnchoredRange(bounds.PosY, origin.Y, anchored, func() sliderRange { return adaptiveAxisRange(origin.Y, scaleRefM) })
+	bounds.PosZ = ensureAnchoredRange(bounds.PosZ, origin.Z, anchored, func() sliderRange { return adaptiveAxisRange(origin.Z, scaleRefM) })
 
 	ist.mu.Lock()
 	ist.bounds = bounds
+	ist.boundsAnchored = true
 	ist.mu.Unlock()
 
 	st["posXLabel"] = formatLengthUnit(origin.X, s.unitSys)

@@ -342,3 +342,64 @@ func TestWave21InspectorSidecarConcurrencyRaceFree(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestWave21AdaptiveSliderBoundsAnchoredNoRunaway(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+	defer sh.cleanupInspectorAndTreeState()
+
+	// 1. Consecutive adaptive wing span slider ticks (700..704) must stay linear with zero exponential runaway.
+	sh.actions["tree_select_part"](stk.Event{Action: "tree_select_part", Value: "wing:0"})
+	sh.syncState()
+	ist := sh.inspectorState()
+	ist.mu.Lock()
+	anchoredSpan := ist.bounds.SpanM
+	anchoredPosX := ist.bounds.PosX
+	ist.mu.Unlock()
+
+	var spans []float64
+	for norm := 700; norm <= 704; norm++ {
+		sh.actions["prop_set_span"](stk.Event{Action: "prop_set_span", Bind: "propSpanNorm", Value: float32(norm)})
+		sh.syncState()
+		w0 := ctrl.Store.Snapshot().Geometry.Wings[0]
+		s := math.Abs(w0.Sections[len(w0.Sections)-1].SpanY)
+		if w0.Symmetric {
+			s *= 2
+		}
+		spans = append(spans, s)
+	}
+	wantLastSpan := valueFromNorm(704, anchoredSpan)
+	if math.Abs(spans[len(spans)-1]-wantLastSpan) > 1e-3 {
+		t.Fatalf("span slider runaway: got %.4f m after ticks 700..704, want %.4f m (anchored %+v)", spans[len(spans)-1], wantLastSpan, anchoredSpan)
+	}
+
+	// 2. Consecutive adaptive Pos X slider ticks (700..702) must not re-center bounds each tick.
+	for norm := 700; norm <= 702; norm++ {
+		sh.actions["prop_set_pos_x"](stk.Event{Action: "prop_set_pos_x", Bind: "propPosXNorm", Value: float32(norm)})
+		sh.syncState()
+	}
+	gotPosX := ctrl.Store.Snapshot().Geometry.Wings[0].OriginCAD.X
+	wantPosX := valueFromNorm(702, anchoredPosX)
+	if math.Abs(gotPosX-wantPosX) > 1e-3 {
+		t.Fatalf("pos X slider runaway: got %.4f m after ticks 700..702, want %.4f m (anchored %+v)", gotPosX, wantPosX, anchoredPosX)
+	}
+
+	// 3. Consecutive CSE width slider ticks (700..704) must stay bounded to anchored maxDim.
+	sh.actions["tree_select_part"](stk.Event{Action: "tree_select_part", Value: "fus:0"})
+	sh.actions["cse_open"](stk.Event{Action: "cse_open"})
+	sh.syncState()
+	cst := sh.cseState()
+	cst.mu.Lock()
+	anchoredMaxDim := cst.maxDim
+	cst.mu.Unlock()
+
+	for norm := 700; norm <= 704; norm++ {
+		sh.actions["cse_slider_width"](stk.Event{Action: "cse_slider_width", Value: float32(norm)})
+		sh.syncState()
+	}
+	_, sIdx, fus := sh.activeCSEFuselageAndStation()
+	gotW := fus.Sections[sIdx].Width
+	wantW := 0.01 + 0.704*(anchoredMaxDim-0.01)
+	if math.Abs(gotW-wantW) > 1e-2 {
+		t.Fatalf("CSE width slider runaway: got %.4f m after ticks 700..704, want ~%.4f m (anchored maxDim=%.4f)", gotW, wantW, anchoredMaxDim)
+	}
+}
