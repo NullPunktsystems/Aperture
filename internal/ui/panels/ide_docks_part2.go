@@ -68,8 +68,7 @@ func (p *IDEStructurePanel) layoutMoving(gtx layout.Context, th *theme.Theme) la
 		{"Rudder", fmt.Sprintf("%+.0f°", c.RudderDeg), c.RudderDeg, -30, 30, true, &p.slRud, func(v float64) { c.RudderDeg = v }},
 		{"Bay Doors", fmt.Sprintf("%.0f°", c.BayDoorDeg), c.BayDoorDeg, 0, 95, false, &p.slBay, func(v float64) { c.BayDoorDeg = v }},
 		{"Gear", fmt.Sprintf("%.0f%%", c.GearDeploy01*100), c.GearDeploy01 * 100, 0, 100, true, &p.slGear, func(v float64) { c.GearDeploy01 = v / 100.0 }},
-		{"Canopy", fmt.Sprintf("%.0f°", c.CanopyDeg), c.CanopyDeg, 0, 48, false, &p.slCanopy, func(v float64) { c.CanopyDeg = v }},
-		{"TVC Pitch", fmt.Sprintf("%+.0f°", c.TVCPitchDeg), c.TVCPitchDeg, -20, 20, true, &p.slTVC, func(v float64) { c.TVCPitchDeg = v }},
+		{"TVC Pitch", fmt.Sprintf("%+.0f°", c.TVCPitchDeg), c.TVCPitchDeg, -20, 20, false, &p.slTVC, func(v float64) { c.TVCPitchDeg = v }},
 	}
 	rows := make([]func(gtx layout.Context) layout.Dimensions, 0, len(specs)+1)
 	for _, s := range specs {

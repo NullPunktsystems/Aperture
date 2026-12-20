@@ -55,7 +55,16 @@ func TestExportIGES_NonWingNURBSEntity128AllBodyTypes(t *testing.T) {
 					},
 				},
 				{
-					ID: "canopy_top", Name: "Bubble Canopy", Role: "canopy",
+					ID: "dorsal_fairing", Name: "Dorsal Fairing", Role: "pod",
+					OriginCAD: math3d.Vec3{X: 1.2, Y: 0, Z: 0.55},
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 0.2, Height: 0.15, Shape: "ellipse"},
+						{StationX: 0.8, Width: 0.72, Height: 0.45, Shape: "ellipse"},
+						{StationX: 1.8, Width: 0.35, Height: 0.20, Shape: "ellipse"},
+					},
+				},
+				{
+					ID: "canopy_top", Name: "Legacy Canopy", Role: "canopy",
 					OriginCAD: math3d.Vec3{X: 1.2, Y: 0, Z: 0.55},
 					Sections: []model.FuselageSection{
 						{StationX: 0.0, Width: 0.2, Height: 0.15, Shape: "ellipse"},
@@ -113,7 +122,8 @@ func TestExportIGES_NonWingNURBSEntity128AllBodyTypes(t *testing.T) {
 		}
 	}
 	// Expected >= 7 Entity 128 surfaces:
-	// 1 fuselage + 1 canopy + 4 wing patches (stbd+port upper/lower) + 2 nacelles (stbd+port) + 1 sensor pod = 9!
+	// 1 fuselage + 1 dorsal fairing + 4 wing patches (stbd+port upper/lower) + 2 nacelles (stbd+port) + 1 sensor pod = 9
+	// (legacy canopy_top must be skipped).
 	if de128Lines < 14 || de128Lines%2 != 0 {
 		t.Fatalf("expected >=14 even DE Entity 128 lines (>=7 surfaces), got %d", de128Lines)
 	}
@@ -121,13 +131,16 @@ func TestExportIGES_NonWingNURBSEntity128AllBodyTypes(t *testing.T) {
 		t.Fatalf("Entity 128 P-section starts (%d) != DE entity count (%d)", p128Starts, de128Lines/2)
 	}
 	if p128Starts < 9 {
-		t.Fatalf("expected >=9 Entity 128 surfaces (fuselage+canopy+4 wing+2 nacelles+pod), got %d", p128Starts)
+		t.Fatalf("expected >=9 Entity 128 surfaces (fuselage+fairing+4 wing+2 nacelles+pod), got %d", p128Starts)
 	}
 	// IGES 5.3 DE card 2 entity label field is 8 chars wide (columns 57..64).
-	for _, label := range []string{"fus_main", "canopy_t", "nac_1_nu", "pod_sens"} {
+	for _, label := range []string{"fus_main", "dorsal_f", "nac_1_nu", "pod_sens"} {
 		if !strings.Contains(text, label) {
 			t.Fatalf("IGES output missing non-wing NURBS 8-char DE label %q", label)
 		}
+	}
+	if strings.Contains(text, "canopy_t") {
+		t.Fatal("IGES output must not emit legacy canopy_top NURBS surface")
 	}
 }
 

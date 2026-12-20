@@ -234,9 +234,12 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 
 	var rows []featureRow
 
-	// 1. Airframe Parametric Features (Fuselages, Canopies, S-Ducts, Wings, Canards, Fins)
+	// 1. Airframe Parametric Features (Fuselages, S-Ducts, Wings, Canards, Fins)
 	var airframeRows []featureRow
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		name := friendlyAirframeName(f.Name, f.Role, "Fuselage Loft")
 		tag := roleTag(f.Role, "FUS")
 		key := fmt.Sprintf("fus:%d", i)
@@ -533,8 +536,6 @@ func formatMassBadge(kg float64) string {
 
 func roleTag(role, fallback string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "canopy", "cockpit":
-		return "CAN"
 	case "intake":
 		return "DCT"
 	case "canard":
@@ -556,8 +557,6 @@ func friendlyAirframeName(name, role, fallback string) string {
 		return s
 	}
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "canopy":
-		return "Canopy"
 	case "intake":
 		return "Twin S-Ducts"
 	case "canard":

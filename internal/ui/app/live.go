@@ -211,8 +211,13 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.LiveRig = kinematics.DefaultRigForModel(m)
 	c.LiveKinDeltas = kinematics.ComputePhysicsDeltas(m, c.LiveRig)
 	c.LiveClashes = nil
-	c.LiveHardware = hardware.DefaultLayoutForModel(m)
-	c.setHardwareAutoDefault(true)
+	if refID == "blank" {
+		c.LiveHardware = &hardware.HardwareLayout{FuelFraction: 1.0}
+		c.setHardwareAutoDefault(false)
+	} else {
+		c.LiveHardware = hardware.DefaultLayoutForModel(m)
+		c.setHardwareAutoDefault(true)
+	}
 	c.FuelFraction = 1.0
 	c.SelectedHardwareID = ""
 	c.baseHWCGValid = false
@@ -232,6 +237,9 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.mu.Unlock()
 
 	c.clearWave46Stores()
+	if refID == "blank" {
+		c.ClearSyncedBoard()
+	}
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
 		c.Camera.FitBBox(sc.Primary.BBox)

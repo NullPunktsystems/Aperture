@@ -551,6 +551,10 @@ func (s *Shell) syncInspectorAndTreeState() {
 	var compID uint32 = 1
 
 	for i, f := range ac.Geometry.Fuselages {
+		if f.IsCanopy() {
+			compID++
+			continue
+		}
 		name := strings.TrimSpace(f.Name)
 		if name == "" {
 			name = fmt.Sprintf("Fuselage %d", i+1)

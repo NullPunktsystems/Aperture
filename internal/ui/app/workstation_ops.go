@@ -466,7 +466,7 @@ func (c *Controller) PinFeatureComment(partID string, anchor math3d.Vec3, title 
 	}
 }
 
-// EstimateFuselageMassKg returns a realistic structural mass estimate (kg) for a fuselage/canopy/duct feature.
+// EstimateFuselageMassKg returns a realistic structural mass estimate (kg) for a fuselage/duct/pod feature.
 func EstimateFuselageMassKg(f model.FuselageSpec) float64 {
 	if len(f.Sections) < 2 {
 		return 45.0
@@ -485,8 +485,6 @@ func EstimateFuselageMassKg(f model.FuselageSpec) float64 {
 	wettedM2 := length * avgPerim
 	arealKgM2 := 16.5 // semi-monocoque composite/alloy skin + frames
 	switch strings.ToLower(strings.TrimSpace(f.Role)) {
-	case "canopy":
-		arealKgM2 = 11.2
 	case "intake":
 		arealKgM2 = 13.8
 	case "pod":

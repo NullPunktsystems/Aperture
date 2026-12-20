@@ -16,7 +16,6 @@ import (
 	"github.com/NullPunktsystems/santokki/layout"
 
 	"github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
@@ -93,9 +92,8 @@ func NewStartScreen(projectsDir string) *StartScreen {
 	if strings.TrimSpace(projectsDir) == "" {
 		projectsDir = app.DefaultProjectsDir()
 	}
-	presets := manifest.StartScreenPresets()
 	wizards := ScaleProjectWizards()
-	templates := make([]startscreen.TemplateCard, 0, len(presets)+len(wizards)+4)
+	templates := make([]startscreen.TemplateCard, 0, len(wizards)+4)
 	templates = append(templates,
 		startscreen.TemplateCard{
 			ID:          "blank",
@@ -128,14 +126,6 @@ func NewStartScreen(projectsDir string) *StartScreen {
 			Title:       w.Name,
 			Description: w.Description,
 			Tag:         w.Tag,
-		})
-	}
-	for _, p := range presets {
-		templates = append(templates, startscreen.TemplateCard{
-			ID:          p.ID,
-			Title:       p.ShortName,
-			Description: p.Name,
-			Tag:         "PRESET",
 		})
 	}
 

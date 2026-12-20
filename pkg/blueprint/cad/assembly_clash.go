@@ -33,6 +33,9 @@ func extractAircraftAssemblyItems(m *model.AircraftModel) []clash.AssemblyItem {
 			len(m.Propulsion)+len(m.MassItems))
 
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		if bMin, bMax, ok := fuselageBounds(f); ok {
 			id := strings.TrimSpace(f.ID)
 			if id == "" {

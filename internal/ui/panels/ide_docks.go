@@ -82,14 +82,6 @@ func executePrimitiveCommand(ctrl *app.Controller, cmdID string) {
 		}
 		ctrl.RebuildScene()
 		ctrl.LogConsole("KIN", "Landing gear set to %.0f%%", ctrl.GearDeploy01*100)
-	case "actuate_canopy":
-		if ctrl.CanopyDeg == 0 {
-			ctrl.CanopyDeg = 42
-		} else {
-			ctrl.CanopyDeg = 0
-		}
-		ctrl.RebuildScene()
-		ctrl.LogConsole("KIN", "Canopy set to %.0f°", ctrl.CanopyDeg)
 	case "actuate_tvc":
 		if ctrl.TVCPitchDeg == 0 {
 			ctrl.TVCPitchDeg = 15
@@ -141,7 +133,6 @@ type IDEStructurePanel struct {
 	slRud     widget.Float
 	slBay     widget.Float
 	slGear    widget.Float
-	slCanopy  widget.Float
 	slTVC     widget.Float
 	mixerDeck MixerDeckState
 }

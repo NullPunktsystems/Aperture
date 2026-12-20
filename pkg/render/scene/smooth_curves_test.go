@@ -76,7 +76,20 @@ func TestComputeSmoothNormals_CurvedRingAndCrispEdges(t *testing.T) {
 		t.Parallel()
 		mb := &MeshBuffer{BBox: math3d.EmptyBBox3()}
 		pid := uint32(1)
-		appendCanopyBox(mb, math3d.Vec3{}, math3d.Vec3{X: 2, Y: 2, Z: 2}, 1, &pid)
+		v000 := math3d.Vec3{X: -1, Y: -1, Z: -1}
+		v100 := math3d.Vec3{X: 1, Y: -1, Z: -1}
+		v110 := math3d.Vec3{X: 1, Y: 1, Z: -1}
+		v010 := math3d.Vec3{X: -1, Y: 1, Z: -1}
+		v001 := math3d.Vec3{X: -1, Y: -1, Z: 1}
+		v101 := math3d.Vec3{X: 1, Y: -1, Z: 1}
+		v111 := math3d.Vec3{X: 1, Y: 1, Z: 1}
+		v011 := math3d.Vec3{X: -1, Y: 1, Z: 1}
+		appendQuad(mb, v001, v101, v111, v011, 1, &pid)
+		appendQuad(mb, v000, v010, v110, v100, 1, &pid)
+		appendQuad(mb, v100, v110, v111, v101, 1, &pid)
+		appendQuad(mb, v010, v000, v001, v011, 1, &pid)
+		appendQuad(mb, v010, v011, v111, v110, 1, &pid)
+		appendQuad(mb, v000, v100, v101, v001, 1, &pid)
 
 		mb.ComputeSmoothNormals(42.0)
 		assertValidSmoothNormals(t, mb, "cube")

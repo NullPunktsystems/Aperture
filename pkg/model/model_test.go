@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -207,5 +208,48 @@ func TestRotationAndWallThicknessSync(t *testing.T) {
 	n.SetWallThicknessMM(18.0)
 	if math.Abs(n.ShellThicknessM-0.018) > 1e-9 || math.Abs(n.EffectiveWallThicknessMM()-18.0) > 1e-9 {
 		t.Fatalf("NacelleSpec.SetWallThicknessMM(18.0): shell=%g eff=%g", n.ShellThicknessM, n.EffectiveWallThicknessMM())
+	}
+}
+
+func TestLegacyCanopiesJSONIgnoredAndBlankModelEmpty(t *testing.T) {
+	t.Parallel()
+
+	var blank AircraftModel
+	if len(blank.Geometry.Fuselages) != 0 || len(blank.Geometry.Wings) != 0 ||
+		len(blank.Geometry.Nacelles) != 0 || len(blank.Geometry.Stores) != 0 ||
+		len(blank.MassItems) != 0 {
+		t.Fatalf("blank AircraftModel must start completely empty: %+v", blank.Geometry)
+	}
+
+	raw := `{
+		"schema": "aperture.aircraft.v1",
+		"meta": {"id": "legacy_canopy_doc", "name": "Legacy Canopy"},
+		"canopies": [{"id": "root_canopy", "height": 0.5}],
+		"geometry": {
+			"canopies": [
+				{"id": "legacy_bubble", "name": "Bubble Canopy", "length": 2.1}
+			],
+			"fuselages": [
+				{
+					"id": "fus_main",
+					"name": "Main Fuselage",
+					"role": "fuselage",
+					"sections": [
+						{"station_x": 0.0, "width": 0.2, "height": 0.2, "shape": "ellipse"},
+						{"station_x": 4.0, "width": 1.0, "height": 1.0, "shape": "ellipse"}
+					]
+				}
+			]
+		}
+	}`
+	var decoded AircraftModel
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("unmarshal legacy canopies JSON failed: %v", err)
+	}
+	if len(decoded.Geometry.Fuselages) != 1 || decoded.Geometry.Fuselages[0].ID != "fus_main" {
+		t.Fatalf("unexpected decoded fuselages: %+v", decoded.Geometry.Fuselages)
+	}
+	if decoded.Geometry.Fuselages[0].IsCanopy() {
+		t.Fatal("main fuselage must not be classified as canopy")
 	}
 }

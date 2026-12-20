@@ -192,6 +192,9 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 		mixer := kinematics.DefaultMixerForModel(m)
 		deltas := kinematics.ComputePhysicsDeltas(m, rig)
 		hw := hardware.DefaultLayoutForModel(m)
+		if canonicalID == "blank" {
+			hw = &hardware.HardwareLayout{FuelFraction: 1.0}
+		}
 
 		if ctx.Err() != nil || !c.isLatestLaneGen(AsyncLaneProjectLoad, gen) {
 			if onDone != nil {
@@ -233,7 +236,7 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 		c.LiveKinDeltas = deltas
 		c.LiveClashes = nil
 		c.LiveHardware = hw
-		c.setHardwareAutoDefault(true)
+		c.setHardwareAutoDefault(canonicalID != "blank")
 		c.FuelFraction = 1.0
 		c.SelectedHardwareID = ""
 		c.baseHWCGValid = false

@@ -64,24 +64,12 @@ func (s *Shell) applyWorkspaceSideEffects(idx int) {
 	s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 }
 
-func (s *Shell) loadRefAircraft(ref string) {
-	if s.ctrl == nil {
-		return
-	}
-	s.closePopups()
-	if s.guardUnsavedChanges(pendingLoadRef, ref) {
-		return
-	}
-	s.loadRefAircraftNow(ref)
-}
-
 func (s *Shell) buildActions() stk.Actions {
 	a := stk.Actions{
 		// Top menu bar dropdown triggers
 		"menu_file":      func(stk.Event) { s.toggleTopMenu("file") },
 		"menu_edit":      func(stk.Event) { s.toggleTopMenu("edit") },
 		"menu_view":      func(stk.Event) { s.toggleTopMenu("view") },
-		"menu_aircraft":  func(stk.Event) { s.toggleTopMenu("aircraft") },
 		"menu_tools":     func(stk.Event) { s.toggleTopMenu("tools") },
 		"close_top_menu": func(stk.Event) { s.activeTopMenu = "" },
 
@@ -165,14 +153,6 @@ func (s *Shell) buildActions() stk.Actions {
 				s.statusHint = "Isometric View"
 			}
 		},
-
-		// Aircraft menu presets
-		"preset_c172":   func(stk.Event) { s.loadRefAircraft("c172") },
-		"preset_f16":    func(stk.Event) { s.loadRefAircraft("f16") },
-		"preset_b747":   func(stk.Event) { s.loadRefAircraft("b747") },
-		"preset_hale":   func(stk.Event) { s.loadRefAircraft("hale") },
-		"preset_5thgen": func(stk.Event) { s.loadRefAircraft("5thgen") },
-		"preset_arrow":  func(stk.Event) { s.loadRefAircraft("arrow-x1") },
 
 		// Tools menu component creation
 		"tools_add_wing": func(stk.Event) {

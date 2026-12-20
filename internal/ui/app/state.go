@@ -470,6 +470,9 @@ type ControllerOptions struct {
 	CustomGPUName string
 	// CustomGPUVRAMGB optionally sets the reported GPU VRAM in GiB when CustomGPUName is set (-gpu-vram).
 	CustomGPUVRAMGB int
+	// StartBlank initializes the controller on a clean blank aircraft canvas with
+	// zero geometry, zero ghost hardware items, and zero auto-mounted PCBs.
+	StartBlank bool
 }
 
 // FormatRenderBackendLabel applies CustomGPUName when configured so the bottom status bar
@@ -500,10 +503,23 @@ func NewController(onInvalidate func()) (*Controller, error) {
 
 // NewControllerWithOptions initializes the IDE controller with optional cold-start fast-paths.
 func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Controller, error) {
-	initRefID, initial := defaultInitialRef()
+	var (
+		initRefID string
+		initial   *model.AircraftModel
+	)
+	if opts.StartBlank {
+		initRefID = "blank"
+		initial = buildCleanBlankStarterAircraft()
+	} else {
+		initRefID, initial = defaultInitialRef()
+	}
 	store, err := model.NewStore(initial)
 	if err != nil {
 		return nil, err
+	}
+	initHW := hardware.DefaultLayoutForModel(initial)
+	if opts.StartBlank {
+		initHW = &hardware.HardwareLayout{FuelFraction: 1.0}
 	}
 	c := &Controller{
 		Store:           store,
@@ -524,7 +540,7 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		ActiveLivery:    defaultLiveryForRef(initRefID, initial),
 		LiveRig:         kinematics.DefaultRigForModel(initial),
 		ControlMixer:    kinematics.DefaultMixerForModel(initial),
-		LiveHardware:    hardware.DefaultLayoutForModel(initial),
+		LiveHardware:    initHW,
 		FuelFraction:    1.0,
 		activeGizmoAxis: -1,
 		ActiveCSEVert:   -1,
@@ -540,12 +556,17 @@ func NewControllerWithOptions(onInvalidate func(), opts ControllerOptions) (*Con
 		CustomGPUVRAMGB: opts.CustomGPUVRAMGB,
 		onInvalidate:    onInvalidate,
 	}
+	if opts.StartBlank {
+		c.setHardwareAutoDefault(false)
+	}
 	c.initObservablesDefaults()
 	if c.CustomGPUName != "" {
 		c.RenderBackendLabel = c.FormatRenderBackendLabel("")
 	}
 	c.initDefaultRuntime()
-	c.initDefaultSyncedBoard()
+	if !opts.StartBlank {
+		c.initDefaultSyncedBoard()
+	}
 	c.initDefaultVehiclePlant()
 	c.ShowBuildabilityHighlight.Store(true)
 	c.LogConsole("SYS", "Aperture IDE initialized (%s)", initial.Meta.Name)

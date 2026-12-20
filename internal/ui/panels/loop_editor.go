@@ -32,8 +32,8 @@ type LoopEditorPanel struct {
 	lastHadPreview    bool
 	previewingFromCSE bool
 
-	btnCanopyArch widget.Clickable
-	btnUnderlay   widget.Clickable
+	btnOpenArch widget.Clickable
+	btnUnderlay widget.Clickable
 }
 
 // NewLoopEditorPanel constructs an interactive 2D Cross-Section Loop Editor panel.
@@ -329,7 +329,7 @@ func (p *LoopEditorPanel) persistUnderlayConfig(cfg cse.UnderlayConfig) {
 	_ = p.ctrl.CommitEditInteractive(cmd)
 }
 
-// layoutLoopActionStrip renders only non-duplicate station actions (Canopy Arch toggle
+// layoutLoopActionStrip renders only non-duplicate station actions (Open Half-Arch toggle
 // and Calibrated 3-View Underlay toggle) after deleting the contradictory Loop Transform
 // Scale X/Y strip (#58, #89).
 func (p *LoopEditorPanel) layoutLoopActionStrip(
@@ -343,7 +343,7 @@ func (p *LoopEditorPanel) layoutLoopActionStrip(
 	}
 	sec := fus.Sections[sIdx]
 	open, startDeg, endDeg := fus.EffectiveOpenArc(sec)
-	isCanopyArch := open && math.Abs(startDeg-0.0) < 5.0 && math.Abs(endDeg-180.0) < 5.0
+	isOpenArch := open && math.Abs(startDeg-0.0) < 5.0 && math.Abs(endDeg-180.0) < 5.0
 	underlayOn := p.CSEUnderlayEnabled()
 
 	var onTpl func()
@@ -359,15 +359,15 @@ func (p *LoopEditorPanel) layoutLoopActionStrip(
 	dims := layout.Inset{Left: unit.Dp(10), Right: unit.Dp(10), Top: unit.Dp(8), Bottom: unit.Dp(8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				lbl := "Canopy Arch"
-				if isCanopyArch {
-					lbl = "Close Canopy"
+				lbl := "Open Half-Arch"
+				if isOpenArch {
+					lbl = "Close Loop"
 				}
 				return layout.Inset{Right: unit.Dp(3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return components.Button(gtx, th, &p.btnCanopyArch, lbl, components.ButtonSecondary, components.ButtonCompact, isCanopyArch, func() {
-						editFuselageStationSorted(p.ctrl, fIdx, sIdx, "canopy-arch", func(dst *model.FuselageSection) {
-							if isCanopyArch {
+					return components.Button(gtx, th, &p.btnOpenArch, lbl, components.ButtonSecondary, components.ButtonCompact, isOpenArch, func() {
+						editFuselageStationSorted(p.ctrl, fIdx, sIdx, "open-arch", func(dst *model.FuselageSection) {
+							if isOpenArch {
 								dst.OpenLoop = false
 								dst.OpenArcStartDeg = 0
 								dst.OpenArcEndDeg = 0

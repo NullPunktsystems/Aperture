@@ -8,7 +8,6 @@ ctxMenuY: 0
 showMenuFile: false
 showMenuEdit: false
 showMenuView: false
-showMenuAircraft: false
 showMenuTools: false
 showUnsavedModal: false
 unsavedTitle: Unsaved Changes
@@ -162,15 +161,7 @@ toastMessage:
     <button class="treeRow" fullwidth on:click="cmd_toggle_theme">Switch Dark / Light Theme</button>
   </popover>
 
-  <popover open="showMenuAircraft" x="158" y="52" width="250" onclose="close_top_menu">
-    <button class="treeRow" fullwidth on:click="preset_c172">Cessna 172 (GA Trainer)</button>
-    <button class="treeRow" fullwidth on:click="preset_b747">Boeing 747 (Transonic Widebody)</button>
-    <button class="treeRow" fullwidth on:click="preset_hale">HALE UAV (High-Altitude Endurance)</button>
-    <divider />
-    <button class="treeRow" fullwidth on:click="file_new_blank">New Custom Blank Canvas</button>
-  </popover>
-
-  <popover open="showMenuTools" x="230" y="52" width="230" onclose="close_top_menu">
+  <popover open="showMenuTools" x="158" y="52" width="230" onclose="close_top_menu">
     <button class="treeRow" fullwidth on:click="tools_add_wing">+ Add Wing</button>
     <button class="treeRow" fullwidth on:click="tools_add_fuselage">+ Add Fuselage</button>
     <button class="treeRow" fullwidth on:click="tools_add_htail">+ Add Horizontal Tail</button>
