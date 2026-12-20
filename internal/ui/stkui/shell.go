@@ -74,6 +74,7 @@ type Shell struct {
 	vp        *viewportEngine
 	onCommand func(cmd string)
 	onQuit    func(save bool)
+	forceQuit bool
 
 	actions stk.Actions
 
@@ -129,6 +130,17 @@ func NewShell(ctrl *uiapp.Controller, devDir string, lightTheme bool, onCommand 
 		physAoADeg:        4.0,
 		flightThrottlePct: 72,
 		statusHint:        "Ready",
+	}
+	s.onQuit = func(save bool) {
+		if save && ctrl != nil {
+			if p, err := ctrl.AutosaveNow(); err == nil && p != "" {
+				ctrl.MarkSaved()
+			}
+		}
+		s.forceQuit = true
+		if s.app != nil {
+			s.app.Close()
+		}
 	}
 	s.wireViewportCallbacks()
 	s.centerCameraOnAircraft()
@@ -212,6 +224,17 @@ func Run(cfg RunConfig) error {
 		physAoADeg:        4.0,
 		flightThrottlePct: 72,
 		statusHint:        "Ready",
+	}
+	s.onQuit = func(save bool) {
+		if save && ctrl != nil {
+			if p, err := ctrl.AutosaveNow(); err == nil && p != "" {
+				ctrl.MarkSaved()
+			}
+		}
+		s.forceQuit = true
+		if s.app != nil {
+			s.app.Close()
+		}
 	}
 	s.wireViewportCallbacks()
 	s.centerCameraOnAircraft()
@@ -306,6 +329,9 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			s.handleKey(a, ev)
 		},
 		OnClosing: func(a *stk.App) bool {
+			if s.forceQuit {
+				return true
+			}
 			if s.ctrl != nil && s.ctrl.Dirty() && !s.showQuitModal {
 				s.OpenQuitModal()
 				s.syncState()
@@ -809,10 +835,18 @@ func (s *Shell) centerCameraOnAircraft() {
 }
 
 func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
-	if s == nil || !ev.Pressed {
+	if s == nil {
 		return
 	}
 	name := strings.ToLower(strings.TrimSpace(ev.Name))
+	if name == "shift" || name == "lshift" || name == "rshift" || name == "shift_l" || name == "shift_r" {
+		s.vp.setShiftHeld(ev.Pressed)
+	} else {
+		s.vp.setShiftHeld(ev.Modifiers.Contain(stk.ModShift))
+	}
+	if !ev.Pressed {
+		return
+	}
 	ctrlMod := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
 
 	switch name {
@@ -942,34 +976,5 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 	s.syncState()
 	if a != nil {
 		a.Invalidate()
-	}
-}
-
-func formatClassification(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "ga", "general_aviation", "light_aircraft":
-		return "General Aviation"
-	case "airliner", "transport", "commercial":
-		return "Commercial Airliner"
-	case "uav", "drone", "hale", "male":
-		return "Unmanned Aerial Vehicle"
-	case "bwb", "blended_wing":
-		return "Blended Wing Body"
-	case "rocket", "sounding_rocket", "launch_vehicle":
-		return "Sounding Rocket"
-	case "fighter", "tactical", "supersonic":
-		return "Supersonic Aircraft"
-	case "business_jet", "bizjet":
-		return "Business Jet"
-	case "glider", "sailplane":
-		return "Sailplane"
-	case "":
-		return "Aircraft"
-	default:
-		s := strings.ReplaceAll(strings.TrimSpace(raw), "_", " ")
-		if len(s) > 0 {
-			return strings.ToUpper(s[:1]) + s[1:]
-		}
-		return "Aircraft"
 	}
 }

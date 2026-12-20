@@ -2,6 +2,7 @@ package stkui
 
 import (
 	"image"
+	"image/color"
 	"image/draw"
 	"math"
 	"os"
@@ -27,6 +28,11 @@ type vpCacheKey struct {
 	layoutMode      uiapp.ViewportLayoutMode
 	showMarkers     bool
 	showGizmo       bool
+	activeTool      string
+	gizmoAxis       int
+	selCount        int
+	sliceActive     bool
+	sliceX          float64
 	physW           int
 	physH           int
 	dark            bool
@@ -52,6 +58,7 @@ type viewportEngine struct {
 
 	dragging       bool
 	panning        bool
+	shiftHeld      bool
 	marqueeActive  bool
 	marqueeStartX  float32
 	marqueeStartY  float32
@@ -90,6 +97,25 @@ func (e *viewportEngine) Close() {
 	}
 }
 
+func (e *viewportEngine) setShiftHeld(held bool) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	e.shiftHeld = held
+	e.mu.Unlock()
+}
+
+func (e *viewportEngine) isShiftHeld() bool {
+	if e == nil {
+		return false
+	}
+	e.mu.Lock()
+	held := e.shiftHeld
+	e.mu.Unlock()
+	return held
+}
+
 func (e *viewportEngine) ensureVulkanLocked() {
 	if e.vkTried {
 		return
@@ -124,7 +150,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
 			compID = 0
 		}
-		shiftHeld := ev.Modifiers.Contain(stk.ModShift)
+		shiftHeld := ev.Modifiers.Contain(stk.ModShift) || e.shiftHeld
 		if compID > 0 {
 			hwID := e.ctrl.ResolveHardwareIDByCompID(compID)
 			if shiftHeld {
@@ -191,7 +217,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		isSecondary := ev.Buttons.Contain(stk.ButtonSecondary)
 		isMiddle := ev.Buttons.Contain(stk.ButtonTertiary)
 		ctrlHeld := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
-		shiftHeld := ev.Modifiers.Contain(stk.ModShift)
+		shiftHeld := ev.Modifiers.Contain(stk.ModShift) || e.shiftHeld
 
 		// 1. Check 3D Transform Gizmo handle hit first when a part is selected.
 		if isPrimary && !shiftHeld && !ctrlHeld && e.ctrl.GizmoOverlayVisible() && e.ctrl.SelectionCount() > 0 {
@@ -335,27 +361,199 @@ func (e *viewportEngine) projectWorldLocked(pt math3d.Vec3, physW, physH int) (f
 	return sx, sy, true
 }
 
-func (e *viewportEngine) hitTestGizmoLocked(px, py float32, physW, physH int) (int, math3d.Vec3, bool) {
-	sc := e.ctrl.Scene()
-	var origin math3d.Vec3
+func (e *viewportEngine) resolveGizmoLocked(sc *scene.Scene) (math3d.Vec3, float64, bool) {
 	axisLen := math.Max(0.75, math.Min(2.6, e.ctrl.Camera.Distance*0.13))
-	hasOrigin := false
 	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
-		origin = sc.Gizmo.Origin
 		if sc.Gizmo.Scale > 0 {
 			axisLen = sc.Gizmo.Scale
 		}
-		hasOrigin = true
-	} else if cur := e.ctrl.ActiveModelSnapshot(); cur != nil {
-		var meshBuf *scene.MeshBuffer
-		if sc != nil {
-			meshBuf = sc.Primary
-		}
-		if cen, ok := e.ctrl.SelectionCentroid(cur, e.ctrl.ActiveHardwareSnapshot(), meshBuf); ok {
-			origin = cen
-			hasOrigin = true
+		return sc.Gizmo.Origin, axisLen, true
+	}
+	if e.ctrl.SelectionCount() > 0 {
+		if cur := e.ctrl.ActiveModelSnapshot(); cur != nil {
+			var meshBuf *scene.MeshBuffer
+			if sc != nil {
+				meshBuf = sc.Primary
+			}
+			if cen, ok := e.ctrl.SelectionCentroid(cur, e.ctrl.ActiveHardwareSnapshot(), meshBuf); ok {
+				return cen, axisLen, true
+			}
 		}
 	}
+	return math3d.Vec3{}, axisLen, false
+}
+
+func (e *viewportEngine) drawGizmoOverlayLocked(img *image.RGBA, origin math3d.Vec3, axisLen float64, mode string, activeAxis, physW, physH int) {
+	if img == nil || physW < 8 || physH < 8 {
+		return
+	}
+	ox, oy, okO := e.projectWorldLocked(origin, physW, physH)
+	if !okO {
+		return
+	}
+	axes := [3]struct {
+		dir, u, v math3d.Vec3
+		col       color.RGBA
+	}{
+		{math3d.Vec3{X: 1}, math3d.Vec3{Y: 1}, math3d.Vec3{Z: 1}, color.RGBA{R: 235, G: 78, B: 78, A: 255}},
+		{math3d.Vec3{Y: 1}, math3d.Vec3{X: 1}, math3d.Vec3{Z: 1}, color.RGBA{R: 62, G: 196, B: 102, A: 255}},
+		{math3d.Vec3{Z: 1}, math3d.Vec3{X: 1}, math3d.Vec3{Y: 1}, color.RGBA{R: 68, G: 146, B: 252, A: 255}},
+	}
+	highlight := color.RGBA{R: 250, G: 204, B: 21, A: 255}
+	shadow := color.RGBA{R: 12, G: 16, B: 22, A: 220}
+
+	if mode == "rotate" {
+		const segs = 40
+		radius := axisLen * 0.78
+		for i, ax := range axes {
+			col := ax.col
+			if activeAxis == i {
+				col = highlight
+			}
+			var prevX, prevY float64
+			hasPrev := false
+			for s := 0; s <= segs; s++ {
+				ang := float64(s) * (2.0 * math.Pi / segs)
+				pt := origin.Add(ax.u.Scale(math.Cos(ang) * radius)).Add(ax.v.Scale(math.Sin(ang) * radius))
+				px, py, ok := e.projectWorldLocked(pt, physW, physH)
+				if ok && hasPrev {
+					drawGizmoThickLine(img, prevX, prevY, px, py, 3.0, shadow)
+					drawGizmoThickLine(img, prevX, prevY, px, py, 1.8, col)
+				}
+				prevX, prevY, hasPrev = px, py, ok
+			}
+		}
+		drawGizmoFilledCircle(img, ox, oy, 5.5, shadow)
+		drawGizmoFilledCircle(img, ox, oy, 3.8, color.RGBA{R: 241, G: 245, B: 249, A: 255})
+		return
+	}
+
+	for i, ax := range axes {
+		tip := origin.Add(ax.dir.Scale(axisLen))
+		tx, ty, okT := e.projectWorldLocked(tip, physW, physH)
+		if !okT {
+			continue
+		}
+		col := ax.col
+		if activeAxis == i {
+			col = highlight
+		}
+		dx, dy := tx-ox, ty-oy
+		l := math.Hypot(dx, dy)
+		if l < 3.0 {
+			continue
+		}
+		drawGizmoThickLine(img, ox, oy, tx, ty, 3.4, shadow)
+		drawGizmoThickLine(img, ox, oy, tx, ty, 2.0, col)
+		if mode == "scale" {
+			drawGizmoFilledSquare(img, tx, ty, 5.5, shadow)
+			drawGizmoFilledSquare(img, tx, ty, 4.0, col)
+		} else {
+			ux, uy := dx/l, dy/l
+			nx, ny := -uy, ux
+			const headLen = 13.0
+			const headW = 6.0
+			bx, by := tx-ux*headLen, ty-uy*headLen
+			drawGizmoFilledTriangle(img, tx, ty, bx+nx*headW, by+ny*headW, bx-nx*headW, by-ny*headW, col)
+		}
+	}
+	drawGizmoFilledCircle(img, ox, oy, 5.8, shadow)
+	drawGizmoFilledCircle(img, ox, oy, 4.0, color.RGBA{R: 241, G: 245, B: 249, A: 255})
+}
+
+func drawGizmoBlendPixel(img *image.RGBA, x, y int, c color.RGBA, alpha float64) {
+	b := img.Bounds()
+	if x < b.Min.X || x >= b.Max.X || y < b.Min.Y || y >= b.Max.Y {
+		return
+	}
+	a := alpha * float64(c.A) / 255.0
+	if a <= 0.004 {
+		return
+	}
+	if a >= 0.996 {
+		img.SetRGBA(x, y, color.RGBA{R: c.R, G: c.G, B: c.B, A: 255})
+		return
+	}
+	off := img.PixOffset(x, y)
+	inv := 1.0 - a
+	img.Pix[off+0] = uint8(math.Round(float64(c.R)*a + float64(img.Pix[off+0])*inv))
+	img.Pix[off+1] = uint8(math.Round(float64(c.G)*a + float64(img.Pix[off+1])*inv))
+	img.Pix[off+2] = uint8(math.Round(float64(c.B)*a + float64(img.Pix[off+2])*inv))
+	img.Pix[off+3] = 255
+}
+
+func drawGizmoThickLine(img *image.RGBA, x0, y0, x1, y1, radius float64, c color.RGBA) {
+	pad := int(math.Ceil(radius)) + 1
+	minX := max(img.Bounds().Min.X, int(math.Floor(math.Min(x0, x1)))-pad)
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(math.Max(x0, x1)))+pad)
+	minY := max(img.Bounds().Min.Y, int(math.Floor(math.Min(y0, y1)))-pad)
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(math.Max(y0, y1)))+pad)
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			d := pointToSegDist2D(float64(x)+0.5, float64(y)+0.5, x0, y0, x1, y1)
+			if d <= radius+0.75 {
+				alpha := math.Max(0, math.Min(1, radius+0.75-d))
+				drawGizmoBlendPixel(img, x, y, c, alpha)
+			}
+		}
+	}
+}
+
+func drawGizmoFilledCircle(img *image.RGBA, cx, cy, r float64, c color.RGBA) {
+	pad := int(math.Ceil(r)) + 1
+	minX := max(img.Bounds().Min.X, int(math.Floor(cx))-pad)
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(cx))+pad)
+	minY := max(img.Bounds().Min.Y, int(math.Floor(cy))-pad)
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(cy))+pad)
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			d := math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy)
+			if d <= r+0.75 {
+				alpha := math.Max(0, math.Min(1, r+0.75-d))
+				drawGizmoBlendPixel(img, x, y, c, alpha)
+			}
+		}
+	}
+}
+
+func drawGizmoFilledSquare(img *image.RGBA, cx, cy, half float64, c color.RGBA) {
+	minX := max(img.Bounds().Min.X, int(math.Floor(cx-half)))
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(cx+half)))
+	minY := max(img.Bounds().Min.Y, int(math.Floor(cy-half)))
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(cy+half)))
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			drawGizmoBlendPixel(img, x, y, c, 1.0)
+		}
+	}
+}
+
+func drawGizmoFilledTriangle(img *image.RGBA, ax, ay, bx, by, cx, cy float64, col color.RGBA) {
+	minX := max(img.Bounds().Min.X, int(math.Floor(math.Min(ax, math.Min(bx, cx))))-1)
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(math.Max(ax, math.Max(bx, cx))))+1)
+	minY := max(img.Bounds().Min.Y, int(math.Floor(math.Min(ay, math.Min(by, cy))))-1)
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(math.Max(ay, math.Max(by, cy))))+1)
+	area := (by-cy)*(ax-cx) + (cx-bx)*(ay-cy)
+	if math.Abs(area) < 1e-6 {
+		return
+	}
+	for y := minY; y <= maxY; y++ {
+		py := float64(y) + 0.5
+		for x := minX; x <= maxX; x++ {
+			px := float64(x) + 0.5
+			w0 := ((by-cy)*(px-cx) + (cx-bx)*(py-cy)) / area
+			w1 := ((cy-ay)*(px-cx) + (ax-cx)*(py-cy)) / area
+			w2 := 1.0 - w0 - w1
+			if w0 >= 0 && w1 >= 0 && w2 >= 0 {
+				drawGizmoBlendPixel(img, x, y, col, 1.0)
+			}
+		}
+	}
+}
+
+func (e *viewportEngine) hitTestGizmoLocked(px, py float32, physW, physH int) (int, math3d.Vec3, bool) {
+	sc := e.ctrl.Scene()
+	origin, axisLen, hasOrigin := e.resolveGizmoLocked(sc)
 	if !hasOrigin {
 		return -1, math3d.Vec3{}, false
 	}
@@ -621,6 +819,10 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		renderScene = &scCopy
 	}
 
+	gizmoAxisVal := e.gizmoAxis
+	if gizmoAxisVal < 0 && e.ctrl.Scene() != nil && e.ctrl.Scene().Gizmo != nil {
+		gizmoAxisVal = e.ctrl.Scene().Gizmo.ActiveAxis
+	}
 	key := vpCacheKey{
 		sceneVersion:    e.ctrl.SceneVersion(),
 		cam:             e.ctrl.Camera,
@@ -629,12 +831,20 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		layoutMode:      e.ctrl.Viewport.LayoutMode,
 		showMarkers:     e.ctrl.CGNPOverlayVisible(),
 		showGizmo:       e.ctrl.GizmoOverlayVisible(),
+		activeTool:      e.ctrl.ActiveTool,
+		gizmoAxis:       gizmoAxisVal,
+		selCount:        e.ctrl.SelectionCount(),
+		sliceActive:     e.ctrl.SliceActive,
+		sliceX:          float64(e.ctrl.SliceX),
 		physW:           physW,
 		physH:           physH,
 		dark:            dark,
 	}
 
 	isQuad := e.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD
+	gizmoOrigin, gizmoAxisLen, hasGizmoOrigin := e.resolveGizmoLocked(renderScene)
+	drawGizmoOverlay := !isQuad && e.ctrl.GizmoOverlayVisible() && hasGizmoOrigin
+
 	needRender := !e.cacheValid || e.cacheKey != key || (isQuad && e.quadImg == nil) || (!isQuad && e.vk != nil && e.vkImg == nil) || (e.vk == nil && e.fb == nil)
 	if needRender {
 		renderStart := time.Now()
@@ -651,6 +861,14 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 			SSAA2x:       e.vk == nil && !interactive,
 			FXAA:         e.vk == nil && interactive,
 		}
+		if e.ctrl.SliceActive {
+			sliceX := e.ctrl.SliceX
+			if sliceX == 0 && renderScene.Primary != nil && !renderScene.Primary.BBox.IsEmpty() {
+				sliceX = float32(renderScene.Primary.BBox.Center().X)
+			}
+			plane := [4]float32{1, 0, 0, float32(-sliceX)}
+			opts.SlicePlane = &plane
+		}
 
 		e.lastDMABUF = nil
 		if isQuad {
@@ -659,7 +877,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 			usedDMABUF := false
 			if e.vk != nil {
 				e.vk.SetViewportShadingMode(e.ctrl.ViewportShading)
-				if interactive && e.vkImg != nil &&
+				if !drawGizmoOverlay && interactive && e.vkImg != nil &&
 					e.vkImg.Bounds().Dx() == physW && e.vkImg.Bounds().Dy() == physH &&
 					os.Getenv("WAYLAND_DISPLAY") != "" {
 					if _, err := e.vk.RenderGPU(renderScene, opts, e.ctrl.GeomVersion()); err == nil {
@@ -682,7 +900,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 				if !usedDMABUF {
 					if img, err := e.vk.Render(e.vkImg, renderScene, opts, e.ctrl.GeomVersion()); err == nil {
 						e.vkImg = img
-						if os.Getenv("WAYLAND_DISPLAY") != "" {
+						if !drawGizmoOverlay && os.Getenv("WAYLAND_DISPLAY") != "" {
 							if dm, ok := e.vk.ExportDMABUF(); ok && dm.Valid() {
 								e.lastDMABUF = &stk.DMABUFDesc{
 									FD:        dm.FD,
@@ -709,6 +927,14 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 				}
 				swrast.Render(e.fb, renderScene, opts)
 				e.vkImg = e.fb.Image
+			}
+			if drawGizmoOverlay && e.vkImg != nil {
+				mode := e.ctrl.ActiveTool
+				if mode != "rotate" && mode != "scale" {
+					mode = "move"
+				}
+				e.drawGizmoOverlayLocked(e.vkImg, gizmoOrigin, gizmoAxisLen, mode, gizmoAxisVal, physW, physH)
+				e.lastDMABUF = nil
 			}
 		}
 

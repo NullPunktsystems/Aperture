@@ -9,6 +9,9 @@ func recalcSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 }
 
 func recalcSmoothNormalsFastSerial(m *MeshBuffer, creaseAngleDeg float64) {
+	if creaseAngleDeg <= 0 {
+		creaseAngleDeg = defaultSmoothCreaseAngleDeg
+	}
 	gjscene.ComputeSmoothNormalsFastWithWorkers(m, creaseAngleDeg, 1)
 }
 

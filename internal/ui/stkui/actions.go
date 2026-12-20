@@ -2,6 +2,7 @@ package stkui
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
@@ -320,6 +321,7 @@ func (s *Shell) buildActions() stk.Actions {
 			if s.ctrl != nil {
 				s.ctrl.SetGizmoTool("select")
 			}
+			s.statusHint = "Tool: Select"
 			s.dispatch("tool_select")
 		},
 		"tool_move": func(stk.Event) {
@@ -327,6 +329,7 @@ func (s *Shell) buildActions() stk.Actions {
 			if s.ctrl != nil {
 				s.ctrl.SetGizmoTool("move")
 			}
+			s.statusHint = "Tool: Move (G)"
 			s.dispatch("tool_move")
 		},
 		"tool_rotate": func(stk.Event) {
@@ -334,6 +337,7 @@ func (s *Shell) buildActions() stk.Actions {
 			if s.ctrl != nil {
 				s.ctrl.SetGizmoTool("rotate")
 			}
+			s.statusHint = "Tool: Rotate (R)"
 			s.dispatch("tool_rotate")
 		},
 		"tool_scale": func(stk.Event) {
@@ -341,19 +345,38 @@ func (s *Shell) buildActions() stk.Actions {
 			if s.ctrl != nil {
 				s.ctrl.SetGizmoTool("scale")
 			}
+			s.statusHint = "Tool: Scale (S)"
 			s.dispatch("tool_scale")
 		},
 		"tool_measure": func(stk.Event) {
-			s.activeTool = "measure"
 			if s.ctrl != nil {
-				s.ctrl.ToggleMeasureTool()
+				active := s.ctrl.ToggleMeasureTool()
+				if active {
+					s.activeTool = "measure"
+					s.statusHint = "Measure tool active"
+				} else {
+					s.activeTool = "select"
+					s.statusHint = "Measure tool off"
+				}
+				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 			}
 		},
 		"tool_section": func(stk.Event) {
-			s.activeTool = "section"
 			if s.ctrl != nil {
 				s.ctrl.SliceActive = !s.ctrl.SliceActive
-				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				if s.ctrl.SliceActive {
+					if s.ctrl.SliceX == 0 {
+						if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+							s.ctrl.SliceX = float32(sc.Primary.BBox.Center().X)
+						}
+					}
+					s.activeTool = "section"
+					s.statusHint = fmt.Sprintf("Section cut active (X=%.2fm)", s.ctrl.SliceX)
+				} else {
+					s.activeTool = "select"
+					s.statusHint = "Section cut off"
+				}
+				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 			}
 		},
 		"add_part": func(stk.Event) {
@@ -435,12 +458,21 @@ func (s *Shell) buildActions() stk.Actions {
 			s.statusHint = "Added Powerplant"
 		},
 
-		// Dynamic Explorer tree selection
+		// Dynamic Explorer tree selection (supports Shift+click multi-selection)
 		"select_part": func(ev stk.Event) {
 			if s.ctrl != nil && ev.Index >= 0 && ev.Index < len(s.partCompIDs) {
-				s.ctrl.SetMultiSelection([]uint32{s.partCompIDs[ev.Index]}, nil, false, true)
+				cid := s.partCompIDs[ev.Index]
+				if s.vp.isShiftHeld() {
+					s.ctrl.ToggleSelection(cid, "", true)
+				} else {
+					s.ctrl.SetMultiSelection([]uint32{cid}, nil, false, true)
+				}
 				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
-				s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
+				if s.ctrl.HasMultiSelection() {
+					s.statusHint = fmt.Sprintf("Selected %d parts", s.ctrl.SelectionCount())
+				} else {
+					s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
+				}
 			}
 		},
 		"select_hw": func(ev stk.Event) {
@@ -448,9 +480,18 @@ func (s *Shell) buildActions() stk.Actions {
 				if s.hwIDs[ev.Index] == "" {
 					s.showHardwareModal = true
 				} else if s.ctrl != nil {
-					s.ctrl.SetMultiSelection(nil, []string{s.hwIDs[ev.Index]}, false, true)
+					hwID := s.hwIDs[ev.Index]
+					if s.vp.isShiftHeld() {
+						s.ctrl.ToggleSelection(0, hwID, true)
+					} else {
+						s.ctrl.SetMultiSelection(nil, []string{hwID}, false, true)
+					}
 					s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
-					s.statusHint = "Selected hardware"
+					if s.ctrl.HasMultiSelection() {
+						s.statusHint = fmt.Sprintf("Selected %d parts", s.ctrl.SelectionCount())
+					} else {
+						s.statusHint = "Selected hardware"
+					}
 				}
 			}
 		},
@@ -667,14 +708,27 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 		"quit_discard": func(stk.Event) {
 			s.showQuitModal = false
+			s.forceQuit = true
 			if s.onQuit != nil {
 				s.onQuit(false)
+			} else if s.app != nil {
+				s.app.Close()
 			}
 		},
 		"quit_save": func(stk.Event) {
 			s.showQuitModal = false
+			s.forceQuit = true
 			if s.onQuit != nil {
 				s.onQuit(true)
+			} else {
+				if s.ctrl != nil {
+					if p, err := s.ctrl.AutosaveNow(); err == nil && p != "" {
+						s.ctrl.MarkSaved()
+					}
+				}
+				if s.app != nil {
+					s.app.Close()
+				}
 			}
 		},
 	}
@@ -692,5 +746,34 @@ func (s *Shell) fitCamera() {
 		s.ctrl.Camera.OffsetY = 0
 		s.ctrl.Camera.Target = sc.Primary.BBox.Center()
 		s.ctrl.MarkDirty(uiapp.DirtyCamera)
+	}
+}
+
+func formatClassification(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ga", "general_aviation", "light_aircraft":
+		return "General Aviation"
+	case "airliner", "transport", "commercial":
+		return "Commercial Airliner"
+	case "uav", "drone", "hale", "male":
+		return "Unmanned Aerial Vehicle"
+	case "bwb", "blended_wing":
+		return "Blended Wing Body"
+	case "rocket", "sounding_rocket", "launch_vehicle":
+		return "Sounding Rocket"
+	case "fighter", "tactical", "supersonic":
+		return "Supersonic Aircraft"
+	case "business_jet", "bizjet":
+		return "Business Jet"
+	case "glider", "sailplane":
+		return "Sailplane"
+	case "":
+		return "Aircraft"
+	default:
+		s := strings.ReplaceAll(strings.TrimSpace(raw), "_", " ")
+		if len(s) > 0 {
+			return strings.ToUpper(s[:1]) + s[1:]
+		}
+		return "Aircraft"
 	}
 }
