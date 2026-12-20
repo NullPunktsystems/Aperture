@@ -463,18 +463,17 @@ func (c *Controller) BuildStabilityExport() StabilityExport {
 // BuildSAWEMassExport constructs a SAWE RP-8A weight, CG, and inertia table
 // from LiveMass, discrete model.MassItems, and placed hardware items.
 func (c *Controller) BuildSAWEMassExport() SAWEMassExport {
+	if c == nil {
+		return SAWEMassExport{}
+	}
 	var m *model.AircraftModel
-	if c != nil && c.Store != nil {
+	if c.Store != nil {
 		m = c.Store.Snapshot()
 	}
-	var lm = c.LiveMass
-	var hw = c.LiveHardware
-	if c != nil {
-		c.mu.RLock()
-		lm = c.LiveMass
-		hw = c.LiveHardware
-		c.mu.RUnlock()
-	}
+	c.mu.RLock()
+	lm := c.LiveMass
+	hw := c.LiveHardware
+	c.mu.RUnlock()
 	var mName, revID string
 	if m != nil {
 		mName = m.Meta.Name

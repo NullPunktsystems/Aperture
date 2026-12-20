@@ -309,6 +309,9 @@ func (s *Shell) setActiveNacelleDiameterM(diamM float64) bool {
 		diamM = 15.0
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	nIdx := s.activeNacelleIndex(snap)
 	if nIdx < 0 || nIdx >= len(snap.Geometry.Nacelles) {
 		return false
@@ -348,6 +351,9 @@ func (s *Shell) setActivePropPitchM(pitchM float64) bool {
 		pitchM = 10.0
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	nIdx := s.activeNacelleIndex(snap)
 	if nIdx < 0 || nIdx >= len(snap.Geometry.Nacelles) {
 		return false
@@ -370,6 +376,9 @@ func (s *Shell) setActivePropBlades(blades int) bool {
 		blades = 8
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	nIdx := s.activeNacelleIndex(snap)
 	if nIdx < 0 || nIdx >= len(snap.Geometry.Nacelles) {
 		return false
@@ -384,6 +393,9 @@ func (s *Shell) setActivePropConfig(cfg string) bool {
 		return false
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	nIdx := s.activeNacelleIndex(snap)
 	if nIdx < 0 || nIdx >= len(snap.Geometry.Nacelles) {
 		return false
