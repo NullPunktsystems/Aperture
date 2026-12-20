@@ -12,6 +12,7 @@ import (
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
 func TestWave21FileSaveAndQuitPersistToProjectPath(t *testing.T) {
@@ -336,5 +337,92 @@ func TestWave21AsyncSTEPExportAndPaintSwatchRaceFree(t *testing.T) {
 		sh.actions["swatch_orange"](stk.Event{Action: "swatch_orange"})
 		sh.syncState()
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestWave21IntegratedEscapeMidGizmoDragAndHardwareDragRelease(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+
+	// 1. Add hardware item, select it, activate Move gizmo.
+	it, err := ctrl.AddHardwareFromCatalog("payload_pod_standard")
+	if err != nil || it == nil {
+		t.Fatalf("AddHardwareFromCatalog: %v", err)
+	}
+	hwID := it.ID
+	origPos := it.PositionCAD
+
+	ctrl.SetMultiSelection(nil, []string{hwID}, false, true)
+	sh.actions["tool_move"](stk.Event{Action: "tool_move"})
+	sh.App().StepFrame(1440, 900, 1.0)
+
+	projectAxisPts := func() (hx, hy, ex, ey float64) {
+		sh.vp.mu.Lock()
+		defer sh.vp.mu.Unlock()
+		origin := origPos
+		axisLen := 1.5
+		if sc := ctrl.Scene(); sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
+			origin = sc.Gizmo.Origin
+			if sc.Gizmo.Scale > 0 {
+				axisLen = sc.Gizmo.Scale
+			}
+		}
+		var okH, okE bool
+		hx, hy, okH = sh.vp.projectWorldLocked(origin.Add(math3d.Vec3{X: axisLen * 0.5}), 1440, 900)
+		ex, ey, okE = sh.vp.projectWorldLocked(origin.Add(math3d.Vec3{X: axisLen * 1.2}), 1440, 900)
+		if !okH || !okE {
+			t.Fatal("failed to project hardware Move gizmo X axis onto viewport")
+		}
+		return hx, hy, ex, ey
+	}
+
+	// 2. Press + drag Move gizmo, then hit Escape mid-drag: must cancel drag & keep hardware selection!
+	hx, hy, ex, ey := projectAxisPts()
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerPress, X: float32(hx), Y: float32(hy), PhysW: 1440, PhysH: 900, PxPerDp: 1, Buttons: stk.ButtonPrimary})
+	sh.App().StepFrame(1440, 900, 1.0)
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerDrag, X: float32(ex), Y: float32(ey), PhysW: 1440, PhysH: 900, PxPerDp: 1, Buttons: stk.ButtonPrimary})
+	sh.App().StepFrame(1440, 900, 1.0)
+
+	sh.App().InjectKey(stk.KeyEvent{Name: "Escape", Pressed: true})
+	sh.App().StepFrame(1440, 900, 1.0)
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerRelease, X: float32(ex), Y: float32(ey), PhysW: 1440, PhysH: 900, PxPerDp: 1})
+	sh.App().StepFrame(1440, 900, 1.0)
+
+	if !ctrl.IsHardwareSelected(hwID) {
+		t.Fatalf("expected Escape mid-gizmo-drag to preserve hardware selection %q", hwID)
+	}
+	findHWPos := func() math3d.Vec3 {
+		hw := ctrl.ActiveHardwareSnapshot()
+		if hw != nil {
+			for _, item := range hw.Items {
+				if item.ID == hwID {
+					return item.PositionCAD
+				}
+			}
+		}
+		t.Fatalf("hardware %q not found", hwID)
+		return math3d.Vec3{}
+	}
+	if got := findHWPos(); math.Abs(got.X-origPos.X) > 1e-4 {
+		t.Fatalf("expected Escape mid-gizmo-drag not to commit move (got X=%.4f, want %.4f)", got.X, origPos.X)
+	}
+
+	// 3. Full Move gizmo drag-to-release on hardware persists PositionCAD.X and is undoable.
+	hx, hy, ex, ey = projectAxisPts()
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerPress, X: float32(hx), Y: float32(hy), PhysW: 1440, PhysH: 900, PxPerDp: 1, Buttons: stk.ButtonPrimary})
+	sh.App().StepFrame(1440, 900, 1.0)
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerDrag, X: float32(ex), Y: float32(ey), PhysW: 1440, PhysH: 900, PxPerDp: 1, Buttons: stk.ButtonPrimary})
+	sh.App().StepFrame(1440, 900, 1.0)
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerRelease, X: float32(ex), Y: float32(ey), PhysW: 1440, PhysH: 900, PxPerDp: 1})
+	sh.App().StepFrame(1440, 900, 1.0)
+
+	movedPos := findHWPos()
+	if math.Abs(movedPos.X-origPos.X) < 1e-3 {
+		t.Fatalf("expected hardware Move gizmo drag-to-release to persist PositionCAD.X (before=%.4f after=%.4f)", origPos.X, movedPos.X)
+	}
+
+	sh.App().InjectKey(stk.KeyEvent{Name: "Z", Pressed: true, Modifiers: stk.ModCtrl})
+	sh.App().StepFrame(1440, 900, 1.0)
+	if undonePos := findHWPos(); math.Abs(undonePos.X-origPos.X) > 1e-4 {
+		t.Fatalf("expected Ctrl+Z to undo hardware Move gizmo commit (got=%.4f want=%.4f)", undonePos.X, origPos.X)
 	}
 }

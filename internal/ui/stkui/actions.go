@@ -808,7 +808,7 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 
 	switch name {
 	case "escape":
-		if c, ok := any(s.vp).(interface{ CancelGizmoDrag() bool }); ok && c.CancelGizmoDrag() {
+		if s.vp != nil && s.vp.CancelGizmoDrag() {
 			s.statusHint = "Transform cancelled"
 			s.syncState()
 			if a != nil {
