@@ -705,12 +705,16 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 	}
 	s.registerInspectorAndScreenActions(a)
+	s.registerCSEAndShapeActions(a)
 	s.registerDialogAndIOActions(a)
 	return a
 }
 
 func (s *Shell) fitCamera() {
 	if s.ctrl == nil {
+		return
+	}
+	if s.vp != nil && s.vp.FitSelectedOrScene(0, 0) {
 		return
 	}
 	if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
@@ -773,6 +777,13 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 	case "escape":
 		if s.vp != nil && s.vp.CancelGizmoDrag() {
 			s.statusHint = "Transform cancelled"
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+			return
+		}
+		if s.handleCSEAndShapeEscape() {
 			s.syncState()
 			if a != nil {
 				a.Invalidate()
@@ -868,8 +879,8 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 		return
 	}
 
-	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held or a modal is open.
-	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() {
+	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held, a modal is open, or a text input is focused.
+	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() || s.isInspectorOrTreeTextFocused() {
 		return
 	}
 

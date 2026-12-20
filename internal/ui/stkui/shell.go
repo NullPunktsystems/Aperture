@@ -353,6 +353,8 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			return true
 		},
 		OnClose: func(*stk.App) {
+			s.cleanupInspectorAndTreeState()
+			s.cleanupCSEAndShapeState()
 			s.cleanupDialogState()
 			s.vp.Close()
 		},
@@ -504,6 +506,8 @@ func (s *Shell) Close() {
 	if s == nil {
 		return
 	}
+	s.cleanupInspectorAndTreeState()
+	s.cleanupCSEAndShapeState()
 	s.cleanupDialogState()
 	if s.app != nil {
 		s.app.Close()
@@ -855,6 +859,8 @@ func (s *Shell) syncState() {
 		st["emptyMassKg"] = fmt.Sprintf("%.0f kg", emptyKg)
 		st["cgXM"] = fmt.Sprintf("%.2f m", massSt.CGCAD.X)
 	}
+	s.syncInspectorAndTreeState()
+	s.syncCSEAndShapeState()
 }
 
 func (s *Shell) wireViewportCallbacks() {

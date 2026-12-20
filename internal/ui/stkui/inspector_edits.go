@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
-	"github.com/NullPunktsystems/Aperture/pkg/geom/airfoil"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
@@ -106,29 +105,6 @@ func (s *Shell) toggleActiveWingControlResponse(channel string) bool {
 		}
 		return true
 	})
-}
-
-func (s *Shell) importSeligDatForSelectedWing(path string) error {
-	if s == nil || s.ctrl == nil || s.ctrl.Store == nil {
-		return fmt.Errorf("controller unavailable")
-	}
-	spec, err := airfoil.ImportSeligDatFromPath(path)
-	if err != nil {
-		return err
-	}
-	ok := s.mutateWing("stk_wing_selig_dat", "Import Selig .dat airfoil", func(w *model.WingSpec) bool {
-		if len(w.Sections) == 0 {
-			return false
-		}
-		for i := range w.Sections {
-			w.Sections[i].Airfoil = spec
-		}
-		return true
-	})
-	if !ok {
-		return fmt.Errorf("no active wing selected")
-	}
-	return nil
 }
 
 func (s *Shell) activeFuselageIndex(m *model.AircraftModel) int {
