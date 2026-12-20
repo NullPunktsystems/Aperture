@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"strings"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/units"
 )
@@ -92,9 +95,15 @@ type Shell struct {
 	showHardwareModal bool
 	showQuitModal     bool
 	showCmdPalette    bool
+	showCtxMenu       bool
+	ctxMenuX          int
+	ctxMenuY          int
 	showConsole       bool
 	lastFPS           float64
+	lastRenderMs      float64
 	statusHint        string
+	partCompIDs       []uint32
+	hwIDs             []string
 }
 
 // NewShell initializes Aperture's multi-file .stk UI and constructs a headless
@@ -113,6 +122,8 @@ func NewShell(ctrl *uiapp.Controller, devDir string, lightTheme bool, onCommand 
 		activeTool: "select",
 		statusHint: "Ready",
 	}
+	s.wireViewportCallbacks()
+	s.centerCameraOnAircraft()
 	if ctrl != nil && ctrl.IsStartScreenOpen() {
 		s.showProjectHub = true
 	}
@@ -176,14 +187,36 @@ func Run(cfg RunConfig) error {
 	}
 
 	s := &Shell{
-		proj:           proj,
-		ctrl:           ctrl,
-		vp:             newViewportEngine(ctrl),
-		onCommand:      cfg.OnCommand,
-		dark:           !cfg.LightTheme,
-		activeTool:     "select",
-		showProjectHub: cfg.StartHub,
-		statusHint:     "Ready",
+		proj:              proj,
+		ctrl:              ctrl,
+		vp:                newViewportEngine(ctrl),
+		onCommand:         cfg.OnCommand,
+		dark:              !cfg.LightTheme,
+		activeTool:        "select",
+		showProjectHub:    cfg.StartHub,
+		showCmdPalette:    os.Getenv("APERTURE_STK_PALETTE") == "1",
+		showHardwareModal: os.Getenv("APERTURE_STK_HW") == "1",
+		showCtxMenu:       os.Getenv("APERTURE_STK_CTX") == "1",
+		ctxMenuX:          420,
+		ctxMenuY:          320,
+		statusHint:        "Ready",
+	}
+	s.wireViewportCallbacks()
+	s.centerCameraOnAircraft()
+	if os.Getenv("APERTURE_STK_EXPLORER") == "1" {
+		ctrl.ShowLeftDock = true
+	}
+	if os.Getenv("APERTURE_STK_QUAD") == "1" {
+		s.viewLayoutIdx = 1
+		ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
+	}
+	if os.Getenv("APERTURE_STK_SCREEN") == "studio" {
+		s.workspaceIdx = 1
+		s.applyWorkspaceSideEffects(1)
+	}
+	if os.Getenv("APERTURE_STK_UNDERNEATH") == "1" {
+		ctrl.Camera.PitchRad = -0.42
+		ctrl.MarkDirty(uiapp.DirtyCamera)
 	}
 	defer s.vp.Close()
 	s.actions = s.buildActions()
@@ -204,6 +237,7 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		WidthDp:       widthDp,
 		HeightDp:      heightDp,
 		LightTheme:    !s.dark,
+		LiveHUDHz:     240,
 		Project:       s.proj,
 		InitialScreen: ScreenShell,
 		OnAction: func(a *stk.App, ev stk.Event) {
@@ -228,25 +262,23 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		},
 		OnViewportRender: func(a *stk.App, _ string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
 			s.app = a
-			if pxPerDp <= 0 {
-				pxPerDp = 1
-			}
-			leftDockPx := 0
-			rightDockPx := 0
 			if s.ctrl != nil {
-				if s.ctrl.ShowLeftDock {
-					leftDockPx = int(math.Round(float64(312 * pxPerDp)))
-				} else if s.ActiveScreen() == ScreenDesign {
-					leftDockPx = int(math.Round(float64(58 * pxPerDp)))
-				}
-				if s.ctrl.ShowRightDock {
-					rightDockPx = int(math.Round(float64(324 * pxPerDp)))
-				}
-				s.ctrl.Camera.OffsetX = ComputeCameraOffsetX(leftDockPx, rightDockPx, physW)
+				// Keep 3D orbit pivot dead-center on the aircraft mesh centroid
+				// with zero artificial NDC horizontal/vertical offset.
+				s.ctrl.Camera.OffsetX = 0
+				s.ctrl.Camera.OffsetY = 0
 			}
-			frame, fps := s.vp.render(physW, physH, s.dark)
-			s.lastFPS = fps
+			frame, fps, renderMs := s.vp.render(physW, physH, s.dark)
+			if fps >= 1.0 {
+				s.lastFPS = fps
+			}
+			if renderMs > 0 {
+				s.lastRenderMs = renderMs
+			}
 			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
 			return frame
 		},
 		OnViewportPointer: func(a *stk.App, _ string, ev stk.PointerEvent) {
@@ -256,34 +288,10 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			s.vp.onScroll(a, ev)
 		},
 		OnViewportKey: func(a *stk.App, _ string, ev stk.KeyEvent) {
-			if !ev.Pressed {
-				return
-			}
-			switch strings.ToLower(ev.Name) {
-			case "k":
-				if ev.Modifiers.Contain(stk.ModCtrl) {
-					s.OpenCmdPalette()
-					s.syncState()
-					if a != nil {
-						a.Invalidate()
-					}
-				}
-			case "escape":
-				if s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
-					s.showCmdPalette = false
-					s.showHardwareModal = false
-					s.showQuitModal = false
-					s.syncState()
-					if a != nil {
-						a.Invalidate()
-					}
-				}
-			case "f":
-				s.fitCamera()
-				if a != nil {
-					a.Invalidate()
-				}
-			}
+			s.handleKey(a, ev)
+		},
+		OnKey: func(a *stk.App, ev stk.KeyEvent) {
+			s.handleKey(a, ev)
 		},
 		OnClosing: func(a *stk.App) bool {
 			if s.ctrl != nil && s.ctrl.Dirty() && !s.showQuitModal {
@@ -442,6 +450,11 @@ func (s *Shell) syncState() {
 
 	st["workspaceIdx"] = s.workspaceIdx
 	st["inspectorTab"] = s.inspectorTab
+	st["isTabProps"] = s.inspectorTab == 0
+	st["isTabAirfoil"] = s.inspectorTab == 1
+	st["isTabPaint"] = s.inspectorTab == 2
+	st["isTabMoving"] = s.inspectorTab == 3
+	st["isTabPhys"] = s.inspectorTab == 4
 	st["viewLayoutIdx"] = s.viewLayoutIdx
 	st["shadingIdx"] = s.shadingIdx
 	st["studioModeIdx"] = s.studioModeIdx
@@ -455,6 +468,9 @@ func (s *Shell) syncState() {
 	st["showHardwareModal"] = s.showHardwareModal
 	st["showQuitModal"] = s.showQuitModal
 	st["showCmdPalette"] = s.showCmdPalette
+	st["showCtxMenu"] = s.showCtxMenu
+	st["ctxMenuX"] = s.ctxMenuX
+	st["ctxMenuY"] = s.ctxMenuY
 	st["showBottomConsole"] = s.showConsole
 	st["consoleActive"] = s.showConsole
 	st["statusHint"] = s.statusHint
@@ -466,10 +482,14 @@ func (s *Shell) syncState() {
 	st["toolMeasureActive"] = s.activeTool == "measure"
 	st["toolSectionActive"] = s.activeTool == "section"
 
-	if s.lastFPS >= 1.0 {
+	if s.lastFPS >= 1.0 && s.lastRenderMs > 0 {
+		st["fpsLabel"] = fmt.Sprintf("%.0f FPS · %.1f ms", s.lastFPS, s.lastRenderMs)
+	} else if s.lastFPS >= 1.0 {
 		st["fpsLabel"] = fmt.Sprintf("%.0f FPS", s.lastFPS)
+	} else if s.lastRenderMs > 0 {
+		st["fpsLabel"] = fmt.Sprintf("%.1f ms", s.lastRenderMs)
 	} else {
-		st["fpsLabel"] = "Idle"
+		st["fpsLabel"] = "LIVE"
 	}
 
 	if s.dark {
@@ -486,10 +506,16 @@ func (s *Shell) syncState() {
 	}
 	st["showExplorer"] = s.ctrl.ShowLeftDock
 	st["showInspector"] = s.ctrl.ShowRightDock
+	st["aeroActive"] = s.ctrl.IsIntentBarOpen()
 	st["showCGNP"] = s.ctrl.CGNPOverlayVisible()
 	st["showGizmo"] = s.ctrl.GizmoOverlayVisible()
 	st["xrayActive"] = s.ctrl.Shading == swrast.ShadingXRay
 	st["flightRunning"] = s.ctrl.LiveFlyActive
+	if s.ctrl.ActiveLivery != nil && strings.TrimSpace(s.ctrl.ActiveLivery.Name) != "" {
+		st["liveryName"] = strings.TrimSpace(s.ctrl.ActiveLivery.Name)
+	} else {
+		st["liveryName"] = "Standard Factory Finish"
+	}
 
 	if name := strings.TrimSpace(s.ctrl.ActiveAircraftShortName()); name != "" {
 		st["aircraftName"] = name
@@ -510,13 +536,66 @@ func (s *Shell) syncState() {
 	}
 	st["fuelFractionPct"] = fuelPct
 
-	ac, _ := s.ctrl.ActiveAircraftForPhysics()
+	var wingSpanM float64
+	ac, hwLayout := s.ctrl.ActiveAircraftForPhysics()
 	if ac != nil {
 		partCount := len(ac.Geometry.Fuselages) + len(ac.Geometry.Wings) + len(ac.Geometry.Nacelles)
 		st["partCountLabel"] = fmt.Sprintf("%d components", partCount)
+		partNames := make([]string, 0, partCount)
+		partIDs := make([]uint32, 0, partCount)
+		var compID uint32 = 1
+		for i, f := range ac.Geometry.Fuselages {
+			name := strings.TrimSpace(f.Name)
+			if name == "" {
+				name = fmt.Sprintf("Fuselage %d", i+1)
+			}
+			partNames = append(partNames, name)
+			partIDs = append(partIDs, compID)
+			compID++
+		}
+		for i, w := range ac.Geometry.Wings {
+			name := strings.TrimSpace(w.Name)
+			if name == "" {
+				name = fmt.Sprintf("Wing %d", i+1)
+			}
+			partNames = append(partNames, name)
+			partIDs = append(partIDs, compID)
+			compID++
+		}
+		for i, n := range ac.Geometry.Nacelles {
+			name := strings.TrimSpace(n.Name)
+			if name == "" {
+				name = fmt.Sprintf("Nacelle %d", i+1)
+			}
+			partNames = append(partNames, name)
+			partIDs = append(partIDs, compID)
+			compID++
+		}
+		s.partCompIDs = partIDs
+		st["partList"] = partNames
+
+		hwNames := make([]string, 0, 8)
+		hwIDs := make([]string, 0, 8)
+		if hwLayout != nil {
+			for _, it := range hwLayout.Items {
+				lbl := strings.TrimSpace(it.Name)
+				if lbl == "" {
+					lbl = it.CatalogID
+				}
+				hwNames = append(hwNames, lbl)
+				hwIDs = append(hwIDs, it.ID)
+			}
+		}
+		if len(hwNames) == 0 {
+			hwNames = append(hwNames, "Add Hardware Packaging...")
+			hwIDs = append(hwIDs, "")
+		}
+		s.hwIDs = hwIDs
+		st["hardwareList"] = hwNames
 		if ac.Meta.Name != "" {
 			st["aircraftTitle"] = ac.Meta.Name
 		}
+		st["aircraftCategory"] = formatClassification(ac.Meta.Classification)
 		if len(ac.Geometry.Wings) > 0 {
 			w := ac.Geometry.Wings[0]
 			if len(w.Sections) >= 2 {
@@ -527,15 +606,14 @@ func (s *Shell) syncState() {
 				rootC := w.Sections[0].Chord
 				tipC := w.Sections[len(w.Sections)-1].Chord
 				if span > 0 {
+					wingSpanM = span
 					st["wingSpanM"] = fmt.Sprintf("%.2f m", span)
 				}
 				if rootC > 0 && tipC > 0 {
 					st["taperRatio"] = fmt.Sprintf("%.2f", tipC/rootC)
 				}
 				sweepDeg := w.Sections[0].SweepRad * 180.0 / math.Pi
-				if sweepDeg != 0 {
-					st["sweepDeg"] = fmt.Sprintf("%.1f deg", sweepDeg)
-				}
+				st["sweepDeg"] = fmt.Sprintf("%.1f deg", sweepDeg)
 				if w.Sections[0].Airfoil.Code != "" {
 					st["airfoilName"] = strings.ToUpper(w.Sections[0].Airfoil.Type) + " " + w.Sections[0].Airfoil.Code
 				}
@@ -546,6 +624,9 @@ func (s *Shell) syncState() {
 	aeroSt, massSt := s.ctrl.LiveAeroMassSnapshot()
 	if aeroSt.SRefM2 > 0 {
 		st["wingAreaM2"] = fmt.Sprintf("%.2f m2", aeroSt.SRefM2)
+		if wingSpanM > 0 {
+			st["aspectRatio"] = fmt.Sprintf("%.2f", (wingSpanM*wingSpanM)/aeroSt.SRefM2)
+		}
 	}
 	if aeroSt.StaticMarginPct != 0 || aeroSt.XNP != 0 {
 		st["staticMarginPct"] = fmt.Sprintf("%.1f%% MAC", aeroSt.StaticMarginPct)
@@ -564,5 +645,193 @@ func (s *Shell) syncState() {
 		emptyKg := math.Max(0, massSt.MassKg-massSt.FuelKg-massSt.PayloadKg)
 		st["emptyMassKg"] = fmt.Sprintf("%.0f kg", emptyKg)
 		st["cgXM"] = fmt.Sprintf("%.2f m", massSt.CGCAD.X)
+	}
+}
+
+func (s *Shell) wireViewportCallbacks() {
+	if s == nil || s.vp == nil {
+		return
+	}
+	s.vp.onRightClick = func(x, y float32) {
+		s.showCtxMenu = true
+		s.ctxMenuX = int(math.Round(float64(x)))
+		s.ctxMenuY = int(math.Round(float64(y)))
+		s.syncState()
+	}
+	s.vp.onPartPicked = func(compID uint32) {
+		s.showCtxMenu = false
+		if s.ctrl != nil {
+			s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
+		}
+		s.syncState()
+	}
+}
+
+func (s *Shell) centerCameraOnAircraft() {
+	if s == nil || s.ctrl == nil {
+		return
+	}
+	s.ctrl.Camera.OffsetX = 0
+	s.ctrl.Camera.OffsetY = 0
+	if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil && !sc.Primary.BBox.IsEmpty() {
+		s.ctrl.Camera.Target = sc.Primary.BBox.Center()
+	}
+}
+
+func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
+	if s == nil || !ev.Pressed {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(ev.Name))
+	ctrlMod := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
+
+	switch name {
+	case "escape":
+		if s.showCtxMenu || s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
+			s.showCtxMenu = false
+			s.showCmdPalette = false
+			s.showHardwareModal = false
+			s.showQuitModal = false
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "k":
+		if ctrlMod {
+			s.OpenCmdPalette()
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "z":
+		if ctrlMod && s.ctrl != nil {
+			_ = s.ctrl.Undo()
+			s.statusHint = "Undo"
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "y":
+		if ctrlMod && s.ctrl != nil {
+			_ = s.ctrl.Redo()
+			s.statusHint = "Redo"
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	}
+
+	// Suppress single-key CAD shortcuts while a modal is open.
+	if s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
+		return
+	}
+
+	switch name {
+	case "f":
+		s.fitCamera()
+	case "q":
+		if s.ctrl != nil {
+			if s.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD {
+				s.viewLayoutIdx = 0
+				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeSingle)
+			} else {
+				s.viewLayoutIdx = 1
+				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
+			}
+		}
+	case "x":
+		if s.ctrl != nil {
+			s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "w":
+		if s.ctrl != nil {
+			s.shadingIdx = 2
+			s.ctrl.ViewportShading = gpuvk.ShadingWireframe
+			s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "g":
+		s.activeTool = "move"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("move")
+		}
+	case "r":
+		s.activeTool = "rotate"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("rotate")
+		}
+	case "s":
+		s.activeTool = "scale"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("scale")
+		}
+	case "1":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetFront)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "2":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetRight)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "3":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetTop)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "7":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetIso)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "delete", "deleteforward", "backspace":
+		if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
+			s.statusHint = "Deleted selected component"
+		}
+	default:
+		return
+	}
+	s.syncState()
+	if a != nil {
+		a.Invalidate()
+	}
+}
+
+func formatClassification(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "ga", "general_aviation", "light_aircraft":
+		return "General Aviation"
+	case "airliner", "transport", "commercial":
+		return "Commercial Airliner"
+	case "uav", "drone", "hale", "male":
+		return "Unmanned Aerial Vehicle"
+	case "bwb", "blended_wing":
+		return "Blended Wing Body"
+	case "rocket", "sounding_rocket", "launch_vehicle":
+		return "Sounding Rocket"
+	case "fighter", "tactical", "supersonic":
+		return "Supersonic Aircraft"
+	case "business_jet", "bizjet":
+		return "Business Jet"
+	case "glider", "sailplane":
+		return "Sailplane"
+	case "":
+		return "Aircraft"
+	default:
+		s := strings.ReplaceAll(strings.TrimSpace(raw), "_", " ")
+		if len(s) > 0 {
+			return strings.ToUpper(s[:1]) + s[1:]
+		}
+		return "Aircraft"
 	}
 }

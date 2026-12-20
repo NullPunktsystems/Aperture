@@ -9,6 +9,7 @@ isRelease: false
 isProjectHub: false
 showExplorer: false
 showInspector: true
+aeroActive: false
 showBottomConsole: false
 showHardwareModal: false
 showQuitModal: false
@@ -47,10 +48,10 @@ statusHint: Ready
   <overlay anchor="top-right" inset-x="12" inset-y="8">
     <glass class="topPill">
       <hstack gap="4" align="center">
-        <button ghost on:click="toggle_aero">Aero</button>
+        <button ghost active="aeroActive" on:click="toggle_aero">Aero</button>
         <button ghost on:click="open_cmd_palette">Ctrl+K</button>
-        <button ghost on:click="toggle_explorer">Explorer</button>
-        <button ghost on:click="toggle_inspector">Inspector</button>
+        <button ghost active="showExplorer" on:click="toggle_explorer">Explorer</button>
+        <button ghost active="showInspector" on:click="toggle_inspector">Inspector</button>
         <button ghost on:click="toggle_theme">{{themeLabel}}</button>
       </hstack>
     </glass>

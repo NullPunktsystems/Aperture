@@ -1,11 +1,11 @@
 --- data
-selectedPartName: Main Wing
-partCountLabel: 6 components
+selectedPartName: Aircraft
+partCountLabel: 0 components
 ---
 
 --- ui
 <overlay anchor="center-left" inset-x="64" inset-y="62">
-  <glass class="dockPanel" width="248">
+  <glass class="dockPanel" width="260">
     <vstack gap="8">
       <hstack justify="between" align="center">
         <h3 bold>Explorer</h3>
@@ -18,27 +18,22 @@ partCountLabel: 6 components
       <text>Selected: **{{selectedPartName}}**</text>
       <scroll height="420">
         <vstack gap="4">
-          <accordion title="Airframe Geometry" open="true">
-            <vstack gap="4">
-              <button ghost on:click="select_fuselage">Fuselage Body</button>
-              <button ghost on:click="select_main_wing">Main Wing</button>
-              <button ghost on:click="select_htail">Horizontal Tail</button>
-              <button ghost on:click="select_vtail">Vertical Stabilizer</button>
+          <accordion title="Airframe Components" open="true">
+            <vstack gap="2" for="part in partList">
+              <button class="treeRow" fullwidth on:click="select_part">{{part}}</button>
             </vstack>
           </accordion>
-          <accordion title="Propulsion &amp; Systems" open="true">
-            <vstack gap="4">
-              <button ghost on:click="select_propulsion">Powerplant Bay</button>
-              <button ghost on:click="open_hardware_modal">Hardware Packaging...</button>
+          <accordion title="Propulsion & Systems" open="true">
+            <vstack gap="2" for="hw in hardwareList">
+              <button class="treeRow" fullwidth on:click="select_hw">{{hw}}</button>
             </vstack>
           </accordion>
-          <slot name="explorerTree" />
         </vstack>
       </scroll>
       <divider />
       <hstack gap="6">
         <button primary on:click="add_part">+ Part</button>
-        <button ghost on:click="fit_camera">Fit View</button>
+        <button ghost on:click="open_hardware_modal">+ Hardware</button>
       </hstack>
     </vstack>
   </glass>

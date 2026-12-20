@@ -1,28 +1,33 @@
 --- data
 inspectorTab: 0
-aircraftTitle: F-16C Fighting Falcon
-aircraftCategory: Supersonic Fighter
-wingSpanM: 9.96 m
-wingAreaM2: 27.87 m2
-aspectRatio: 3.56
-sweepDeg: 40.0 deg
-taperRatio: 0.23
-clMax: 1.48
-ldMax: 10.6
-staticMarginPct: 4.8% MAC
-mtowKg: 12003 kg
-emptyMassKg: 8570 kg
-cgXM: 7.42 m
-npXM: 7.58 m
+isTabProps: true
+isTabAirfoil: false
+isTabPaint: false
+isTabMoving: false
+isTabPhys: false
+aircraftTitle: Aircraft
+aircraftCategory: General Aviation
+wingSpanM: 11.00 m
+wingAreaM2: 16.20 m2
+aspectRatio: 7.47
+sweepDeg: 0.0 deg
+taperRatio: 0.67
+clMax: 1.50
+ldMax: 11.2
+staticMarginPct: 8.0% MAC
+mtowKg: 1111 kg
+emptyMassKg: 740 kg
+cgXM: 2.35 m
+npXM: 2.52 m
 fuelFractionPct: 75
-airfoilName: NACA 64A204
-liveryName: Low-Vis Air Superiority Gray
-controlSurfacesLabel: Flaperons, Elevators, Rudder
+airfoilName: NACA 2412
+liveryName: Standard Factory Finish
+controlSurfacesLabel: Ailerons, Elevators, Rudder
 ---
 
 --- ui
 <overlay anchor="center-right" inset-x="12" inset-y="62">
-  <glass class="dockPanel" width="308">
+  <glass class="dockPanel" width="336">
     <vstack gap="8">
       <hstack justify="between" align="center">
         <h3 bold>Inspector</h3>
@@ -32,7 +37,7 @@ controlSurfacesLabel: Flaperons, Elevators, Rudder
       <divider />
       <scroll height="480">
         <vstack gap="8">
-          <glass class="subCard">
+          <card>
             <vstack gap="4">
               <hstack justify="between" align="center">
                 <h3 bold>{{aircraftTitle}}</h3>
@@ -40,54 +45,96 @@ controlSurfacesLabel: Flaperons, Elevators, Rudder
               </hstack>
               <text>Span `{{wingSpanM}}` | Area `{{wingAreaM2}}` | MTOW `{{mtowKg}}`</text>
             </vstack>
-          </glass>
+          </card>
 
-          <accordion title="Aircraft Overview" open="true">
-            <vstack gap="4">
-              <text>**Selected:** {{selectedPartName}}</text>
-              <text>**Airfoil:** {{airfoilName}}</text>
-              <text>**Livery:** {{liveryName}}</text>
-            </vstack>
-          </accordion>
+          <vstack gap="8" if="isTabProps">
+            <accordion title="Aircraft Overview" open="true">
+              <vstack gap="4">
+                <text>**Selected:** {{selectedPartName}}</text>
+                <text>**Airfoil:** {{airfoilName}}</text>
+                <text>**Livery:** {{liveryName}}</text>
+              </vstack>
+            </accordion>
 
-          <accordion title="General" open="true">
-            <vstack gap="4">
-              <text>Category: **{{aircraftCategory}}**</text>
-              <text>Control Surfaces: {{controlSurfacesLabel}}</text>
-              <hstack gap="6">
-                <button ghost on:click="fit_camera">Reset Camera</button>
-                <button ghost on:click="refresh_physics">Recalculate</button>
-              </hstack>
-            </vstack>
-          </accordion>
+            <accordion title="General" open="true">
+              <vstack gap="4">
+                <text>Category: **{{aircraftCategory}}**</text>
+                <text>Control Surfaces: {{controlSurfacesLabel}}</text>
+                <hstack gap="6">
+                  <button ghost on:click="fit_camera">Reset Camera</button>
+                  <button ghost on:click="refresh_physics">Recalculate</button>
+                </hstack>
+              </vstack>
+            </accordion>
 
-          <accordion title="Planform" open="true">
-            <vstack gap="4">
-              <text>Wingspan: `{{wingSpanM}}`</text>
-              <text>Reference Area: `{{wingAreaM2}}`</text>
-              <text>Aspect Ratio: `{{aspectRatio}}` | Taper: `{{taperRatio}}`</text>
-              <text>Leading-Edge Sweep: `{{sweepDeg}}`</text>
-            </vstack>
-          </accordion>
+            <accordion title="Planform" open="true">
+              <vstack gap="4">
+                <text>Wingspan: `{{wingSpanM}}`</text>
+                <text>Reference Area: `{{wingAreaM2}}`</text>
+                <text>Aspect Ratio: `{{aspectRatio}}` | Taper: `{{taperRatio}}`</text>
+                <text>Leading-Edge Sweep: `{{sweepDeg}}`</text>
+              </vstack>
+            </accordion>
+          </vstack>
 
-          <accordion title="Aerodynamics" open="true">
-            <vstack gap="4">
-              <text>CLmax: `{{clMax}}` | L/Dmax: `{{ldMax}}`</text>
-              <text>Static Margin: `{{staticMarginPct}}`</text>
-              <text>Neutral Point X: `{{npXM}}`</text>
-            </vstack>
-          </accordion>
+          <vstack gap="8" if="isTabAirfoil">
+            <accordion title="Airfoil Section" open="true">
+              <vstack gap="6">
+                <text>**Active Profile:** `{{airfoilName}}`</text>
+                <text>Taper Ratio: `{{taperRatio}}` | Aspect Ratio: `{{aspectRatio}}`</text>
+                <text>Leading-Edge Sweep: `{{sweepDeg}}`</text>
+                <hstack gap="6">
+                  <button primary on:click="refresh_physics">Recompute Polar</button>
+                  <button ghost on:click="sim_toggle_cp">Cp Overlay</button>
+                </hstack>
+              </vstack>
+            </accordion>
+          </vstack>
 
-          <accordion title="Mass &amp; Balance" open="true">
-            <vstack gap="6">
-              <text>MTOW: `{{mtowKg}}` | Empty: `{{emptyMassKg}}`</text>
-              <text>CG X: `{{cgXM}}` | NP X: `{{npXM}}`</text>
-              <text>**Fuel Fraction:** `{{fuelFractionPct}}%`</text>
-              <slider bind="fuelFractionPct" min="0" max="100" on:change="set_fuel_fraction" />
-            </vstack>
-          </accordion>
+          <vstack gap="8" if="isTabPaint">
+            <accordion title="Livery &amp; Surface Finish" open="true">
+              <vstack gap="6">
+                <text>**Active Livery:** {{liveryName}}</text>
+                <text>Viewport Shading: PBR / CAD Edges</text>
+                <hstack gap="6">
+                  <button primary on:click="toggle_theme">Toggle {{themeLabel}}</button>
+                  <button ghost on:click="studio_render">Studio Preview</button>
+                </hstack>
+              </vstack>
+            </accordion>
+          </vstack>
 
-          <slot name="inspectorExtra" />
+          <vstack gap="8" if="isTabMoving">
+            <accordion title="Control Surfaces" open="true">
+              <vstack gap="6">
+                <text>**Surfaces:** {{controlSurfacesLabel}}</text>
+                <text>Static Margin: `{{staticMarginPct}}`</text>
+                <hstack gap="6">
+                  <button primary on:click="flight_toggle_play">Test in 6-DOF</button>
+                  <button ghost on:click="flight_reset">Reset Trim</button>
+                </hstack>
+              </vstack>
+            </accordion>
+          </vstack>
+
+          <vstack gap="8" if="isTabPhys">
+            <accordion title="Aerodynamics" open="true">
+              <vstack gap="4">
+                <text>CLmax: `{{clMax}}` | L/Dmax: `{{ldMax}}`</text>
+                <text>Static Margin: `{{staticMarginPct}}`</text>
+                <text>Neutral Point X: `{{npXM}}`</text>
+              </vstack>
+            </accordion>
+
+            <accordion title="Mass &amp; Balance" open="true">
+              <vstack gap="6">
+                <text>MTOW: `{{mtowKg}}` | Empty: `{{emptyMassKg}}`</text>
+                <text>CG X: `{{cgXM}}` | NP X: `{{npXM}}`</text>
+                <text>**Fuel Fraction:** `{{fuelFractionPct}}%`</text>
+                <slider bind="fuelFractionPct" min="0" max="100" on:change="set_fuel_fraction" />
+              </vstack>
+            </accordion>
+          </vstack>
         </vstack>
       </scroll>
     </vstack>

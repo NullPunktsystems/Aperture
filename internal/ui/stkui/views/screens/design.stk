@@ -20,8 +20,8 @@ consoleActive: false
       <hstack gap="6" align="center">
         <segmented bind="viewLayoutIdx" on:change="set_view_layout" items="Single 3D, Quad" />
         <divider vertical height="18" />
-        <button ghost on:click="toggle_cgnp">CG/NP</button>
-        <button ghost on:click="toggle_gizmo">Gizmo</button>
+        <button ghost active="showCGNP" on:click="toggle_cgnp">CG/NP</button>
+        <button ghost active="showGizmo" on:click="toggle_gizmo">Gizmo</button>
       </hstack>
     </glass>
   </overlay>
@@ -61,8 +61,8 @@ consoleActive: false
       <hstack gap="6" align="center">
         <segmented bind="shadingIdx" on:change="set_shading_mode" items="EDGES, SHADED, WIRE" />
         <divider vertical height="18" />
-        <button ghost on:click="toggle_xray">X-Ray</button>
-        <button ghost on:click="toggle_console">Console</button>
+        <button ghost active="xrayActive" on:click="toggle_xray">X-Ray</button>
+        <button ghost active="consoleActive" on:click="toggle_console">Console</button>
       </hstack>
     </glass>
   </overlay>
