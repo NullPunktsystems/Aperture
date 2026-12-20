@@ -288,14 +288,18 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 				a.Invalidate()
 			}
 		},
-		OnViewportRender: func(a *stk.App, _ string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
+		OnViewportRender: func(a *stk.App, id string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
 			s.app = a
 			s.liveApp.Store(a)
+			if id == "cse" {
+				return s.renderCSECanvas(physW, physH)
+			}
 			if s.ctrl != nil {
 				// Keep 3D orbit pivot dead-center on the aircraft mesh centroid
 				// with zero artificial NDC horizontal/vertical offset.
 				s.ctrl.Camera.OffsetX = 0
 				s.ctrl.Camera.OffsetY = 0
+				s.sanitizeCameraState(physW, physH)
 				if s.ctrl.LiveFlyActive {
 					now := time.Now()
 					dt := 1.0 / 60.0
@@ -326,10 +330,18 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			}
 			return frame
 		},
-		OnViewportPointer: func(a *stk.App, _ string, ev stk.PointerEvent) {
+		OnViewportPointer: func(a *stk.App, id string, ev stk.PointerEvent) {
+			if id == "cse" {
+				s.handleCSECanvasPointer(a, ev)
+				return
+			}
 			s.vp.onPointer(a, ev)
 		},
-		OnViewportScroll: func(a *stk.App, _ string, ev stk.ScrollEvent) {
+		OnViewportScroll: func(a *stk.App, id string, ev stk.ScrollEvent) {
+			if id == "cse" {
+				s.handleCSECanvasScroll(a, ev)
+				return
+			}
 			s.vp.onScroll(a, ev)
 		},
 		OnKey: func(a *stk.App, ev stk.KeyEvent) {
@@ -858,6 +870,7 @@ func (s *Shell) syncState() {
 	}
 	s.syncInspectorAndTreeState()
 	s.syncCSEAndShapeState()
+	s.syncCameraGuardState(st)
 }
 
 func (s *Shell) wireViewportCallbacks() {
@@ -892,6 +905,9 @@ func (s *Shell) wireViewportCallbacks() {
 			s.statusHint = fmt.Sprintf("Gizmo %s %s (%+.2f)", mode, axisName, delta)
 			s.syncState()
 		}
+	}
+	s.vp.onDoubleClick = func(_ uint32) {
+		s.syncState()
 	}
 }
 

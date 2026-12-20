@@ -701,11 +701,7 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 		"ctx_reset_cam": func(stk.Event) {
 			s.closePopups()
-			if s.ctrl != nil {
-				s.ctrl.Camera = camera.DefaultIso()
-			}
-			s.fitCamera()
-			s.statusHint = "Camera reset"
+			s.resetCameraClean()
 		},
 
 		"close_modals": func(stk.Event) {
@@ -743,6 +739,7 @@ func (s *Shell) buildActions() stk.Actions {
 	}
 	s.registerInspectorAndScreenActions(a)
 	s.registerCSEAndShapeActions(a)
+	s.registerCameraGuardActions(a)
 	s.registerDialogAndIOActions(a)
 	return a
 }

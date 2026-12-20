@@ -182,26 +182,9 @@ func (s *Shell) handleEscape(a *stk.App) {
 	case s.vp != nil && s.vp.CancelGizmoDrag():
 		s.statusHint = "Transform cancelled"
 		changed = true
-	case s.ctrl != nil && s.ctrl.ShowLoopEditor:
-		s.ctrl.SetLoopEditorOpen(false)
-		if s.vp != nil {
-			s.vp.cancelShapeHandleDrag()
-		}
-		s.statusHint = "2D Cross-Section Editor closed"
-		s.syncCSEAndShapeState()
+	case s.handleCSEEscapeStep():
 		changed = true
-	case s.ctrl != nil && (s.ctrl.FuselageHandlesVisible() || s.ctrl.WingHandlesVisible()):
-		if s.vp != nil {
-			s.vp.cancelShapeHandleDrag()
-		}
-		if s.ctrl.FuselageHandlesVisible() {
-			s.ctrl.SetFuselageShapeMode(false)
-		}
-		if s.ctrl.WingHandlesVisible() {
-			s.ctrl.SetWingShapeMode(false)
-		}
-		s.statusHint = "Exited 3D Shape Mode"
-		s.syncCSEAndShapeState()
+	case s.handleShapeModeEscapeStep():
 		changed = true
 	case s.exitMeasureSectionOrIsolate():
 		changed = true
@@ -229,16 +212,8 @@ func (s *Shell) resetCameraShortcut() {
 	if s == nil {
 		return
 	}
-	if fn, ok := s.actions["ctx_reset_cam"]; ok && fn != nil {
-		fn(stk.Event{Action: "ctx_reset_cam"})
-		return
-	}
 	s.closePopups()
-	if s.ctrl != nil {
-		s.ctrl.Camera = camera.DefaultIso()
-	}
-	s.fitCamera()
-	s.statusHint = "Camera reset"
+	s.resetCameraClean()
 }
 
 func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
@@ -423,6 +398,9 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 			s.ctrl.MarkDirty(uiapp.DirtyCamera)
 		}
 	case "delete", "backspace":
+		if s.handleCSEDeleteVertex() {
+			break
+		}
 		if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
 			s.statusHint = "Deleted selected component"
 		}

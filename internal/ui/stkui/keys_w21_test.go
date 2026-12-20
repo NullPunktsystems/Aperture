@@ -329,3 +329,64 @@ func TestWave21ContextMenuParityActionsAndView(t *testing.T) {
 		t.Fatal("expected cse_open to open 2D Cross-Section Editor")
 	}
 }
+
+func TestWave21IntegratedCSEDispatchDeleteVertexAndCameraHUD(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+	snap0 := ctrl.Store.Snapshot()
+	if snap0 == nil || len(snap0.Geometry.Fuselages) == 0 {
+		t.Fatal("expected default aircraft with fuselage")
+	}
+	fusCountBefore := len(snap0.Geometry.Fuselages)
+
+	// 1. Open 2D CSE and step frame so <viewport id="cse"> renders via OnViewportRender dispatch.
+	ctrl.SetMultiSelection([]uint32{1}, nil, false, true)
+	sh.actions["cse_open"](stk.Event{Action: "cse_open"})
+	sh.syncState()
+	sh.App().StepFrame(1440, 900, 1.0)
+	if !ctrl.ShowLoopEditor {
+		t.Fatal("expected 2D CSE open")
+	}
+	frame := sh.renderCSECanvas(280, 240)
+	if frame.Image == nil || frame.Image.Bounds().Dx() != 280 || frame.Image.Bounds().Dy() != 240 {
+		t.Fatalf("expected CSE canvas viewport RGBA frame 280x240, got %+v", frame.Image)
+	}
+
+	// 2. Pressing Unicode Delete (⌦) while 2D CSE is open deletes a contour vertex, NOT the 3D fuselage!
+	sh.actions["cse_preset_ellipse"](stk.Event{Action: "cse_preset_ellipse"})
+	sh.syncState()
+	sh.App().StepFrame(1440, 900, 1.0)
+	_, sIdx, fusBefore := sh.activeCSEFuselageAndStation()
+	vertsBefore := len(fusBefore.Sections[sIdx].ContourYZ)
+
+	injectKeyStep(sh, stk.KeyEvent{Name: "\u2326", Pressed: true})
+	_, sIdxAfter, fusAfter := sh.activeCSEFuselageAndStation()
+	if gotFus := len(ctrl.Store.Snapshot().Geometry.Fuselages); gotFus != fusCountBefore {
+		t.Fatalf("Delete in 2D CSE must NOT delete 3D fuselage (got %d, want %d)", gotFus, fusCountBefore)
+	}
+	if vertsBefore > 4 && len(fusAfter.Sections[sIdxAfter].ContourYZ) != vertsBefore-1 {
+		t.Fatalf("expected Delete in 2D CSE to delete 1 contour vertex (got %d, want %d)", len(fusAfter.Sections[sIdxAfter].ContourYZ), vertsBefore-1)
+	}
+
+	// 3. Close CSE via Esc, corrupt camera state, toggle ortho, then press Home (⇱) -> clean PERSP ISO HUD!
+	injectKeyStep(sh, stk.KeyEvent{Name: "\u238b", Pressed: true})
+	if ctrl.ShowLoopEditor {
+		t.Fatal("expected Esc to close 2D CSE")
+	}
+	sh.actions["cam_toggle_proj"](stk.Event{Action: "cam_toggle_proj"})
+	sh.syncState()
+	if got, _ := sh.proj.State()["camProjLabel"].(string); got != "ORTHO" {
+		t.Fatalf("expected camProjLabel='ORTHO' after cam_toggle_proj, got %q", got)
+	}
+	ctrl.Camera.FOVDeg = math.NaN()
+	ctrl.Camera.Distance = 99999
+	injectKeyStep(sh, stk.KeyEvent{Name: "\u21f1", Pressed: true})
+	if math.IsNaN(ctrl.Camera.FOVDeg) || ctrl.Camera.FOVDeg < 15 || ctrl.Camera.FOVDeg > 75 {
+		t.Fatalf("expected Home to restore valid FOVDeg in [15,75], got %v", ctrl.Camera.FOVDeg)
+	}
+	if got, _ := sh.proj.State()["camProjLabel"].(string); got != "PERSP" {
+		t.Fatalf("expected Home to restore camProjLabel='PERSP', got %q", got)
+	}
+	if got, _ := sh.proj.State()["camViewLabel"].(string); got != "ISO" {
+		t.Fatalf("expected Home to restore camViewLabel='ISO', got %q", got)
+	}
+}
