@@ -1,14 +1,20 @@
 --- data
 selectedPartName: Aircraft
-partCountLabel: 0 components
+partCountLabel: 0 items
+selHidden: false
+selSuppressed: false
+selLocked: false
+treeRenameActive: false
+treeRenameDraft:
+hasMassItems: false
 ---
 
 --- ui
 <overlay anchor="center-left" inset-x="64" inset-y="62">
-  <glass class="dockPanel" width="260">
+  <glass class="dockPanel" width="272">
     <vstack gap="8">
       <hstack justify="between" align="center">
-        <h3 bold>Explorer</h3>
+        <h3 bold>Feature Tree</h3>
         <hstack gap="4" align="center">
           <badge>{{partCountLabel}}</badge>
           <iconbtn icon="close" size="14" on:click="toggle_explorer" />
@@ -16,23 +22,52 @@ partCountLabel: 0 components
       </hstack>
       <divider />
       <text>Selected: **{{selectedPartName}}**</text>
-      <scroll height="420">
+      <hstack gap="4">
+        <button ghost active="selHidden" on:click="tree_toggle_vis">V</button>
+        <button ghost active="selSuppressed" on:click="tree_toggle_suppress">S</button>
+        <button ghost active="selLocked" on:click="tree_toggle_lock">L</button>
+        <button ghost on:click="tree_rename_start">Rename</button>
+        <button ghost on:click="tree_delete_selected">Del</button>
+      </hstack>
+
+      <card if="treeRenameActive">
+        <vstack gap="6">
+          <input bind="treeRenameDraft" placeholder="New part name..." on:change="tree_rename_draft" />
+          <hstack gap="6" justify="end">
+            <button ghost on:click="tree_rename_cancel">Cancel</button>
+            <button primary on:click="tree_rename_commit">Apply</button>
+          </hstack>
+        </vstack>
+      </card>
+
+      <scroll height="390">
         <vstack gap="4">
-          <accordion title="Airframe Components" open="true">
+          <accordion title="Airframe &amp; Propulsion" open="true">
             <vstack gap="2" for="part in partList">
               <button class="treeRow" fullwidth on:click="select_part">{{part}}</button>
             </vstack>
           </accordion>
-          <accordion title="Propulsion & Systems" open="true">
+          <accordion title="Hardware Packaging" open="true">
             <vstack gap="2" for="hw in hardwareList">
               <button class="treeRow" fullwidth on:click="select_hw">{{hw}}</button>
+            </vstack>
+          </accordion>
+          <accordion title="Discrete Mass Items" open="true" if="hasMassItems">
+            <vstack gap="2" for="mi in massItemList">
+              <button class="treeRow" fullwidth on:click="tree_select_mass">{{mi}}</button>
             </vstack>
           </accordion>
         </vstack>
       </scroll>
       <divider />
+      <hstack gap="4">
+        <button ghost on:click="tree_add_fuselage">+ Fus</button>
+        <button ghost on:click="tree_add_wing">+ Wing</button>
+        <button ghost on:click="tree_add_nacelle">+ Nac</button>
+        <button ghost on:click="tree_add_propeller">+ Prop</button>
+      </hstack>
       <hstack gap="6">
-        <button primary on:click="add_part">+ Part</button>
+        <button primary on:click="tree_add_mass_item">+ Mass Item</button>
         <button ghost on:click="open_hardware_modal">+ Hardware</button>
       </hstack>
     </vstack>

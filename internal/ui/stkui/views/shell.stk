@@ -9,6 +9,7 @@ isRelease: false
 isProjectHub: false
 showExplorer: false
 showInspector: true
+showCSE: false
 menuFileActive: false
 menuEditActive: false
 menuViewActive: false
@@ -69,6 +70,7 @@ statusHint: Ready
   <include src="screens/project_hub.stk" if="isProjectHub" />
 
   <include src="explorer.stk" if="showExplorer" />
+  <include src="cse.stk" if="showCSE" />
   <include src="inspector.stk" if="showInspector" />
   <include src="modals.stk" />
 

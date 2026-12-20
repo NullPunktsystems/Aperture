@@ -1,9 +1,7 @@
 package stkui
 
 import (
-	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/NullPunktsystems/santokki/stk"
@@ -71,14 +69,10 @@ func (s *Shell) loadRefAircraft(ref string) {
 		return
 	}
 	s.closePopups()
-	if err := s.ctrl.LoadReferenceAircraft(ref); err == nil {
-		s.showProjectHub = false
-		s.ctrl.SetStartScreenOpen(false)
-		s.centerCameraOnAircraft()
-		s.fitCamera()
-		s.statusHint = "Loaded " + s.ctrl.ActiveAircraftShortName()
-		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
+	if s.guardUnsavedChanges(pendingLoadRef, ref) {
+		return
 	}
+	s.loadRefAircraftNow(ref)
 }
 
 func (s *Shell) buildActions() stk.Actions {
@@ -91,46 +85,13 @@ func (s *Shell) buildActions() stk.Actions {
 		"menu_tools":     func(stk.Event) { s.toggleTopMenu("tools") },
 		"close_top_menu": func(stk.Event) { s.activeTopMenu = "" },
 
-		// File menu items
-		"file_new_blank": func(stk.Event) { s.loadRefAircraft("blank") },
-		"file_save": func(stk.Event) {
-			s.closePopups()
-			s.saveProject(false)
-		},
-		"file_save_as": func(stk.Event) {
-			s.closePopups()
-			s.openSaveAsModal(false)
-			s.dispatch("save_as")
-		},
 		"save_as_path_change": func(ev stk.Event) {
 			if str, ok := ev.Value.(string); ok {
 				s.saveAsPath = str
 			}
 		},
 		"save_as_confirm": func(stk.Event) {
-			if s.ctrl == nil {
-				return
-			}
-			dest, err := s.ctrl.SaveActiveProjectAs(context.Background(), s.saveAsPath)
-			if err != nil {
-				s.statusHint = fmt.Sprintf("Save failed: %v", err)
-				return
-			}
-			s.showSaveAsModal = false
-			quitAfter := s.pendingQuitAfterSave
-			s.pendingQuitAfterSave = false
-			s.statusHint = "Saved " + filepath.Base(dest)
-			s.dispatch("save_project")
-			if quitAfter {
-				s.forceQuit = true
-				if s.app != nil {
-					s.app.Close()
-				}
-			}
-		},
-		"file_quit": func(stk.Event) {
-			s.closePopups()
-			s.OpenQuitModal()
+			s.persistSaveAsPath(s.saveAsPath, s.pendingQuitAfterSave)
 		},
 
 		// Edit menu items
@@ -718,6 +679,7 @@ func (s *Shell) buildActions() stk.Actions {
 			s.showCmdPalette = false
 			s.showCtxMenu = false
 			s.activeTopMenu = ""
+			s.closeDialogModals()
 		},
 		"quit_discard": func(stk.Event) {
 			s.showQuitModal = false
@@ -743,11 +705,16 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 	}
 	s.registerInspectorAndScreenActions(a)
+	s.registerCSEAndShapeActions(a)
+	s.registerDialogAndIOActions(a)
 	return a
 }
 
 func (s *Shell) fitCamera() {
 	if s.ctrl == nil {
+		return
+	}
+	if s.vp != nil && s.vp.FitSelectedOrScene(0, 0) {
 		return
 	}
 	if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
@@ -816,7 +783,14 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 			}
 			return
 		}
-		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal {
+		if s.handleCSEAndShapeEscape() {
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+			return
+		}
+		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() {
 			s.showCtxMenu = false
 			s.activeTopMenu = ""
 			s.showCmdPalette = false
@@ -824,6 +798,7 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 			s.showQuitModal = false
 			s.showSaveAsModal = false
 			s.pendingQuitAfterSave = false
+			s.closeDialogModals()
 			s.syncState()
 			if a != nil {
 				a.Invalidate()
@@ -846,9 +821,22 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 			}
 		}
 		return
+	case "o":
+		if ctrlMod {
+			s.triggerFileOpen()
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+			return
+		}
 	case "s":
 		if ctrlMod {
-			s.saveProject(false)
+			if ev.Modifiers.Contain(stk.ModShift) {
+				s.triggerFileSaveAs()
+			} else {
+				s.saveProject(false)
+			}
 			s.syncState()
 			if a != nil {
 				a.Invalidate()
@@ -891,8 +879,8 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 		return
 	}
 
-	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held or a modal is open.
-	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal {
+	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held, a modal is open, or a text input is focused.
+	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() || s.isInspectorOrTreeTextFocused() {
 		return
 	}
 

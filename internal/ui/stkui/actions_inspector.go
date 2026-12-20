@@ -550,4 +550,6 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 			s.ctrl.SetStartScreenOpen(false)
 		}
 	}
+
+	s.registerTreeAndInspectorActions(a)
 }

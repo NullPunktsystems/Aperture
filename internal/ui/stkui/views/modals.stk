@@ -10,6 +10,19 @@ showMenuEdit: false
 showMenuView: false
 showMenuAircraft: false
 showMenuTools: false
+showUnsavedModal: false
+unsavedTitle: Unsaved Changes
+unsavedMessage: Save changes before continuing?
+unsavedSaveLabel: Save & Continue
+showFilePathModal: false
+filePathModalTitle: Select File
+filePathModalHint: Enter file path:
+filePathModalValue:
+filePathModalAction: Confirm
+showToast: false
+toastLevel: info
+toastBadge: INFO
+toastMessage:
 ---
 
 --- ui
@@ -70,6 +83,24 @@ showMenuTools: false
     </hstack>
   </modal>
 
+  <modal open="showUnsavedModal" title="{{unsavedTitle}}" width="460" gap="12" onclose="confirm_unsaved_cancel">
+    <text>{{unsavedMessage}}</text>
+    <hstack justify="end" gap="8">
+      <button ghost on:click="confirm_unsaved_cancel">Cancel</button>
+      <button ghost on:click="confirm_unsaved_discard">Discard</button>
+      <button primary on:click="confirm_unsaved_save">{{unsavedSaveLabel}}</button>
+    </hstack>
+  </modal>
+
+  <modal open="showFilePathModal" title="{{filePathModalTitle}}" width="520" gap="12" onclose="file_path_modal_cancel">
+    <text>{{filePathModalHint}}</text>
+    <input bind="filePathModalValue" placeholder="/path/to/file" on:change="file_path_modal_change" />
+    <hstack justify="end" gap="8">
+      <button ghost on:click="file_path_modal_cancel">Cancel</button>
+      <button primary on:click="file_path_modal_confirm">{{filePathModalAction}}</button>
+    </hstack>
+  </modal>
+
   <modal open="showCmdPalette" title="Command Palette (Ctrl+K)" width="480" gap="10" onclose="close_modals">
     <input bind="cmdQuery" placeholder="Type a command, workspace, or aircraft..." />
     <divider />
@@ -86,14 +117,18 @@ showMenuTools: false
     </hstack>
   </modal>
 
-  <popover open="showMenuFile" x="10" y="52" width="240" onclose="close_top_menu">
+  <popover open="showMenuFile" x="10" y="52" width="250" onclose="close_top_menu">
     <button class="treeRow" fullwidth on:click="file_new_blank">New Blank Aircraft</button>
+    <button class="treeRow" fullwidth on:click="file_open">Open Project... (Ctrl+O)</button>
     <button class="treeRow" fullwidth on:click="open_project_hub">Open Project Hub...</button>
     <button class="treeRow" fullwidth on:click="file_save">Save Project (Ctrl+S)</button>
-    <button class="treeRow" fullwidth on:click="file_save_as">Save Project As...</button>
+    <button class="treeRow" fullwidth on:click="file_save_as">Save Project As... (Ctrl+Shift+S)</button>
     <divider />
-    <button class="treeRow" fullwidth on:click="export_step">Export STEP (.step)</button>
-    <button class="treeRow" fullwidth on:click="export_iges">Export IGES (.iges)</button>
+    <button class="treeRow" fullwidth on:click="export_step">Export STEP AP242 (.step)</button>
+    <button class="treeRow" fullwidth on:click="export_dxf">Export 1:1 DXF (.dxf)</button>
+    <button class="treeRow" fullwidth on:click="export_stl">Export STL Mesh (.stl)</button>
+    <button class="treeRow" fullwidth on:click="export_3mf">Export 3MF Mesh (.3mf)</button>
+    <button class="treeRow" fullwidth on:click="export_iges">Export IGES (.igs)</button>
     <button class="treeRow" fullwidth on:click="export_blueprint">Export ASME Y14.5 Blueprint</button>
     <divider />
     <button class="treeRow" fullwidth on:click="file_quit">Quit Aperture</button>
@@ -180,5 +215,15 @@ showMenuTools: false
       <button class="treeRow" width="90" on:click="ctx_reset_cam">Reset Cam</button>
     </hstack>
   </popover>
+
+  <overlay anchor="bottom-right" inset-x="16" inset-y="44" if="showToast">
+    <glass class="topPill">
+      <hstack gap="8" align="center">
+        <badge accent>{{toastBadge}}</badge>
+        <text>{{toastMessage}}</text>
+        <button ghost on:click="dismiss_toast">Dismiss</button>
+      </hstack>
+    </glass>
+  </overlay>
 </zstack>
 ---

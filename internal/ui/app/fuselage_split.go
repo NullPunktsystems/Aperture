@@ -189,10 +189,106 @@ func (c *Controller) DeleteFuselageStation(fIdx, sIdx int) bool {
 	return true
 }
 
+const minExtrudeSectionDimM = 0.005
+
+func contourBoundsYZ(pts [][2]float64) (minY, maxY, minZ, maxZ float64, ok bool) {
+	if len(pts) < 3 {
+		return 0, 0, 0, 0, false
+	}
+	minY, maxY = pts[0][0], pts[0][0]
+	minZ, maxZ = pts[0][1], pts[0][1]
+	for _, p := range pts[1:] {
+		if p[0] < minY {
+			minY = p[0]
+		}
+		if p[0] > maxY {
+			maxY = p[0]
+		}
+		if p[1] < minZ {
+			minZ = p[1]
+		}
+		if p[1] > maxZ {
+			maxZ = p[1]
+		}
+	}
+	return minY, maxY, minZ, maxZ, true
+}
+
+func scaleSectionTaper1to1(sec *model.FuselageSection, taper float64) {
+	if sec == nil || !(taper > 0) || math.IsNaN(taper) || math.IsInf(taper, 0) {
+		return
+	}
+	minY, maxY, minZ, maxZ, hasContour := contourBoundsYZ(sec.ContourYZ)
+	baseW := sec.Width
+	baseH := sec.Height
+	if hasContour {
+		if cw := maxY - minY; cw > 1e-9 && baseW <= 1e-9 {
+			baseW = cw
+		}
+		if ch := maxZ - minZ; ch > 1e-9 && baseH <= 1e-9 {
+			baseH = ch
+		}
+	}
+	targetW := math.Max(minExtrudeSectionDimM, baseW*taper)
+	targetH := math.Max(minExtrudeSectionDimM, baseH*taper)
+	sec.Width = targetW
+	sec.Height = targetH
+	if hasContour {
+		cw := maxY - minY
+		ch := maxZ - minZ
+		cy := 0.5 * (minY + maxY)
+		cz := 0.5 * (minZ + maxZ)
+		sy := taper
+		sz := taper
+		if cw > 1e-9 {
+			sy = targetW / cw
+		}
+		if ch > 1e-9 {
+			sz = targetH / ch
+		}
+		for i := range sec.ContourYZ {
+			sec.ContourYZ[i][0] = cy + (sec.ContourYZ[i][0]-cy)*sy
+			sec.ContourYZ[i][1] = cz + (sec.ContourYZ[i][1]-cz)*sz
+		}
+	}
+}
+
+func proportionalExtrudeStepX(secs []model.FuselageSection, sIdx int, maxStep float64) float64 {
+	n := len(secs)
+	fusLen := 0.0
+	if n >= 2 {
+		fusLen = math.Abs(secs[n-1].StationX - secs[0].StationX)
+	}
+	bayLen := 0.0
+	if sIdx == 0 && n >= 2 {
+		bayLen = math.Abs(secs[1].StationX - secs[0].StationX)
+	} else if sIdx == n-1 && n >= 2 {
+		bayLen = math.Abs(secs[n-1].StationX - secs[n-2].StationX)
+	}
+	step := maxStep
+	if bayLen > 1e-9 {
+		step = math.Min(step, bayLen*0.5)
+	}
+	if fusLen > 1e-9 {
+		step = math.Min(step, fusLen*0.25)
+	}
+	if bayLen <= 1e-9 && fusLen <= 1e-9 {
+		refDim := math.Max(secs[sIdx].Width, secs[sIdx].Height)
+		if refDim > 1e-9 {
+			step = math.Min(step, refDim*0.5)
+		}
+	}
+	if step < MinFuselageStationGapM {
+		step = MinFuselageStationGapM
+	}
+	return step
+}
+
 // ExtrudeFuselageStationSpec extrudes station sIdx into a new editable station:
-// - sIdx == 0 extrudes forward (-0.75 m, 0.75x taper),
-// - sIdx == last extrudes aft (+0.85 m, 0.92x taper),
+// - sIdx == 0 extrudes forward proportionally (up to -0.75 m, 0.75x taper),
+// - sIdx == last extrudes aft proportionally (up to +0.85 m, 0.92x taper),
 // - interior station inserts a duplicated loop 35% into the trailing bay.
+// Width/Height and ContourYZ are always kept 1:1 (ratio 1.0) down to sub-meter UAV scale.
 func ExtrudeFuselageStationSpec(orig model.FuselageSpec, sIdx int) (model.FuselageSpec, int, bool) {
 	n := len(orig.Sections)
 	if n == 0 {
@@ -207,26 +303,16 @@ func ExtrudeFuselageStationSpec(orig model.FuselageSpec, sIdx int) (model.Fusela
 	if sIdx == 0 {
 		nose := updated.Sections[0]
 		ext := cloneFuselageSectionApp(nose)
-		ext.StationX = nose.StationX - 0.75
-		ext.Width = math.Max(0.12, nose.Width*0.75)
-		ext.Height = math.Max(0.12, nose.Height*0.75)
-		for i := range ext.ContourYZ {
-			ext.ContourYZ[i][0] *= 0.75
-			ext.ContourYZ[i][1] *= 0.75
-		}
+		ext.StationX = nose.StationX - proportionalExtrudeStepX(updated.Sections, 0, 0.75)
+		scaleSectionTaper1to1(&ext, 0.75)
 		updated.Sections = append([]model.FuselageSection{ext}, updated.Sections...)
 		return updated, 0, true
 	}
 	if sIdx == n-1 {
 		tail := updated.Sections[n-1]
 		ext := cloneFuselageSectionApp(tail)
-		ext.StationX = tail.StationX + 0.85
-		ext.Width = math.Max(0.18, tail.Width*0.92)
-		ext.Height = math.Max(0.18, tail.Height*0.92)
-		for i := range ext.ContourYZ {
-			ext.ContourYZ[i][0] *= 0.92
-			ext.ContourYZ[i][1] *= 0.92
-		}
+		ext.StationX = tail.StationX + proportionalExtrudeStepX(updated.Sections, n-1, 0.85)
+		scaleSectionTaper1to1(&ext, 0.92)
 		updated.Sections = append(updated.Sections, ext)
 		return updated, len(updated.Sections) - 1, true
 	}
@@ -238,6 +324,14 @@ func ExtrudeFuselageStationSpec(orig model.FuselageSpec, sIdx int) (model.Fusela
 	}
 	ext := cloneFuselageSectionApp(curSec)
 	ext.StationX = curSec.StationX + math.Max(MinFuselageStationGapM, gap*0.35)
+	if minY, maxY, minZ, maxZ, ok := contourBoundsYZ(ext.ContourYZ); ok {
+		if cw := maxY - minY; cw > 1e-9 {
+			ext.Width = cw
+		}
+		if ch := maxZ - minZ; ch > 1e-9 {
+			ext.Height = ch
+		}
+	}
 	nextSecs := make([]model.FuselageSection, 0, n+1)
 	nextSecs = append(nextSecs, updated.Sections[:sIdx+1]...)
 	nextSecs = append(nextSecs, ext)

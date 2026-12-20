@@ -1,0 +1,622 @@
+package stkui
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/NullPunktsystems/santokki/stk"
+
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+)
+
+type cseShapeSidecar struct {
+	mu             sync.Mutex
+	selectedVert   int
+	mirrorY        bool
+	boundsAnchored bool
+	boundsFusIdx   int
+	boundsStaIdx   int
+	minX           float64
+	maxX           float64
+	maxDim         float64
+	stationX       float64
+	stationWidth   float64
+	stationHeight  float64
+}
+
+var (
+	cseSidecarMu  sync.Mutex
+	cseSidecarMap = make(map[*Shell]*cseShapeSidecar)
+)
+
+func (s *Shell) cseState() *cseShapeSidecar {
+	if s == nil {
+		return nil
+	}
+	cseSidecarMu.Lock()
+	defer cseSidecarMu.Unlock()
+	st, ok := cseSidecarMap[s]
+	if !ok {
+		st = &cseShapeSidecar{
+			mirrorY: true,
+			minX:    -1.0,
+			maxX:    2.0,
+			maxDim:  1.0,
+		}
+		cseSidecarMap[s] = st
+	}
+	return st
+}
+
+// cleanupCSEAndShapeState evicts per-*Shell CSE & Shape Mode sidecar state.
+func (s *Shell) cleanupCSEAndShapeState() {
+	if s == nil {
+		return
+	}
+	cseSidecarMu.Lock()
+	delete(cseSidecarMap, s)
+	cseSidecarMu.Unlock()
+}
+
+func (s *Shell) activeCSEFuselageAndStation() (int, int, *model.FuselageSpec) {
+	if s == nil || s.ctrl == nil || s.ctrl.Store == nil {
+		return -1, -1, nil
+	}
+	snap := s.ctrl.Store.Snapshot()
+	if snap == nil || len(snap.Geometry.Fuselages) == 0 {
+		return -1, -1, nil
+	}
+	fIdx := s.ctrl.SelectedFuselageIndex()
+	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		fIdx = s.ctrl.ActiveFuselageIndex(snap)
+	}
+	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		fIdx = 0
+	}
+	fus := snap.Geometry.Fuselages[fIdx]
+	if len(fus.Sections) == 0 {
+		return fIdx, -1, &fus
+	}
+	sIdx := s.ctrl.ActiveStation
+	if sIdx < 0 {
+		sIdx = 0
+	} else if sIdx >= len(fus.Sections) {
+		sIdx = len(fus.Sections) - 1
+	}
+	return fIdx, sIdx, &fus
+}
+
+func (s *Shell) parseEventCoordPair(ev stk.Event) (float64, float64, bool) {
+	switch v := ev.Value.(type) {
+	case [2]float64:
+		if !math.IsNaN(v[0]) && !math.IsInf(v[0], 0) && !math.IsNaN(v[1]) && !math.IsInf(v[1], 0) {
+			return v[0], v[1], true
+		}
+	case []float64:
+		if len(v) >= 2 && !math.IsNaN(v[0]) && !math.IsInf(v[0], 0) && !math.IsNaN(v[1]) && !math.IsInf(v[1], 0) {
+			return v[0], v[1], true
+		}
+	case string:
+		parts := strings.Split(v, ",")
+		if len(parts) == 2 {
+			y, errY := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+			z, errZ := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+			if errY == nil && errZ == nil && !math.IsNaN(y) && !math.IsNaN(z) {
+				return y, z, true
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+func parseEventScalarMeters(ev stk.Event) (float64, bool) {
+	if v, ok := eventFloat(ev.Value); ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		return v, true
+	}
+	if txt, ok := ev.Value.(string); ok {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(txt), 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			return v, true
+		}
+	}
+	return 0, false
+}
+
+// registerCSEAndShapeActions registers all Contract C2 2D CSE & 3D Shape Mode actions.
+func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
+	if s == nil || a == nil {
+		return
+	}
+
+	a["cse_open"] = func(stk.Event) {
+		if s.ctrl == nil {
+			return
+		}
+		s.closePopups()
+		s.ctrl.SetFuselageShapeMode(false)
+		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetLoopEditorOpen(true)
+		s.statusHint = "2D Cross-Section Editor open"
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_close"] = func(stk.Event) {
+		if s.ctrl == nil {
+			return
+		}
+		s.ctrl.SetLoopEditorOpen(false)
+		s.statusHint = "2D Cross-Section Editor closed"
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_select_station"] = func(ev stk.Event) {
+		if s.ctrl == nil {
+			return
+		}
+		_, curIdx, fus := s.activeCSEFuselageAndStation()
+		if fus == nil || len(fus.Sections) == 0 {
+			return
+		}
+		nextIdx := ev.Index
+		if str, ok := ev.Value.(string); ok {
+			switch strings.ToLower(strings.TrimSpace(str)) {
+			case "prev", "-":
+				nextIdx = curIdx - 1
+			case "next", "+":
+				nextIdx = curIdx + 1
+			default:
+				if parsed, err := strconv.Atoi(strings.TrimSpace(str)); err == nil {
+					nextIdx = parsed
+				}
+			}
+		} else if v, ok := eventFloat(ev.Value); ok {
+			nextIdx = int(math.Round(v))
+		}
+		if nextIdx < 0 {
+			nextIdx = 0
+		} else if nextIdx >= len(fus.Sections) {
+			nextIdx = len(fus.Sections) - 1
+		}
+		s.ctrl.SetActiveStation(nextIdx)
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_station_prev"] = func(stk.Event) {
+		if s.ctrl != nil {
+			s.ctrl.StepActiveStation(-1)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_station_next"] = func(stk.Event) {
+		if s.ctrl != nil {
+			s.ctrl.StepActiveStation(+1)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_set_station_x"] = func(ev stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		newX, ok := parseEventScalarMeters(ev)
+		if !ok {
+			return
+		}
+		if newIdx, moved := s.ctrl.MoveFuselageStationX(fIdx, sIdx, newX); moved {
+			s.statusHint = fmt.Sprintf("Station %d X = %.3f m", newIdx+1, newX)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_slider_station_x"] = func(ev stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil {
+			return
+		}
+		norm, ok := eventFloat(ev.Value)
+		if !ok {
+			return
+		}
+		t := math.Max(0, math.Min(1, norm/1000.0))
+		minX, maxX, _ := s.anchoredCSEBounds(fIdx, sIdx, *fus)
+		newX := minX + t*(maxX-minX)
+		if newIdx, moved := s.ctrl.MoveFuselageStationX(fIdx, sIdx, newX); moved {
+			st := s.cseState()
+			st.mu.Lock()
+			st.boundsStaIdx = newIdx
+			st.mu.Unlock()
+			s.statusHint = fmt.Sprintf("Station %d X = %.3f m", newIdx+1, newX)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_set_width"] = func(ev stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil {
+			return
+		}
+		w, ok := parseEventScalarMeters(ev)
+		if !ok {
+			return
+		}
+		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, w, fus.Sections[sIdx].Height) {
+			s.statusHint = fmt.Sprintf("Station %d width = %.3f m", sIdx+1, math.Max(uiapp.MinStationDimM, w))
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_slider_width"] = func(ev stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil {
+			return
+		}
+		norm, ok := eventFloat(ev.Value)
+		if !ok {
+			return
+		}
+		t := math.Max(0, math.Min(1, norm/1000.0))
+		_, _, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
+		w := uiapp.MinStationDimM + t*(maxDim-uiapp.MinStationDimM)
+		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, w, fus.Sections[sIdx].Height) {
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_set_height"] = func(ev stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil {
+			return
+		}
+		h, ok := parseEventScalarMeters(ev)
+		if !ok {
+			return
+		}
+		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, fus.Sections[sIdx].Width, h) {
+			s.statusHint = fmt.Sprintf("Station %d height = %.3f m", sIdx+1, math.Max(uiapp.MinStationDimM, h))
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_slider_height"] = func(ev stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil {
+			return
+		}
+		norm, ok := eventFloat(ev.Value)
+		if !ok {
+			return
+		}
+		t := math.Max(0, math.Min(1, norm/1000.0))
+		_, _, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
+		h := uiapp.MinStationDimM + t*(maxDim-uiapp.MinStationDimM)
+		if s.ctrl.SetFuselageStationDims(fIdx, sIdx, fus.Sections[sIdx].Width, h) {
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	applyPreset := func(preset, label string) func(stk.Event) {
+		return func(stk.Event) {
+			fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+			if fIdx < 0 || sIdx < 0 {
+				return
+			}
+			if s.ctrl.ApplyFuselageStationPreset(fIdx, sIdx, preset) {
+				s.statusHint = fmt.Sprintf("Station %d preset: %s", sIdx+1, label)
+				s.syncCSEAndShapeState()
+			}
+		}
+	}
+	a["cse_preset_ellipse"] = applyPreset("ellipse", "Ellipse")
+	a["cse_preset_chine"] = applyPreset("chine", "Chine")
+	a["cse_preset_super"] = applyPreset("super", "Superellipse")
+	a["cse_preset_square"] = applyPreset("square", "Square")
+
+	a["cse_vertex_prev"] = func(stk.Event) {
+		st := s.cseState()
+		st.mu.Lock()
+		if st.selectedVert > 0 {
+			st.selectedVert--
+		}
+		st.mu.Unlock()
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_vertex_next"] = func(stk.Event) {
+		_, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fus == nil || sIdx < 0 {
+			return
+		}
+		nVert := len(fus.Sections[sIdx].ContourYZ)
+		if nVert < 3 {
+			nVert = 16
+		}
+		st := s.cseState()
+		st.mu.Lock()
+		st.selectedVert = (st.selectedVert + 1) % nVert
+		st.mu.Unlock()
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_vertex_move"] = func(ev stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		y, z, ok := s.parseEventCoordPair(ev)
+		if !ok {
+			return
+		}
+		st := s.cseState()
+		st.mu.Lock()
+		vIdx := st.selectedVert
+		if ev.Index >= 0 && ev.Index != 0 {
+			vIdx = ev.Index
+			st.selectedVert = vIdx
+		}
+		mirrorY := st.mirrorY
+		st.mu.Unlock()
+		if s.ctrl.MoveFuselageContourVertex(fIdx, sIdx, vIdx, y, z, mirrorY) {
+			s.statusHint = fmt.Sprintf("Vertex %d moved to (%.3f, %.3f)", vIdx+1, y, z)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_vertex_insert"] = func(ev stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		st := s.cseState()
+		st.mu.Lock()
+		afterIdx := st.selectedVert
+		if ev.Index > 0 {
+			afterIdx = ev.Index
+		}
+		st.mu.Unlock()
+		if newV, ok := s.ctrl.InsertFuselageContourVertex(fIdx, sIdx, afterIdx); ok {
+			st.mu.Lock()
+			st.selectedVert = newV
+			st.mu.Unlock()
+			s.statusHint = fmt.Sprintf("Inserted contour vertex %d", newV+1)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_vertex_delete"] = func(ev stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		st := s.cseState()
+		st.mu.Lock()
+		vIdx := st.selectedVert
+		if ev.Index > 0 {
+			vIdx = ev.Index
+		}
+		st.mu.Unlock()
+		if s.ctrl.DeleteFuselageContourVertex(fIdx, sIdx, vIdx) {
+			st.mu.Lock()
+			if st.selectedVert > 0 {
+				st.selectedVert--
+			}
+			st.mu.Unlock()
+			s.statusHint = "Deleted contour vertex"
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_vertex_mirror"] = func(stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		if s.ctrl.MirrorFuselageContourY(fIdx, sIdx) {
+			s.statusHint = "Mirrored cross-section across Y=0"
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["cse_extrude_station"] = func(stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		if newIdx, ok := s.ctrl.ExtrudeFuselageStation(fIdx, sIdx); ok {
+			s.statusHint = fmt.Sprintf("Extruded station %d", newIdx+1)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["shape_toggle_fuselage"] = func(stk.Event) {
+		if s.ctrl == nil {
+			return
+		}
+		s.closePopups()
+		if s.ctrl.ShowLoopEditor {
+			s.ctrl.SetLoopEditorOpen(false)
+		}
+		if s.ctrl.SelectedFuselageIndex() < 0 && s.ctrl.Store != nil {
+			if snap := s.ctrl.Store.Snapshot(); snap != nil && len(snap.Geometry.Fuselages) > 0 {
+				s.ctrl.SetMultiSelection([]uint32{1}, nil, false, true)
+			}
+		}
+		active := s.ctrl.ToggleFuselageShapeMode()
+		if active {
+			s.statusHint = "3D Fuselage Shape Mode active (Esc to exit)"
+		} else {
+			s.statusHint = "3D Fuselage Shape Mode off"
+		}
+		s.syncCSEAndShapeState()
+	}
+
+	a["shape_toggle_wing"] = func(stk.Event) {
+		if s.ctrl == nil {
+			return
+		}
+		s.closePopups()
+		if s.ctrl.ShowLoopEditor {
+			s.ctrl.SetLoopEditorOpen(false)
+		}
+		if s.ctrl.SelectedWingIndex() < 0 && s.ctrl.Store != nil {
+			if snap := s.ctrl.Store.Snapshot(); snap != nil && len(snap.Geometry.Wings) > 0 {
+				wCompID := uint32(len(snap.Geometry.Fuselages) + 1)
+				s.ctrl.SetMultiSelection([]uint32{wCompID}, nil, false, true)
+			}
+		}
+		active := s.ctrl.ToggleWingShapeMode()
+		if active {
+			s.statusHint = "3D Wing Shape Mode active (Esc to exit)"
+		} else {
+			s.statusHint = "3D Wing Shape Mode off"
+		}
+		s.syncCSEAndShapeState()
+	}
+}
+
+// syncCSEAndShapeState syncs 2D CSE & 3D Shape Mode state into s.app.
+func (s *Shell) anchoredCSEBounds(fIdx, sIdx int, fus model.FuselageSpec) (minX, maxX, maxDim float64) {
+	st := s.cseState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	needAnchor := !st.boundsAnchored || st.boundsFusIdx != fIdx || st.boundsStaIdx != sIdx
+	if !needAnchor && sIdx >= 0 && sIdx < len(fus.Sections) {
+		sec := fus.Sections[sIdx]
+		if sec.StationX < st.minX-1e-6 || sec.StationX > st.maxX+1e-6 ||
+			sec.Width > st.maxDim+1e-6 || sec.Height > st.maxDim+1e-6 {
+			needAnchor = true
+		}
+	}
+	if needAnchor {
+		st.minX, st.maxX, st.maxDim = uiapp.AdaptiveFuselageStationBounds(fus)
+		st.boundsFusIdx = fIdx
+		st.boundsStaIdx = sIdx
+		st.boundsAnchored = true
+	}
+	return st.minX, st.maxX, st.maxDim
+}
+
+func (s *Shell) syncCSEAndShapeState() {
+	if s == nil || s.ctrl == nil {
+		return
+	}
+	st := s.cseState()
+	showCSE := s.ctrl.ShowLoopEditor
+	fusShape := s.ctrl.FuselageHandlesVisible()
+	wingShape := s.ctrl.WingHandlesVisible()
+
+	fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+	staCount := 0
+	staLabel := "Station 0 / 0"
+	xLabel := "0.000 m"
+	wLabel := "0.000 m"
+	hLabel := "0.000 m"
+	boundsLabel := "0.00 - 1.00 m"
+	vertLabel := "Vertex 1 / 16"
+	xNorm := 500
+	wNorm := 500
+	hNorm := 500
+	preset := "ellipse"
+
+	if fus != nil && sIdx >= 0 && sIdx < len(fus.Sections) {
+		staCount = len(fus.Sections)
+		sec := fus.Sections[sIdx]
+		minX, maxX, maxDim := s.anchoredCSEBounds(fIdx, sIdx, *fus)
+		spanX := math.Max(1e-6, maxX-minX)
+		spanD := math.Max(1e-6, maxDim-uiapp.MinStationDimM)
+
+		xNorm = int(math.Round(math.Max(0, math.Min(1, (sec.StationX-minX)/spanX)) * 1000.0))
+		wNorm = int(math.Round(math.Max(0, math.Min(1, (sec.Width-uiapp.MinStationDimM)/spanD)) * 1000.0))
+		hNorm = int(math.Round(math.Max(0, math.Min(1, (sec.Height-uiapp.MinStationDimM)/spanD)) * 1000.0))
+
+		staLabel = fmt.Sprintf("Station %d / %d (%s)", sIdx+1, staCount, fus.Name)
+		xLabel = fmt.Sprintf("%.3f m", sec.StationX)
+		wLabel = fmt.Sprintf("%.3f m", sec.Width)
+		hLabel = fmt.Sprintf("%.3f m", sec.Height)
+		boundsLabel = fmt.Sprintf("X [%.2f..%.2f m] | Max %.2f m", minX, maxX, maxDim)
+		preset = strings.ToLower(strings.TrimSpace(sec.Shape))
+		if preset == "" {
+			preset = "ellipse"
+		}
+
+		nVert := len(sec.ContourYZ)
+		if nVert < 3 {
+			nVert = 16
+		}
+		st.mu.Lock()
+		if st.selectedVert < 0 {
+			st.selectedVert = 0
+		} else if st.selectedVert >= nVert {
+			st.selectedVert = nVert - 1
+		}
+		vIdx := st.selectedVert
+		st.minX = minX
+		st.maxX = maxX
+		st.maxDim = maxDim
+		st.stationX = sec.StationX
+		st.stationWidth = sec.Width
+		st.stationHeight = sec.Height
+		st.mu.Unlock()
+		vertLabel = fmt.Sprintf("Vertex %d / %d", vIdx+1, nVert)
+	}
+	_ = fIdx
+
+	if s.proj != nil {
+		if dst := s.proj.State(); dst != nil {
+			dst["showCSE"] = showCSE
+			dst["fuselageShapeMode"] = fusShape
+			dst["wingShapeMode"] = wingShape
+			dst["cseStationIdx"] = max(0, sIdx)
+			dst["cseStationCount"] = staCount
+			dst["cseStationLabel"] = staLabel
+			dst["cseStationXNorm"] = xNorm
+			dst["cseWidthNorm"] = wNorm
+			dst["cseHeightNorm"] = hNorm
+			dst["cseStationXLabel"] = xLabel
+			dst["cseWidthLabel"] = wLabel
+			dst["cseHeightLabel"] = hLabel
+			dst["cseBoundsLabel"] = boundsLabel
+			dst["cseVertexLabel"] = vertLabel
+			dst["csePresetEllipse"] = preset == "ellipse"
+			dst["csePresetChine"] = preset == "chine"
+			dst["csePresetSuper"] = preset == "superellipse"
+			dst["csePresetSquare"] = preset == "square"
+		}
+	}
+	if s.app != nil {
+		s.app.Invalidate()
+	}
+}
+
+// handleCSEAndShapeEscape closes 2D CSE or 3D Shape Mode cleanly while keeping
+// the active fuselage or wing selected, returning true if a mode was closed.
+func (s *Shell) handleCSEAndShapeEscape() bool {
+	if s == nil || s.ctrl == nil {
+		return false
+	}
+	closed := false
+	if s.ctrl.ShowLoopEditor {
+		s.ctrl.SetLoopEditorOpen(false)
+		closed = true
+	}
+	if s.ctrl.FuselageHandlesVisible() {
+		s.ctrl.SetFuselageShapeMode(false)
+		closed = true
+	}
+	if s.ctrl.WingHandlesVisible() {
+		s.ctrl.SetWingShapeMode(false)
+		closed = true
+	}
+	if closed {
+		if s.vp != nil {
+			s.vp.cancelShapeHandleDrag()
+		}
+		s.statusHint = "Exited Cross-Section / Shape Mode"
+		s.syncCSEAndShapeState()
+	}
+	return closed
+}

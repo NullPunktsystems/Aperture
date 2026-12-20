@@ -27,6 +27,15 @@ const (
 	gizmoRotateRingSegs  = 40
 )
 
+// IsCSEShapeExclusiveActive reports whether 2D CSE or 3D Fuselage/Wing Shape Mode
+// is active, requiring the RGB Transform Gizmo to be hidden and hit-test suppressed.
+func (e *viewportEngine) IsCSEShapeExclusiveActive() bool {
+	if e == nil || e.ctrl == nil {
+		return false
+	}
+	return e.ctrl.ShowLoopEditor || e.ctrl.FuselageHandlesVisible() || e.ctrl.WingHandlesVisible()
+}
+
 // CancelGizmoDrag cancels an active gizmo drag, resets gizmo drag state,
 // calls e.ctrl.ClearPreview(), and returns true if a gizmo drag was active.
 func (e *viewportEngine) CancelGizmoDrag() bool {
@@ -317,6 +326,9 @@ func (e *viewportEngine) drawMarqueeOverlayLocked(img *image.RGBA, x0, y0, x1, y
 }
 
 func (e *viewportEngine) hitTestGizmoLocked(px, py float32, physW, physH int) (int, math3d.Vec3, bool) {
+	if e.IsCSEShapeExclusiveActive() || !e.ctrl.GizmoOverlayVisible() {
+		return -1, math3d.Vec3{}, false
+	}
 	sc := e.ctrl.Scene()
 	origin, axisLen, hasOrigin := e.resolveGizmoLocked(sc)
 	if !hasOrigin {
