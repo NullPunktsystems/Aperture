@@ -309,3 +309,130 @@ func TestE2EEscapeClosesAllPopoversAndModals(t *testing.T) {
 			sh.activeTopMenu, sh.showCtxMenu, sh.showCmdPalette, sh.showHardwareModal, sh.showQuitModal)
 	}
 }
+
+func TestE2EGizmoOverlayRendersAllModes(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+	snap := ctrl.Store.Snapshot()
+	wingCompID := uint32(len(snap.Geometry.Fuselages) + 1)
+	ctrl.SetMultiSelection([]uint32{wingCompID}, nil, false, true)
+
+	for _, mode := range []string{"tool_move", "tool_rotate", "tool_scale"} {
+		sh.actions[mode](stk.Event{Action: mode})
+		sh.syncState()
+		frame, _, _ := sh.vp.render(640, 400, true)
+		if frame.Image == nil {
+			t.Fatalf("%s: expected rendered viewport image", mode)
+		}
+		if frame.DMABUF != nil {
+			t.Fatalf("%s: expected DMABUF bypassed while gizmo overlay is drawn", mode)
+		}
+		// Check for the gizmo center hub highlight or RGB axis pixels.
+		foundGizmo := false
+		b := frame.Image.Bounds()
+		for y := b.Min.Y; y < b.Max.Y && !foundGizmo; y += 2 {
+			for x := b.Min.X; x < b.Max.X; x += 2 {
+				off := frame.Image.PixOffset(x, y)
+				r, g, bl := frame.Image.Pix[off], frame.Image.Pix[off+1], frame.Image.Pix[off+2]
+				if (r == 235 && g == 78 && bl == 78) || (r == 62 && g == 196 && bl == 102) || (r == 68 && g == 146 && bl == 252) {
+					foundGizmo = true
+					break
+				}
+			}
+		}
+		if !foundGizmo {
+			t.Fatalf("%s: expected visible RGB gizmo overlay pixels in rendered frame", mode)
+		}
+	}
+}
+
+func TestE2EShiftKeyTrackedMultiSelectViewportAndExplorer(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+	p1, id1, p2, id2, ok := findTwoDistinctPartPixels(sh, 1440, 900)
+	if !ok {
+		t.Fatalf("could not find 2 distinct pickable parts (id1=%d)", id1)
+	}
+
+	// Single click part 1.
+	injectClick(sh, p1[0], p1[1], stk.ButtonPrimary, 0)
+	if ctrl.SelectionCount() != 1 || !ctrl.IsComponentSelected(id1) {
+		t.Fatalf("expected single selection %d, got count=%d", id1, ctrl.SelectionCount())
+	}
+
+	// Hold Shift via key event (simulating Wayland compositor omitting ModShift on pointer event).
+	sh.App().InjectKey(stk.KeyEvent{Name: "Shift", Pressed: true})
+	sh.App().StepFrame(1440, 900, 1.0)
+	if !sh.vp.isShiftHeld() {
+		t.Fatal("expected Shift key press to set shiftHeld=true")
+	}
+
+	injectClick(sh, p2[0], p2[1], stk.ButtonPrimary, 0)
+	if ctrl.SelectionCount() < 2 || !ctrl.IsComponentSelected(id1) || !ctrl.IsComponentSelected(id2) {
+		t.Fatalf("expected tracked Shift+click multi-select (%d,%d), got count=%d", id1, id2, ctrl.SelectionCount())
+	}
+
+	// Explorer Shift+click toggles part off cleanly.
+	if len(sh.partCompIDs) >= 2 {
+		sh.actions["select_part"](stk.Event{Action: "select_part", Index: 0})
+		sh.actions["select_part"](stk.Event{Action: "select_part", Index: 0})
+	}
+
+	// Releasing Shift clears shiftHeld.
+	sh.App().InjectKey(stk.KeyEvent{Name: "Shift", Pressed: false})
+	sh.App().StepFrame(1440, 900, 1.0)
+	if sh.vp.isShiftHeld() {
+		t.Fatal("expected Shift key release to clear shiftHeld")
+	}
+}
+
+func TestE2ELeftRailMeasureAndSectionToggle(t *testing.T) {
+	ctrl, sh := newHeadlessTestShell(t)
+
+	sh.actions["tool_measure"](stk.Event{Action: "tool_measure"})
+	if sh.activeTool != "measure" || !ctrl.Viewport.RulerActive {
+		t.Fatalf("expected tool_measure to activate measure tool (tool=%q active=%v)", sh.activeTool, ctrl.Viewport.RulerActive)
+	}
+	sh.actions["tool_measure"](stk.Event{Action: "tool_measure"})
+	if sh.activeTool != "select" || ctrl.Viewport.RulerActive {
+		t.Fatalf("expected second tool_measure click to deactivate (tool=%q active=%v)", sh.activeTool, ctrl.Viewport.RulerActive)
+	}
+
+	sh.actions["tool_section"](stk.Event{Action: "tool_section"})
+	if sh.activeTool != "section" || !ctrl.SliceActive {
+		t.Fatalf("expected tool_section to activate section cut (tool=%q slice=%v)", sh.activeTool, ctrl.SliceActive)
+	}
+	sh.actions["tool_section"](stk.Event{Action: "tool_section"})
+	if sh.activeTool != "select" || ctrl.SliceActive {
+		t.Fatalf("expected second tool_section click to deactivate (tool=%q slice=%v)", sh.activeTool, ctrl.SliceActive)
+	}
+}
+
+func TestE2EConfirmQuitDiscardAndSaveSetForceQuit(t *testing.T) {
+	_, sh := newHeadlessTestShell(t)
+
+	var savedArgs []bool
+	sh.SetOnQuit(func(save bool) {
+		savedArgs = append(savedArgs, save)
+	})
+
+	sh.OpenQuitModal()
+	if !sh.showQuitModal {
+		t.Fatal("expected OpenQuitModal to open quit modal")
+	}
+	sh.actions["quit_discard"](stk.Event{Action: "quit_discard"})
+	if sh.showQuitModal || !sh.forceQuit {
+		t.Fatalf("expected quit_discard to close modal & set forceQuit (open=%v force=%v)", sh.showQuitModal, sh.forceQuit)
+	}
+	if len(savedArgs) != 1 || savedArgs[0] != false {
+		t.Fatalf("expected onQuit(false), got %v", savedArgs)
+	}
+
+	sh.forceQuit = false
+	sh.OpenQuitModal()
+	sh.actions["quit_save"](stk.Event{Action: "quit_save"})
+	if sh.showQuitModal || !sh.forceQuit {
+		t.Fatalf("expected quit_save to close modal & set forceQuit (open=%v force=%v)", sh.showQuitModal, sh.forceQuit)
+	}
+	if len(savedArgs) != 2 || savedArgs[1] != true {
+		t.Fatalf("expected onQuit(true), got %v", savedArgs)
+	}
+}

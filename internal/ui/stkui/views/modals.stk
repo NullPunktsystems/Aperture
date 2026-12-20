@@ -52,8 +52,8 @@ showMenuTools: false
     </hstack>
   </modal>
 
-  <modal open="showQuitModal" title="Confirm Quit" width="400" gap="10" onclose="close_modals">
-    <text>You have unsaved changes to **{{aircraftName}}**. Save before closing Aperture?</text>
+  <modal open="showQuitModal" title="Confirm Quit" width="440" gap="12" onclose="close_modals">
+    <text>Unsaved changes to {{aircraftName}}. Save before quitting?</text>
     <hstack justify="end" gap="8">
       <button ghost on:click="close_modals">Cancel</button>
       <button ghost on:click="quit_discard">Discard</button>
@@ -137,29 +137,38 @@ showMenuTools: false
     <button class="treeRow" fullwidth on:click="align_parts">Auto-Align &amp; Fit View</button>
   </popover>
 
-  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="235" onclose="close_ctx_menu">
-    <button class="treeRow" fullwidth on:click="ctx_focus">Focus / Fit Selected (F)</button>
-    <button class="treeRow" fullwidth on:click="ctx_tool_move">Move Tool (G)</button>
-    <button class="treeRow" fullwidth on:click="ctx_tool_rotate">Rotate Tool (R)</button>
-    <button class="treeRow" fullwidth on:click="ctx_tool_scale">Scale Tool (S)</button>
+  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="300" onclose="close_ctx_menu">
+    <hstack gap="4" align="start">
+      <vstack gap="1" width="138">
+        <button class="treeRow" fullwidth on:click="ctx_focus">Focus (F)</button>
+        <button class="treeRow" fullwidth on:click="ctx_tool_move">Move (G)</button>
+        <button class="treeRow" fullwidth on:click="ctx_tool_rotate">Rotate (R)</button>
+        <button class="treeRow" fullwidth on:click="ctx_tool_scale">Scale (S)</button>
+        <divider />
+        <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate</button>
+        <button class="treeRow" fullwidth on:click="ctx_mirror_y">Mirror Y</button>
+        <button class="treeRow" fullwidth on:click="ctx_toggle_sym">Symmetry</button>
+        <button class="treeRow" fullwidth on:click="ctx_delete">Delete (Del)</button>
+      </vstack>
+      <divider vertical height="220" />
+      <vstack gap="1" width="138">
+        <button class="treeRow" fullwidth on:click="ctx_add_part">+ Wing</button>
+        <button class="treeRow" fullwidth on:click="ctx_add_fuselage">+ Fuselage</button>
+        <button class="treeRow" fullwidth on:click="ctx_add_canard">+ Canard</button>
+        <button class="treeRow" fullwidth on:click="ctx_add_hw">+ Hardware</button>
+        <divider />
+        <button class="treeRow" fullwidth on:click="ctx_isolate">Isolate</button>
+        <button class="treeRow" fullwidth on:click="ctx_hide">Hide Part</button>
+        <button class="treeRow" fullwidth on:click="ctx_xray">X-Ray (X)</button>
+        <button class="treeRow" fullwidth on:click="ctx_wire">Wireframe (W)</button>
+      </vstack>
+    </hstack>
     <divider />
-    <button class="treeRow" fullwidth on:click="ctx_add_part">+ Add Wing / Part</button>
-    <button class="treeRow" fullwidth on:click="ctx_add_fuselage">+ Add Fuselage</button>
-    <button class="treeRow" fullwidth on:click="ctx_add_canard">+ Add Canard</button>
-    <button class="treeRow" fullwidth on:click="ctx_add_hw">+ Add Hardware...</button>
-    <divider />
-    <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate Selected</button>
-    <button class="treeRow" fullwidth on:click="ctx_mirror_y">Mirror Y (L &lt;-&gt; R)</button>
-    <button class="treeRow" fullwidth on:click="ctx_toggle_sym">Toggle Live Symmetry</button>
-    <button class="treeRow" fullwidth on:click="ctx_isolate">Isolate Part</button>
-    <button class="treeRow" fullwidth on:click="ctx_hide">Hide Part</button>
-    <button class="treeRow" fullwidth on:click="ctx_unhide_all">Unhide All Parts</button>
-    <button class="treeRow" fullwidth on:click="ctx_delete">Delete Selected (Del)</button>
-    <divider />
-    <button class="treeRow" fullwidth on:click="ctx_xray">Toggle X-Ray (X)</button>
-    <button class="treeRow" fullwidth on:click="ctx_wire">Toggle Wireframe (W)</button>
-    <button class="treeRow" fullwidth on:click="ctx_quad">Toggle Quad View (Q)</button>
-    <button class="treeRow" fullwidth on:click="ctx_reset_cam">Reset Camera</button>
+    <hstack gap="4">
+      <button class="treeRow" width="90" on:click="ctx_unhide_all">Unhide All</button>
+      <button class="treeRow" width="90" on:click="ctx_quad">Quad (Q)</button>
+      <button class="treeRow" width="90" on:click="ctx_reset_cam">Reset Cam</button>
+    </hstack>
   </popover>
 </zstack>
 ---
