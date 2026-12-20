@@ -342,8 +342,8 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			if s.forceQuit {
 				return true
 			}
-			if s.ctrl != nil && s.ctrl.Dirty() && !s.showQuitModal {
-				s.OpenQuitModal()
+			if s.ctrl != nil && s.ctrl.Dirty() && !s.showQuitModal && !s.isUnsavedModalOpen() {
+				s.requestQuit()
 				s.syncState()
 				if a != nil {
 					a.Invalidate()
@@ -353,6 +353,7 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			return true
 		},
 		OnClose: func(*stk.App) {
+			s.cleanupDialogState()
 			s.vp.Close()
 		},
 	}
@@ -414,22 +415,19 @@ func (s *Shell) saveProject(quitAfter bool) bool {
 		return false
 	}
 	if !s.ctrl.HasProjectPath() {
-		s.openSaveAsModal(quitAfter)
+		saved := s.saveProjectAsDialog(quitAfter)
 		s.dispatch("save_as")
-		return false
+		return saved
 	}
 	dest, err := s.ctrl.SaveActiveProject(context.Background())
 	if err != nil {
-		s.statusHint = fmt.Sprintf("Save failed: %v", err)
+		s.setStatusToast("error", fmt.Sprintf("Save failed: %v", err))
 		return false
 	}
-	s.statusHint = "Saved " + filepath.Base(dest)
+	s.setStatusToast("ok", "Saved "+filepath.Base(dest))
 	s.dispatch("save_project")
 	if quitAfter {
-		s.forceQuit = true
-		if s.app != nil {
-			s.app.Close()
-		}
+		s.performQuitNow()
 	}
 	return true
 }
@@ -506,6 +504,7 @@ func (s *Shell) Close() {
 	if s == nil {
 		return
 	}
+	s.cleanupDialogState()
 	if s.app != nil {
 		s.app.Close()
 	}
@@ -599,6 +598,7 @@ func (s *Shell) syncState() {
 	st["swatchBlueActive"] = s.activeSwatch == "blue"
 	st["swatchGreenActive"] = s.activeSwatch == "green"
 	st["statusHint"] = s.statusHint
+	s.syncDialogAndToastState(st)
 
 	st["toolSelectActive"] = s.activeTool == "select"
 	st["toolMoveActive"] = s.activeTool == "move"
