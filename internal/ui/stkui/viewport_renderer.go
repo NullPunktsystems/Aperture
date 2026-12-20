@@ -32,6 +32,9 @@ type vpCacheKey struct {
 	fusShape        bool
 	wingShape       bool
 	activeStation   int
+	activeWingSta   int
+	selCtrlID       string
+	hoverShape      shapeHandleHover
 	activeTool      string
 	gizmoAxis       int
 	selCount        int
@@ -69,10 +72,12 @@ type viewportEngine struct {
 	orbitPending   bool
 	panning        bool
 	shiftHeld      bool
-	pressStartX    float32
-	pressStartY    float32
-	shapeDrag      shapeHandleDragState
-	marqueeActive  bool
+	pressStartX        float32
+	pressStartY        float32
+	shapeDrag          shapeHandleDragState
+	hoverShape         shapeHandleHover
+	shapeClickConsumed bool
+	marqueeActive      bool
 	marqueeStartX  float32
 	marqueeStartY  float32
 	marqueeEndX    float32
@@ -92,6 +97,7 @@ type viewportEngine struct {
 	onRightClick   func(x, y float32, onPart bool)
 	onPartPicked   func(compID uint32, multi bool)
 	onGizmoCommit  func(mode string, axis int, delta float64)
+	onDoubleClick  func(compID uint32)
 }
 
 func newViewportEngine(ctrl *uiapp.Controller) *viewportEngine {
@@ -166,15 +172,84 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	var commitAxis int = -1
 	var commitDelta float64
 	var commitShape shapeHandleDragState
+	var pendingSplit shapeHandle3D
 	var cbRightClick func(x, y float32, onPart bool)
 	var rightClickX, rightClickY float32
 	var rightClickOnPart bool
 	var cbPartPicked func(compID uint32, multi bool)
+	var cbDoubleClick func(compID uint32)
+	var dblClickID uint32
 	var pickedID uint32
 	var pickedMulti bool
 
 	switch ev.Kind {
+	case stk.PointerMove:
+		if e.IsCSEShapeExclusiveActive() && !e.shapeDrag.active && ev.PhysW > 0 && ev.PhysH > 0 {
+			var nextHover shapeHandleHover
+			if h, ok := e.hitTestShapeHandleLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH); ok {
+				nextHover = shapeHandleHover{
+					kind:       h.kind,
+					compIdx:    h.compIdx,
+					sectionIdx: h.sectionIdx,
+					ctrlID:     h.ctrlID,
+				}
+			}
+			if nextHover != e.hoverShape {
+				e.hoverShape = nextHover
+				if a != nil {
+					a.Invalidate()
+				}
+			}
+		} else if e.hoverShape.kind != shapeHandleNone {
+			e.hoverShape = shapeHandleHover{}
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+
+	case stk.PointerDoubleClick:
+		e.shapeClickConsumed = false
+		compID := e.pickAtLocked(int(ev.X), int(ev.Y))
+		if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+			compID = 0
+		}
+		if compID > 0 {
+			if snap := e.ctrl.ActiveModelSnapshot(); snap != nil {
+				nFus := len(snap.Geometry.Fuselages)
+				nWing := len(snap.Geometry.Wings)
+				sel := int(compID)
+				if sel >= 1 && sel <= nFus {
+					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
+					if e.ctrl.ShowLoopEditor {
+						e.ctrl.SetLoopEditorOpen(false)
+					}
+					e.ctrl.SetWingShapeMode(false)
+					e.ctrl.SetFuselageShapeMode(true)
+					e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
+					cbDoubleClick = e.onDoubleClick
+					dblClickID = compID
+				} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
+					if e.ctrl.ShowLoopEditor {
+						e.ctrl.SetLoopEditorOpen(false)
+					}
+					e.ctrl.SetFuselageShapeMode(false)
+					e.ctrl.SetWingShapeMode(true)
+					e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
+					cbDoubleClick = e.onDoubleClick
+					dblClickID = compID
+				}
+			}
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+
 	case stk.PointerPrimaryClick:
+		if e.shapeClickConsumed {
+			e.shapeClickConsumed = false
+			break
+		}
 		compID := e.pickAtLocked(int(ev.X), int(ev.Y))
 		if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
 			compID = 0
@@ -255,7 +330,15 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		// 1. When 2D CSE or 3D Shape Mode is active, hit-test shape handles exclusively (gizmo suppressed).
 		if isPrimary && !shiftHeld && !ctrlHeld && e.IsCSEShapeExclusiveActive() {
 			if h, ok := e.hitTestShapeHandleLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH); ok {
-				if e.beginShapeHandleDragLocked(h) {
+				if h.kind == shapeHandleFusSplit || h.kind == shapeHandleWingSplit {
+					pendingSplit = h
+					e.shapeClickConsumed = true
+					e.dragging = false
+					e.panning = false
+					break
+				}
+				if e.beginShapeHandleDragLocked(h, ev.X, ev.Y) {
+					e.shapeClickConsumed = true
 					e.dragging = false
 					e.panning = false
 					break
@@ -308,7 +391,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		e.lastY = ev.Y
 		if ev.PhysW > 0 && ev.PhysH > 0 {
 			if e.shapeDrag.active {
-				e.updateShapeHandleDragLocked(dx, dy, ev.PhysW, ev.PhysH)
+				e.updateShapeHandleDragLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH)
 				if a != nil {
 					a.Invalidate()
 				}
@@ -407,11 +490,25 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	cbGizmoCommit := e.onGizmoCommit
 	e.mu.Unlock()
 
+	if pendingSplit.kind == shapeHandleFusSplit {
+		e.ctrl.InsertFuselageStationAtBayMidpoint(pendingSplit.compIdx, pendingSplit.sectionIdx)
+		if a != nil {
+			a.Invalidate()
+		}
+	} else if pendingSplit.kind == shapeHandleWingSplit {
+		e.ctrl.InsertWingSectionAtBayMidpoint(pendingSplit.compIdx, pendingSplit.sectionIdx)
+		if a != nil {
+			a.Invalidate()
+		}
+	}
 	if commitShape.active {
 		e.commitShapeHandleDrag(commitShape)
 	}
 	if commitAxis >= 0 && math.Abs(commitDelta) > 1e-6 && cbGizmoCommit != nil {
 		cbGizmoCommit(commitMode, commitAxis, commitDelta)
+	}
+	if cbDoubleClick != nil {
+		cbDoubleClick(dblClickID)
 	}
 	if cbPartPicked != nil {
 		cbPartPicked(pickedID, pickedMulti)
@@ -631,6 +728,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 	if gizmoAxisVal < 0 && e.ctrl.Scene() != nil && e.ctrl.Scene().Gizmo != nil {
 		gizmoAxisVal = e.ctrl.Scene().Gizmo.ActiveAxis
 	}
+	showMarkers := !shapeExclusive && e.ctrl.CGNPOverlayVisible()
 	key := vpCacheKey{
 		sceneVersion:    e.ctrl.SceneVersion(),
 		geomVersion:     e.ctrl.GeomVersion(),
@@ -638,12 +736,15 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		shading:         e.ctrl.Shading,
 		viewportShading: e.ctrl.ViewportShading,
 		layoutMode:      e.ctrl.Viewport.LayoutMode,
-		showMarkers:     e.ctrl.CGNPOverlayVisible(),
+		showMarkers:     showMarkers,
 		showGizmo:       !shapeExclusive && e.ctrl.GizmoOverlayVisible(),
 		showCSE:         e.ctrl.ShowLoopEditor,
 		fusShape:        e.ctrl.FuselageHandlesVisible(),
 		wingShape:       e.ctrl.WingHandlesVisible(),
 		activeStation:   e.ctrl.ActiveStation,
+		activeWingSta:   e.ctrl.ActiveWingStation,
+		selCtrlID:       e.ctrl.SelectedControlIDSnapshot(),
+		hoverShape:      e.hoverShape,
 		activeTool:      e.ctrl.ActiveTool,
 		gizmoAxis:       gizmoAxisVal,
 		selCount:        e.ctrl.SelectionCount(),
@@ -676,7 +777,7 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 			Shading:      e.ctrl.Shading,
 			ColormapName: e.ctrl.Colormap,
 			ShowColorbar: e.ctrl.Shading == swrast.ShadingColormap,
-			ShowMarkers:  e.ctrl.CGNPOverlayVisible(),
+			ShowMarkers:  showMarkers,
 			ShowTriad:    e.ctrl.LiveFlyActive,
 			DarkTheme:    dark,
 			SSAA2x:       e.vk == nil && !interactive,
