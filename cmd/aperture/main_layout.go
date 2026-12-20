@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
@@ -355,7 +356,13 @@ func isFreeEvalLicenseStatus(st license.Status) bool {
 }
 
 func formatStatusBarPerfLabel(frameMs, smoothedFPS float64) string {
-	return workbench.FormatPerfStatusLabel(frameMs, smoothedFPS)
+	if smoothedFPS >= 1.0 {
+		return fmt.Sprintf("%.1f ms · %.0f fps", frameMs, math.Round(smoothedFPS))
+	}
+	if frameMs > 0 {
+		return fmt.Sprintf("%.1f ms", frameMs)
+	}
+	return "Live"
 }
 
 func (s *ideShell) layoutLicenseStatusPill(gtx layout.Context) layout.Dimensions {
