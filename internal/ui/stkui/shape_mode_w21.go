@@ -1,7 +1,6 @@
 package stkui
 
 import (
-	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -17,30 +16,76 @@ const (
 	shapeHandleNone shapeHandleKind = iota
 	shapeHandleFusStationX
 	shapeHandleFusWidth
-	shapeHandleFusHeight
-	shapeHandleWingSpan
-	shapeHandleWingChord
+	shapeHandleFusHeightTop
+	shapeHandleFusHeightBot
+	shapeHandleFusCapFront
+	shapeHandleFusCapRear
+	shapeHandleFusSplit
+	shapeHandleWingLE
+	shapeHandleWingTE
+	shapeHandleWingTip
+	shapeHandleWingSplit
+	shapeHandleWingCtrlIn
+	shapeHandleWingCtrlOut
 )
+
+func (k shapeHandleKind) isFuselage() bool {
+	return k >= shapeHandleFusStationX && k <= shapeHandleFusSplit
+}
+
+func (k shapeHandleKind) isWing() bool {
+	return k >= shapeHandleWingLE && k <= shapeHandleWingCtrlOut
+}
 
 type shapeHandle3D struct {
 	kind       shapeHandleKind
-	compIdx    int // fuselage or wing index
+	compIdx    int
 	sectionIdx int
 	worldPos   math3d.Vec3
 	axisDir    math3d.Vec3
+	hitRadius  float64
 	col        color.RGBA
+	ctrlID     string
+}
+
+type shapeHandleHover struct {
+	kind       shapeHandleKind
+	compIdx    int
+	sectionIdx int
+	ctrlID     string
 }
 
 type shapeHandleDragState struct {
 	active     bool
+	moved      bool
 	kind       shapeHandleKind
 	compIdx    int
 	sectionIdx int
 	origin     math3d.Vec3
 	axisDir    math3d.Vec3
-	startVal   float64
-	curVal     float64
-	accum      float64
+	startX     float32
+	startY     float32
+
+	// Fuselage drag state
+	origFus     model.FuselageSpec
+	origCapType string
+	origCapLen  float64
+	curCapType  string
+	curCapLen   float64
+	deltaX      float64
+	deltaZ      float64
+	curVal      float64
+	curAux      float64
+
+	// Wing & control-surface drag state
+	origWing  model.WingSpec
+	curWing   model.WingSpec
+	wingValid bool
+	origCtrls []model.ControlSurfaceSpec
+	ctrlID    string
+	curEtaIn  float64
+	curEtaOut float64
+	ctrlValid bool
 }
 
 func (e *viewportEngine) cancelShapeHandleDrag() bool {
@@ -59,136 +104,38 @@ func (e *viewportEngine) cancelShapeHandleDrag() bool {
 	return active
 }
 
-func (e *viewportEngine) collectShapeHandlesLocked() []shapeHandle3D {
+func (e *viewportEngine) collectShapeHandlesLocked(physW, physH int) []shapeHandle3D {
 	if e == nil || e.ctrl == nil {
 		return nil
 	}
-	snap := e.ctrl.ActiveModelSnapshot()
-	if snap == nil {
-		return nil
-	}
-
 	if e.ctrl.ShowLoopEditor || e.ctrl.FuselageHandlesVisible() {
-		fIdx := e.ctrl.SelectedFuselageIndex()
-		if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
-			fIdx = e.ctrl.ActiveFuselageIndex(snap)
-		}
-		if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
-			return nil
-		}
-		fus := snap.Geometry.Fuselages[fIdx]
-		if len(fus.Sections) == 0 {
-			return nil
-		}
-		activeSta := e.ctrl.ActiveStation
-		if activeSta < 0 {
-			activeSta = 0
-		} else if activeSta >= len(fus.Sections) {
-			activeSta = len(fus.Sections) - 1
-		}
-
-		var handles []shapeHandle3D
-		// Centerline station X handles for every station.
-		for i, sec := range fus.Sections {
-			pos := math3d.Vec3{
-				X: fus.OriginCAD.X + sec.StationX,
-				Y: fus.OriginCAD.Y + sec.OffsetY,
-				Z: fus.OriginCAD.Z + sec.CenterZ,
-			}
-			col := color.RGBA{R: 148, G: 163, B: 184, A: 230}
-			if i == activeSta {
-				col = color.RGBA{R: 244, G: 114, B: 182, A: 255}
-			}
-			handles = append(handles, shapeHandle3D{
-				kind:       shapeHandleFusStationX,
-				compIdx:    fIdx,
-				sectionIdx: i,
-				worldPos:   pos,
-				axisDir:    math3d.Vec3{X: 1},
-				col:        col,
-			})
-		}
-		// Active station +Y (Width) and +Z (Height) perimeter handles.
-		sec := fus.Sections[activeSta]
-		cen := math3d.Vec3{
-			X: fus.OriginCAD.X + sec.StationX,
-			Y: fus.OriginCAD.Y + sec.OffsetY,
-			Z: fus.OriginCAD.Z + sec.CenterZ,
-		}
-		handles = append(handles,
-			shapeHandle3D{
-				kind:       shapeHandleFusWidth,
-				compIdx:    fIdx,
-				sectionIdx: activeSta,
-				worldPos:   cen.Add(math3d.Vec3{Y: math.Max(0.02, sec.Width*0.5)}),
-				axisDir:    math3d.Vec3{Y: 1},
-				col:        color.RGBA{R: 52, G: 211, B: 153, A: 255},
-			},
-			shapeHandle3D{
-				kind:       shapeHandleFusHeight,
-				compIdx:    fIdx,
-				sectionIdx: activeSta,
-				worldPos:   cen.Add(math3d.Vec3{Z: math.Max(0.02, sec.Height*0.5)}),
-				axisDir:    math3d.Vec3{Z: 1},
-				col:        color.RGBA{R: 56, G: 189, B: 248, A: 255},
-			},
-		)
-		return handles
+		return e.collectFuselageShapeHandlesLocked(physW, physH)
 	}
-
 	if e.ctrl.WingHandlesVisible() {
-		wIdx := e.ctrl.SelectedWingIndex()
-		if wIdx < 0 || wIdx >= len(snap.Geometry.Wings) {
-			return nil
-		}
-		w := snap.Geometry.Wings[wIdx]
-		var handles []shapeHandle3D
-		for i, sec := range w.Sections {
-			le := math3d.Vec3{
-				X: w.OriginCAD.X + sec.OffsetCAD.X,
-				Y: w.OriginCAD.Y + sec.SpanY + sec.OffsetCAD.Y,
-				Z: w.OriginCAD.Z + sec.OffsetCAD.Z,
-			}
-			te := le.Add(math3d.Vec3{X: math.Max(0.02, sec.Chord)})
-			handles = append(handles,
-				shapeHandle3D{
-					kind:       shapeHandleWingSpan,
-					compIdx:    wIdx,
-					sectionIdx: i,
-					worldPos:   le,
-					axisDir:    math3d.Vec3{Y: 1},
-					col:        color.RGBA{R: 52, G: 211, B: 153, A: 255},
-				},
-				shapeHandle3D{
-					kind:       shapeHandleWingChord,
-					compIdx:    wIdx,
-					sectionIdx: i,
-					worldPos:   te,
-					axisDir:    math3d.Vec3{X: 1},
-					col:        color.RGBA{R: 251, G: 191, B: 36, A: 255},
-				},
-			)
-		}
-		return handles
+		return e.collectWingShapeHandlesLocked()
 	}
-
 	return nil
 }
 
 func (e *viewportEngine) hitTestShapeHandleLocked(px, py float32, physW, physH int) (shapeHandle3D, bool) {
-	handles := e.collectShapeHandlesLocked()
+	handles := e.collectShapeHandlesLocked(physW, physH)
 	if len(handles) == 0 {
 		return shapeHandle3D{}, false
 	}
+	// Preserve priority order for fuselage handles (perimeter > caps > stations > splits).
 	bestIdx := -1
-	bestDist := 18.0
+	bestDist := 1e9
 	for i, h := range handles {
 		sx, sy, ok := e.projectWorldLocked(h.worldPos, physW, physH)
 		if !ok {
 			continue
 		}
+		hitR := h.hitRadius
+		if hitR < 15.0 {
+			hitR = 15.0
+		}
 		d := math.Hypot(float64(px)-sx, float64(py)-sy)
-		if d < bestDist {
+		if d <= hitR && d < bestDist {
 			bestDist = d
 			bestIdx = i
 		}
@@ -199,65 +146,14 @@ func (e *viewportEngine) hitTestShapeHandleLocked(px, py float32, physW, physH i
 	return handles[bestIdx], true
 }
 
-func (e *viewportEngine) beginShapeHandleDragLocked(h shapeHandle3D) bool {
-	if e == nil || e.ctrl == nil || e.ctrl.Store == nil {
-		return false
+func (e *viewportEngine) beginShapeHandleDragLocked(h shapeHandle3D, px, py float32) bool {
+	if h.kind.isFuselage() {
+		return e.beginFuselageShapeDragLocked(h, px, py)
 	}
-	snap := e.ctrl.Store.Snapshot()
-	if snap == nil {
-		return false
+	if h.kind.isWing() {
+		return e.beginWingShapeDragLocked(h, px, py)
 	}
-	var startVal float64
-	switch h.kind {
-	case shapeHandleFusStationX, shapeHandleFusWidth, shapeHandleFusHeight:
-		if h.compIdx < 0 || h.compIdx >= len(snap.Geometry.Fuselages) {
-			return false
-		}
-		fus := snap.Geometry.Fuselages[h.compIdx]
-		if h.sectionIdx < 0 || h.sectionIdx >= len(fus.Sections) {
-			return false
-		}
-		e.ctrl.SetActiveStation(h.sectionIdx)
-		sec := fus.Sections[h.sectionIdx]
-		switch h.kind {
-		case shapeHandleFusStationX:
-			startVal = sec.StationX
-		case shapeHandleFusWidth:
-			startVal = sec.Width
-		case shapeHandleFusHeight:
-			startVal = sec.Height
-		}
-	case shapeHandleWingSpan, shapeHandleWingChord:
-		if h.compIdx < 0 || h.compIdx >= len(snap.Geometry.Wings) {
-			return false
-		}
-		w := snap.Geometry.Wings[h.compIdx]
-		if h.sectionIdx < 0 || h.sectionIdx >= len(w.Sections) {
-			return false
-		}
-		if h.kind == shapeHandleWingSpan {
-			startVal = w.Sections[h.sectionIdx].SpanY
-		} else {
-			startVal = w.Sections[h.sectionIdx].Chord
-		}
-	default:
-		return false
-	}
-	e.shapeDrag = shapeHandleDragState{
-		active:     true,
-		kind:       h.kind,
-		compIdx:    h.compIdx,
-		sectionIdx: h.sectionIdx,
-		origin:     h.originOrWorld(h.worldPos),
-		axisDir:    h.axisDir,
-		startVal:   startVal,
-		curVal:     startVal,
-	}
-	return true
-}
-
-func (h shapeHandle3D) originOrWorld(p math3d.Vec3) math3d.Vec3 {
-	return p
+	return false
 }
 
 func (e *viewportEngine) projectAxisDeltaLocked(origin, dir math3d.Vec3, dx, dy float64, physW, physH int) float64 {
@@ -275,144 +171,97 @@ func (e *viewportEngine) projectAxisDeltaLocked(origin, dir math3d.Vec3, dx, dy 
 	return (dx - dy) * wpp
 }
 
-func (e *viewportEngine) updateShapeHandleDragLocked(dx, dy float64, physW, physH int) {
+func (e *viewportEngine) updateShapeHandleDragLocked(px, py float32, physW, physH int) {
 	if !e.shapeDrag.active || e.ctrl == nil || e.ctrl.Store == nil {
 		return
 	}
-	delta := e.projectAxisDeltaLocked(e.shapeDrag.origin, e.shapeDrag.axisDir, dx, dy, physW, physH)
-	if math.IsNaN(delta) || math.IsInf(delta, 0) {
-		return
+	if e.shapeDrag.kind.isFuselage() {
+		e.updateFuselageShapeDragLocked(px, py, physW, physH)
+	} else if e.shapeDrag.kind.isWing() {
+		e.updateWingShapeDragLocked(px, py, physW, physH)
 	}
-	e.shapeDrag.accum += delta
-	snap := e.ctrl.Store.Snapshot()
-	if snap == nil {
-		return
-	}
-	cp, err := snap.Clone()
-	if err != nil || cp == nil {
-		return
-	}
-	switch e.shapeDrag.kind {
-	case shapeHandleFusStationX:
-		if e.shapeDrag.compIdx < len(cp.Geometry.Fuselages) && e.shapeDrag.sectionIdx < len(cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections) {
-			nextX := e.shapeDrag.startVal + e.shapeDrag.accum
-			e.shapeDrag.curVal = nextX
-			cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections[e.shapeDrag.sectionIdx].StationX = nextX
-			_ = cp.Geometry.Fuselages[e.shapeDrag.compIdx].SortSections(e.shapeDrag.sectionIdx)
-			e.ctrl.SetPreviewModel(cp)
-		}
-	case shapeHandleFusWidth:
-		if e.shapeDrag.compIdx < len(cp.Geometry.Fuselages) && e.shapeDrag.sectionIdx < len(cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections) {
-			nextW := math.Max(uiapp.MinStationDimM, e.shapeDrag.startVal+e.shapeDrag.accum*2.0)
-			e.shapeDrag.curVal = nextW
-			cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections[e.shapeDrag.sectionIdx].Width = nextW
-			e.ctrl.SetPreviewModel(cp)
-		}
-	case shapeHandleFusHeight:
-		if e.shapeDrag.compIdx < len(cp.Geometry.Fuselages) && e.shapeDrag.sectionIdx < len(cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections) {
-			nextH := math.Max(uiapp.MinStationDimM, e.shapeDrag.startVal+e.shapeDrag.accum*2.0)
-			e.shapeDrag.curVal = nextH
-			cp.Geometry.Fuselages[e.shapeDrag.compIdx].Sections[e.shapeDrag.sectionIdx].Height = nextH
-			e.ctrl.SetPreviewModel(cp)
-		}
-	case shapeHandleWingSpan:
-		if e.shapeDrag.compIdx < len(cp.Geometry.Wings) && e.shapeDrag.sectionIdx < len(cp.Geometry.Wings[e.shapeDrag.compIdx].Sections) {
-			nextSpan := math.Max(0.01, e.shapeDrag.startVal+e.shapeDrag.accum)
-			e.shapeDrag.curVal = nextSpan
-			cp.Geometry.Wings[e.shapeDrag.compIdx].Sections[e.shapeDrag.sectionIdx].SpanY = nextSpan
-			e.ctrl.SetPreviewModel(cp)
-		}
-	case shapeHandleWingChord:
-		if e.shapeDrag.compIdx < len(cp.Geometry.Wings) && e.shapeDrag.sectionIdx < len(cp.Geometry.Wings[e.shapeDrag.compIdx].Sections) {
-			nextChord := math.Max(0.01, e.shapeDrag.startVal+e.shapeDrag.accum)
-			e.shapeDrag.curVal = nextChord
-			cp.Geometry.Wings[e.shapeDrag.compIdx].Sections[e.shapeDrag.sectionIdx].Chord = nextChord
-			e.ctrl.SetPreviewModel(cp)
-		}
-	}
-	e.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
 }
 
 func (e *viewportEngine) commitShapeHandleDrag(st shapeHandleDragState) {
-	if !st.active || e == nil || e.ctrl == nil || math.Abs(st.accum) <= 1e-6 {
+	if !st.active || e == nil || e.ctrl == nil {
 		return
 	}
-	switch st.kind {
-	case shapeHandleFusStationX:
-		_, _ = e.ctrl.MoveFuselageStationX(st.compIdx, st.sectionIdx, st.curVal)
-	case shapeHandleFusWidth:
-		if snap := e.ctrl.Store.Snapshot(); snap != nil && st.compIdx < len(snap.Geometry.Fuselages) && st.sectionIdx < len(snap.Geometry.Fuselages[st.compIdx].Sections) {
-			curH := snap.Geometry.Fuselages[st.compIdx].Sections[st.sectionIdx].Height
-			e.ctrl.SetFuselageStationDims(st.compIdx, st.sectionIdx, st.curVal, curH)
-		}
-	case shapeHandleFusHeight:
-		if snap := e.ctrl.Store.Snapshot(); snap != nil && st.compIdx < len(snap.Geometry.Fuselages) && st.sectionIdx < len(snap.Geometry.Fuselages[st.compIdx].Sections) {
-			curW := snap.Geometry.Fuselages[st.compIdx].Sections[st.sectionIdx].Width
-			e.ctrl.SetFuselageStationDims(st.compIdx, st.sectionIdx, curW, st.curVal)
-		}
-	case shapeHandleWingSpan, shapeHandleWingChord:
-		e.commitWingSectionHandleEdit(st)
+	if st.kind.isFuselage() {
+		e.commitFuselageShapeDrag(st)
+	} else if st.kind.isWing() {
+		e.commitWingShapeDrag(st)
 	}
-}
-
-func (e *viewportEngine) commitWingSectionHandleEdit(st shapeHandleDragState) {
-	if e == nil || e.ctrl == nil || e.ctrl.Store == nil {
-		return
-	}
-	cur := e.ctrl.Store.Snapshot()
-	if cur == nil || st.compIdx < 0 || st.compIdx >= len(cur.Geometry.Wings) {
-		return
-	}
-	wOrig := cur.Geometry.Wings[st.compIdx]
-	if st.sectionIdx < 0 || st.sectionIdx >= len(wOrig.Sections) {
-		return
-	}
-	origSecs := append([]model.WingSection(nil), wOrig.Sections...)
-	nextSecs := append([]model.WingSection(nil), wOrig.Sections...)
-	desc := fmt.Sprintf("Shape %s section %d", wOrig.Name, st.sectionIdx+1)
-	if st.kind == shapeHandleWingSpan {
-		nextSecs[st.sectionIdx].SpanY = math.Max(0.01, st.curVal)
-	} else {
-		nextSecs[st.sectionIdx].Chord = math.Max(0.01, st.curVal)
-	}
-	wIdx := st.compIdx
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("shape-wing-%d-%d-%d", wIdx, st.sectionIdx, st.kind),
-		Desc:  desc,
-		Paths: []string{"geometry.wings", "ref"},
-		DoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				m.Geometry.Wings[wIdx].Sections = append([]model.WingSection(nil), nextSecs...)
-				uiapp.RecomputeReferenceGeom(m)
-			}
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			if wIdx < len(m.Geometry.Wings) {
-				m.Geometry.Wings[wIdx].Sections = append([]model.WingSection(nil), origSecs...)
-				uiapp.RecomputeReferenceGeom(m)
-			}
-			return nil
-		},
-	}
-	_ = e.ctrl.CommitEditInteractive(cmd)
 }
 
 func (e *viewportEngine) drawShapeHandlesOverlayLocked(img *image.RGBA, physW, physH int) {
-	if img == nil || physW < 8 || physH < 8 {
+	if img == nil || physW < 8 || physH < 8 || e.ctrl == nil {
 		return
 	}
-	handles := e.collectShapeHandlesLocked()
-	if len(handles) == 0 {
+	if e.ctrl.ShowLoopEditor || e.ctrl.FuselageHandlesVisible() {
+		e.drawFuselageShapeOverlayLocked(img, physW, physH)
 		return
 	}
-	shadow := color.RGBA{R: 12, G: 16, B: 22, A: 220}
-	for _, h := range handles {
-		sx, sy, ok := e.projectWorldLocked(h.worldPos, physW, physH)
-		if !ok {
-			continue
+	if e.ctrl.WingHandlesVisible() {
+		e.drawWingShapeOverlayLocked(img, physW, physH)
+	}
+}
+
+func drawDashedLineRGBA(img *image.RGBA, x0, y0, x1, y1, radius, dashLen, gapLen float64, c color.RGBA) {
+	dx, dy := x1-x0, y1-y0
+	total := math.Hypot(dx, dy)
+	if total < 2.0 {
+		return
+	}
+	ux, uy := dx/total, dy/total
+	step := dashLen + gapLen
+	for d := 0.0; d < total; d += step {
+		dEnd := math.Min(total, d+dashLen)
+		drawGizmoThickLine(img, x0+ux*d, y0+uy*d, x0+ux*dEnd, y0+uy*dEnd, radius, c)
+	}
+}
+
+func drawDiamondRGBA(img *image.RGBA, cx, cy, r float64, c color.RGBA) {
+	if img == nil {
+		return
+	}
+	pad := int(math.Ceil(r)) + 1
+	minX := max(img.Bounds().Min.X, int(math.Floor(cx))-pad)
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(cx))+pad)
+	minY := max(img.Bounds().Min.Y, int(math.Floor(cy))-pad)
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(cy))+pad)
+	for y := minY; y <= maxY; y++ {
+		dy := math.Abs(float64(y) + 0.5 - cy)
+		for x := minX; x <= maxX; x++ {
+			d := math.Abs(float64(x)+0.5-cx) + dy
+			if d <= r+0.75 {
+				alpha := math.Max(0, math.Min(1, r+0.75-d))
+				drawGizmoBlendPixel(img, x, y, c, alpha)
+			}
 		}
-		drawGizmoFilledCircle(img, sx, sy, 6.5, shadow)
-		drawGizmoFilledCircle(img, sx, sy, 4.6, h.col)
+	}
+}
+
+func drawPlusRGBA(img *image.RGBA, cx, cy, arm float64, c color.RGBA) {
+	drawGizmoThickLine(img, cx-arm, cy, cx+arm, cy, 1.0, c)
+	drawGizmoThickLine(img, cx, cy-arm, cx, cy+arm, 1.0, c)
+}
+
+func drawCircleStrokeRGBA(img *image.RGBA, cx, cy, r, halfW float64, c color.RGBA) {
+	if img == nil {
+		return
+	}
+	pad := int(math.Ceil(r+halfW)) + 1
+	minX := max(img.Bounds().Min.X, int(math.Floor(cx))-pad)
+	maxX := min(img.Bounds().Max.X-1, int(math.Ceil(cx))+pad)
+	minY := max(img.Bounds().Min.Y, int(math.Floor(cy))-pad)
+	maxY := min(img.Bounds().Max.Y-1, int(math.Ceil(cy))+pad)
+	for y := minY; y <= maxY; y++ {
+		for x := minX; x <= maxX; x++ {
+			d := math.Abs(math.Hypot(float64(x)+0.5-cx, float64(y)+0.5-cy) - r)
+			if d <= halfW+0.75 {
+				alpha := math.Max(0, math.Min(1, halfW+0.75-d))
+				drawGizmoBlendPixel(img, x, y, c, alpha)
+			}
+		}
 	}
 }

@@ -5,11 +5,15 @@ cseStationLabel: Station 1 / 1
 cseStationXNorm: 500
 cseWidthNorm: 500
 cseHeightNorm: 500
+cseSharpnessNorm: 143
 cseStationXLabel: 0.000 m
 cseWidthLabel: 0.000 m
 cseHeightLabel: 0.000 m
+cseSharpnessLabel: 2.00
 cseBoundsLabel: X [-1.00..2.00 m] | Max 1.00 m
 cseVertexLabel: Vertex 1 / 16
+cseSymY: true
+cseSymZ: false
 csePresetEllipse: true
 csePresetChine: false
 csePresetSuper: false
@@ -40,7 +44,9 @@ wingShapeMode: false
         </vstack>
       </card>
 
-      <divider />
+      <card>
+        <viewport id="cse" width="296" height="220" />
+      </card>
 
       <vstack gap="6">
         <hstack justify="between" align="center">
@@ -60,6 +66,12 @@ wingShapeMode: false
           <text mono>{{cseHeightLabel}}</text>
         </hstack>
         <slider bind="cseHeightNorm" min="0" max="1000" on:change="cse_slider_height" />
+
+        <hstack justify="between" align="center">
+          <text>Sharpness</text>
+          <text mono>{{cseSharpnessLabel}}</text>
+        </hstack>
+        <slider bind="cseSharpnessNorm" min="0" max="1000" on:change="cse_slider_sharpness" />
       </vstack>
 
       <divider />
@@ -85,6 +97,8 @@ wingShapeMode: false
           </hstack>
         </hstack>
         <hstack gap="4">
+          <button ghost active="cseSymY" on:click="cse_toggle_sym_y">SYM Y</button>
+          <button ghost active="cseSymZ" on:click="cse_toggle_sym_z">SYM Z</button>
           <button ghost on:click="cse_vertex_insert">+ Vertex</button>
           <button ghost on:click="cse_vertex_delete">- Vertex</button>
           <button ghost on:click="cse_vertex_mirror">Mirror Y</button>
@@ -94,6 +108,8 @@ wingShapeMode: false
       <divider />
 
       <hstack justify="between" align="center" gap="6">
+        <button ghost on:click="shape_insert_station">+ Sta</button>
+        <button ghost on:click="shape_delete_station">- Sta</button>
         <button primary on:click="cse_extrude_station">Extrude</button>
         <button ghost active="fuselageShapeMode" on:click="shape_toggle_fuselage">3D Shape</button>
         <button ghost on:click="cse_close">Done</button>

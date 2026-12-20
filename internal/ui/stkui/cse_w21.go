@@ -2,6 +2,7 @@ package stkui
 
 import (
 	"fmt"
+	"image"
 	"math"
 	"strconv"
 	"strings"
@@ -16,7 +17,9 @@ import (
 type cseShapeSidecar struct {
 	mu             sync.Mutex
 	selectedVert   int
+	hoverVert      int
 	mirrorY        bool
+	mirrorZ        bool
 	boundsAnchored bool
 	boundsFusIdx   int
 	boundsStaIdx   int
@@ -26,6 +29,23 @@ type cseShapeSidecar struct {
 	stationX       float64
 	stationWidth   float64
 	stationHeight  float64
+
+	canvasImg      *image.RGBA
+	canvasVer      uint64
+	canvasZoom     float64
+	lastViewCX     float64
+	lastViewCY     float64
+	lastViewScale  float64
+	lastPhysW      int
+	lastPhysH      int
+	dragActive     bool
+	dragMoved      bool
+	dragVert       int
+	dragFusIdx     int
+	dragStaIdx     int
+	dragOrigFus    model.FuselageSpec
+	dragUpdatedFus model.FuselageSpec
+	dragHasUpdated bool
 }
 
 var (
@@ -42,10 +62,13 @@ func (s *Shell) cseState() *cseShapeSidecar {
 	st, ok := cseSidecarMap[s]
 	if !ok {
 		st = &cseShapeSidecar{
-			mirrorY: true,
-			minX:    -1.0,
-			maxX:    2.0,
-			maxDim:  1.0,
+			hoverVert:  -1,
+			dragVert:   -1,
+			mirrorY:    true,
+			canvasZoom: 1.0,
+			minX:       -1.0,
+			maxX:       2.0,
+			maxDim:     1.0,
 		}
 		cseSidecarMap[s] = st
 	}
@@ -131,7 +154,7 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		return
 	}
 
-	a["cse_open"] = func(stk.Event) {
+	openCSE := func(stk.Event) {
 		if s.ctrl == nil {
 			return
 		}
@@ -141,6 +164,112 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		s.ctrl.SetLoopEditorOpen(true)
 		s.statusHint = "2D Cross-Section Editor open"
 		s.syncCSEAndShapeState()
+	}
+	a["cse_open"] = openCSE
+	a["ctx_open_cse"] = openCSE
+
+	a["ctx_edit_shape"] = func(stk.Event) {
+		s.closePopups()
+		s.enterShapeModeForSelected()
+	}
+
+	a["cse_toggle_sym_y"] = func(stk.Event) {
+		st := s.cseState()
+		st.mu.Lock()
+		st.mirrorY = !st.mirrorY
+		on := st.mirrorY
+		st.mu.Unlock()
+		if on {
+			s.statusHint = "CSE Y-symmetry enabled"
+		} else {
+			s.statusHint = "CSE Y-symmetry disabled"
+		}
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_toggle_sym_z"] = func(stk.Event) {
+		st := s.cseState()
+		st.mu.Lock()
+		st.mirrorZ = !st.mirrorZ
+		on := st.mirrorZ
+		st.mu.Unlock()
+		if on {
+			s.statusHint = "CSE Z-symmetry enabled"
+		} else {
+			s.statusHint = "CSE Z-symmetry disabled"
+		}
+		s.syncCSEAndShapeState()
+	}
+
+	a["cse_slider_sharpness"] = func(ev stk.Event) {
+		fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 {
+			return
+		}
+		norm, ok := eventFloat(ev.Value)
+		if !ok {
+			return
+		}
+		t := clampF64(norm/1000.0, 0, 1)
+		expVal := 1.0 + t*7.0 // [1.0 .. 8.0]
+		if _, ok := s.ctrl.EditFuselageStationTracked(fIdx, sIdx, "Set CSE super-ellipse sharpness", func(sec *model.FuselageSection) {
+			sec.Shape = "superellipse"
+			sec.ExpTop = expVal
+			sec.ExpBot = expVal
+			w := math.Max(uiapp.MinFuselageStationDimM, sec.Width)
+			h := math.Max(uiapp.MinFuselageStationDimM, sec.Height)
+			ry, rz := w*0.5, h*0.5
+			nPts := len(sec.ContourYZ)
+			if nPts < 12 {
+				nPts = 16
+			}
+			pts := make([][2]float64, nPts)
+			invE := 2.0 / expVal
+			for i := 0; i < nPts; i++ {
+				th := 2.0 * math.Pi * float64(i) / float64(nPts)
+				sinT, cosT := math.Sin(th), math.Cos(th)
+				pts[i] = [2]float64{
+					math.Copysign(math.Pow(math.Abs(sinT), invE), sinT) * ry,
+					math.Copysign(math.Pow(math.Abs(cosT), invE), cosT) * rz,
+				}
+			}
+			sec.ContourYZ = pts
+		}); ok {
+			s.statusHint = fmt.Sprintf("Super-ellipse sharpness = %.2f", expVal)
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["shape_insert_station"] = func(stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || fus == nil || len(fus.Sections) < 2 {
+			return
+		}
+		bayIdx := sIdx
+		if bayIdx >= len(fus.Sections)-1 {
+			bayIdx = len(fus.Sections) - 2
+		}
+		if s.ctrl.InsertFuselageStationAtBayMidpoint(fIdx, bayIdx) {
+			s.statusHint = "Inserted fuselage station"
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["shape_delete_station"] = func(stk.Event) {
+		fIdx, sIdx, fus := s.activeCSEFuselageAndStation()
+		if fIdx < 0 || sIdx < 0 || fus == nil || len(fus.Sections) <= 2 {
+			return
+		}
+		if s.ctrl.DeleteFuselageStation(fIdx, sIdx) {
+			s.statusHint = "Deleted fuselage station"
+			s.syncCSEAndShapeState()
+		}
+	}
+
+	a["shape_select_station"] = func(ev stk.Event) {
+		if fn, ok := a["cse_select_station"]; ok && fn != nil {
+			fn(ev)
+		}
 	}
 
 	a["cse_close"] = func(stk.Event) {
@@ -520,7 +649,13 @@ func (s *Shell) syncCSEAndShapeState() {
 	xNorm := 500
 	wNorm := 500
 	hNorm := 500
+	sharpNorm := 143
+	sharpLabel := "2.00"
 	preset := "ellipse"
+	st.mu.Lock()
+	symY := st.mirrorY
+	symZ := st.mirrorZ
+	st.mu.Unlock()
 
 	if fus != nil && sIdx >= 0 && sIdx < len(fus.Sections) {
 		staCount = len(fus.Sections)
@@ -532,6 +667,12 @@ func (s *Shell) syncCSEAndShapeState() {
 		xNorm = int(math.Round(math.Max(0, math.Min(1, (sec.StationX-minX)/spanX)) * 1000.0))
 		wNorm = int(math.Round(math.Max(0, math.Min(1, (sec.Width-uiapp.MinStationDimM)/spanD)) * 1000.0))
 		hNorm = int(math.Round(math.Max(0, math.Min(1, (sec.Height-uiapp.MinStationDimM)/spanD)) * 1000.0))
+		expVal := sec.ExpTop
+		if expVal <= 0 {
+			expVal = 2.0
+		}
+		sharpNorm = int(math.Round(clampF64((expVal-1.0)/7.0, 0, 1) * 1000.0))
+		sharpLabel = fmt.Sprintf("%.2f", expVal)
 
 		staLabel = fmt.Sprintf("Station %d / %d (%s)", sIdx+1, staCount, fus.Name)
 		xLabel = fmt.Sprintf("%.3f m", sec.StationX)
@@ -581,6 +722,10 @@ func (s *Shell) syncCSEAndShapeState() {
 			dst["cseHeightLabel"] = hLabel
 			dst["cseBoundsLabel"] = boundsLabel
 			dst["cseVertexLabel"] = vertLabel
+			dst["cseSymY"] = symY
+			dst["cseSymZ"] = symZ
+			dst["cseSharpnessNorm"] = sharpNorm
+			dst["cseSharpnessLabel"] = sharpLabel
 			dst["csePresetEllipse"] = preset == "ellipse"
 			dst["csePresetChine"] = preset == "chine"
 			dst["csePresetSuper"] = preset == "superellipse"
@@ -592,17 +737,64 @@ func (s *Shell) syncCSEAndShapeState() {
 	}
 }
 
-// handleCSEAndShapeEscape closes 2D CSE or 3D Shape Mode cleanly while keeping
-// the active fuselage or wing selected, returning true if a mode was closed.
-func (s *Shell) handleCSEAndShapeEscape() bool {
+func (s *Shell) setCSEStatusHint(msg string) {
+	if s == nil {
+		return
+	}
+	s.asyncHintMu.Lock()
+	s.statusHint = msg
+	s.asyncHintMu.Unlock()
+}
+
+// handleCSEDeleteVertex deletes the selected 2D CSE contour vertex when CSE is
+// open without deleting the 3D fuselage, returning true if consumed.
+func (s *Shell) handleCSEDeleteVertex() bool {
+	if s == nil || s.ctrl == nil || !s.ctrl.ShowLoopEditor {
+		return false
+	}
+	fIdx, sIdx, _ := s.activeCSEFuselageAndStation()
+	if fIdx < 0 || sIdx < 0 {
+		return true
+	}
+	st := s.cseState()
+	st.mu.Lock()
+	vIdx := st.selectedVert
+	st.mu.Unlock()
+	if s.ctrl.DeleteFuselageContourVertex(fIdx, sIdx, vIdx) {
+		st.mu.Lock()
+		if st.selectedVert > 0 {
+			st.selectedVert--
+		}
+		st.mu.Unlock()
+		s.setCSEStatusHint("Deleted contour vertex")
+		s.syncCSEAndShapeState()
+	}
+	return true
+}
+
+// handleCSEEscapeStep closes 2D CSE only (keeping selection) and returns true if
+// CSE was open.
+func (s *Shell) handleCSEEscapeStep() bool {
+	if s == nil || s.ctrl == nil || !s.ctrl.ShowLoopEditor {
+		return false
+	}
+	s.cancelCSECanvasDrag()
+	s.ctrl.SetLoopEditorOpen(false)
+	if s.vp != nil {
+		s.vp.cancelShapeHandleDrag()
+	}
+	s.setCSEStatusHint("2D Cross-Section Editor closed")
+	s.syncCSEAndShapeState()
+	return true
+}
+
+// handleShapeModeEscapeStep exits 3D Fuselage or Wing Shape Mode only (keeping
+// selection) and returns true if either shape mode was active.
+func (s *Shell) handleShapeModeEscapeStep() bool {
 	if s == nil || s.ctrl == nil {
 		return false
 	}
 	closed := false
-	if s.ctrl.ShowLoopEditor {
-		s.ctrl.SetLoopEditorOpen(false)
-		closed = true
-	}
 	if s.ctrl.FuselageHandlesVisible() {
 		s.ctrl.SetFuselageShapeMode(false)
 		closed = true
@@ -615,8 +807,46 @@ func (s *Shell) handleCSEAndShapeEscape() bool {
 		if s.vp != nil {
 			s.vp.cancelShapeHandleDrag()
 		}
-		s.statusHint = "Exited Cross-Section / Shape Mode"
+		s.setCSEStatusHint("Exited 3D Shape Mode")
 		s.syncCSEAndShapeState()
 	}
 	return closed
+}
+
+// enterShapeModeForSelected enters 3D Fuselage or Wing Shape Mode for the
+// currently selected fuselage or wing, returning true if entered.
+func (s *Shell) enterShapeModeForSelected() bool {
+	if s == nil || s.ctrl == nil {
+		return false
+	}
+	if s.ctrl.SelectedFuselageIndex() >= 0 {
+		if s.ctrl.ShowLoopEditor {
+			s.ctrl.SetLoopEditorOpen(false)
+		}
+		s.ctrl.SetWingShapeMode(false)
+		s.ctrl.SetFuselageShapeMode(true)
+		s.setCSEStatusHint("3D Fuselage Shape Mode active (Esc to exit)")
+		s.syncCSEAndShapeState()
+		return true
+	}
+	if s.ctrl.SelectedWingIndex() >= 0 {
+		if s.ctrl.ShowLoopEditor {
+			s.ctrl.SetLoopEditorOpen(false)
+		}
+		s.ctrl.SetFuselageShapeMode(false)
+		s.ctrl.SetWingShapeMode(true)
+		s.setCSEStatusHint("3D Wing Shape Mode active (Esc to exit)")
+		s.syncCSEAndShapeState()
+		return true
+	}
+	return false
+}
+
+// handleCSEAndShapeEscape closes 2D CSE or 3D Shape Mode cleanly while keeping
+// the active fuselage or wing selected, returning true if a mode was closed.
+func (s *Shell) handleCSEAndShapeEscape() bool {
+	if s.handleCSEEscapeStep() {
+		return true
+	}
+	return s.handleShapeModeEscapeStep()
 }
