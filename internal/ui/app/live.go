@@ -139,6 +139,7 @@ type LiveBlueprintState struct {
 	TDPArchive   []byte
 	TDPSHA256    string
 	LastExported string
+	PhysGen      uint64
 }
 
 var refModelFactories = func() map[string]func() (*model.AircraftModel, error) {
@@ -190,6 +191,12 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	c.mu.Lock()
 	c.Store = store
 	c.ActiveRefID = refID
+	c.ProjectPath = ""
+	c.ProjectName = m.Meta.Name
+	c.RemoteVaultID = ""
+	c.RemoteVaultRev = 0
+	c.projectEncrypted.Store(false)
+	c.replaceVaultSecretLocked(nil)
 	c.AeroMach = defaultMach
 	c.setRadarRAMName(defaultRAM)
 	c.ActiveLivery = defaultLiveryForRef(refID, m)
@@ -765,11 +772,14 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		c.baseHWCGX = baseCGX
 		c.baseHWCGValid = true
 	}
-	c.LiveHWPack = hwPack
-	c.LiveHWMass = hwMass
-	c.LiveHWDeltas = hwDeltas
-	c.LiveMass = massSt
-	c.storeLiveMassRollup(rollup)
+	previewActive := c.previewModel != nil || c.previewHardware != nil || c.previewBaseScene != nil
+	if !previewActive {
+		c.LiveHWPack = hwPack
+		c.LiveHWMass = hwMass
+		c.LiveHWDeltas = hwDeltas
+		c.LiveMass = massSt
+		c.storeLiveMassRollup(rollup)
+	}
 	c.LiveAero = aeroRes
 	c.LiveProp = propRes
 	c.LiveStruct = structRep
@@ -779,6 +789,7 @@ func (c *Controller) RefreshLivePhysics(ctx context.Context) {
 		c.LatestTelem = initTelem
 		c.TelemHistory = seedTrimTelemetryHistory(&c.LiveFlight, initTelem)
 	}
+	bpRes.PhysGen = startGen
 	c.LiveBlueprint = bpRes
 	c.LiveBuildability = buildabilityRes
 	c.applyObservablesLocked(obsRes)
@@ -953,45 +964,4 @@ func (c *Controller) TriggerFlightManeuver(kind string) {
 	c.LiveFlight.SimRunning = true
 	c.mu.Unlock()
 	c.StepFlightSim(0.6)
-}
-
-// StepFlightSim advances the real 6-DOF aircraft by durationSec using fixed 0.02s RK4 substeps
-// and pushes each resulting frame through the lock-free SPSC TelemetryRing.
-func (c *Controller) StepFlightSim(durationSec float64) {
-	c.mu.Lock()
-	lf := &c.LiveFlight
-	if lf.Coupled == nil || lf.Coupled.Sim == nil {
-		c.mu.Unlock()
-		return
-	}
-	const dt = 0.02
-	steps := int(math.Max(1, math.Round(durationSec/dt)))
-	for i := 0; i < steps; i++ {
-		u := lf.SimControl
-		tRel := lf.SimState.TimeS - lf.ManeuverStartT
-		switch lf.ActiveManeuver {
-		case "Pitch Doublet":
-			u.Controls[model.SlotElevator] += flight.EvalManeuverInput(flight.ManeuverDoublet, tRel, 0.05, 0.6, -0.06)
-		case "4g Pull-Up":
-			if tRel < 3.0 {
-				u.Controls[model.SlotElevator] -= 0.11
-			}
-		case "Roll Input":
-			u.Controls[model.SlotAileron] += flight.EvalManeuverInput(flight.ManeuverStep, tRel, 0.05, 0.8, 0.09)
-		}
-		lf.Coupled.Sim.StepRK4(&lf.SimState, &u, dt)
-		// Guard against numerical divergence during aggressive open-loop inputs
-		if math.IsNaN(lf.SimState.VelBody.X) || math.IsInf(lf.SimState.VelBody.X, 0) || lf.SimState.AltM < 10 {
-			if lf.TrimRes != nil {
-				lf.SimState = lf.TrimRes.State
-				lf.SimControl = lf.TrimRes.Input
-			}
-			lf.SimRunning = false
-			break
-		}
-		tf := stateToTelemetry(lf.SimState, u, lf.Coupled)
-		_ = c.Ring.Push(tf)
-	}
-	c.mu.Unlock()
-	c.DrainTelemetry()
 }

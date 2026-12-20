@@ -382,41 +382,53 @@ func (c *Controller) DeleteSelectedComponent() bool {
 	}
 
 	wIdx := sel - nFus - 1
-	if wIdx < 0 || wIdx >= len(cur.Geometry.Wings) {
+	if wIdx >= 0 && wIdx < len(cur.Geometry.Wings) {
+		removed := cloneWingSpec(cur.Geometry.Wings[wIdx])
+		cmd := &model.FuncCommand{
+			CmdID: fmt.Sprintf("del-wing-%s-%d", removed.ID, wIdx),
+			Desc:  "Delete " + removed.Name,
+			Paths: []string{"geometry.wings", "ref"},
+			DoFn: func(m *model.AircraftModel) error {
+				if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
+					m.Geometry.Wings = append(m.Geometry.Wings[:wIdx], m.Geometry.Wings[wIdx+1:]...)
+				}
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+			UndoFn: func(m *model.AircraftModel) error {
+				restored := cloneWingSpec(removed)
+				idx := wIdx
+				if idx < 0 {
+					idx = 0
+				}
+				if idx > len(m.Geometry.Wings) {
+					idx = len(m.Geometry.Wings)
+				}
+				m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
+				copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
+				m.Geometry.Wings[idx] = restored
+				RecomputeReferenceGeom(m)
+				return nil
+			},
+		}
+		if err := c.CommitEditInteractive(cmd); err == nil {
+			c.SetActiveGizmoAxis(-1)
+			c.SetSelection(0, "", true)
+			c.LogConsole("CAD", "Deleted %s", removed.Name)
+			return true
+		}
 		return false
 	}
-	removed := cloneWingSpec(cur.Geometry.Wings[wIdx])
-	cmd := &model.FuncCommand{
-		CmdID: fmt.Sprintf("del-wing-%s-%d", removed.ID, wIdx),
-		Desc:  "Delete " + removed.Name,
-		Paths: []string{"geometry.wings", "ref"},
-		DoFn: func(m *model.AircraftModel) error {
-			if wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
-				m.Geometry.Wings = append(m.Geometry.Wings[:wIdx], m.Geometry.Wings[wIdx+1:]...)
-			}
-			RecomputeReferenceGeom(m)
-			return nil
-		},
-		UndoFn: func(m *model.AircraftModel) error {
-			restored := cloneWingSpec(removed)
-			idx := wIdx
-			if idx < 0 {
-				idx = 0
-			}
-			if idx > len(m.Geometry.Wings) {
-				idx = len(m.Geometry.Wings)
-			}
-			m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
-			copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
-			m.Geometry.Wings[idx] = restored
-			RecomputeReferenceGeom(m)
-			return nil
-		},
+
+	nIdx := sel - nFus - len(cur.Geometry.Wings) - 1
+	if nIdx < 0 || nIdx >= len(cur.Geometry.Nacelles) {
+		return false
 	}
-	if err := c.CommitEditInteractive(cmd); err == nil {
+	nacName := cur.Geometry.Nacelles[nIdx].Name
+	if c.DeleteNacelle(nIdx) {
 		c.SetActiveGizmoAxis(-1)
 		c.SetSelection(0, "", true)
-		c.LogConsole("CAD", "Deleted %s", removed.Name)
+		c.LogConsole("CAD", "Deleted %s", nacName)
 		return true
 	}
 	return false
@@ -429,6 +441,7 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 	}
 	nFus := len(cur.Geometry.Fuselages)
 	nWing := len(cur.Geometry.Wings)
+	nNac := len(cur.Geometry.Nacelles)
 
 	type indexedFus struct {
 		idx  int
@@ -438,18 +451,26 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 		idx  int
 		spec model.WingSpec
 	}
+	type indexedNac struct {
+		idx  int
+		spec model.NacelleSpec
+	}
 	var fusIndices []int
 	var wingIndices []int
+	var nacIndices []int
 	for _, cid := range compIDs {
 		sel := int(cid)
 		if sel >= 1 && sel <= nFus {
 			fusIndices = append(fusIndices, sel-1)
 		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
 			wingIndices = append(wingIndices, wIdx)
+		} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < nNac {
+			nacIndices = append(nacIndices, nIdx)
 		}
 	}
 	slices.Sort(fusIndices)
 	slices.Sort(wingIndices)
+	slices.Sort(nacIndices)
 
 	removedFuses := make([]indexedFus, 0, len(fusIndices))
 	for _, fIdx := range fusIndices {
@@ -459,13 +480,17 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 	for _, wIdx := range wingIndices {
 		removedWings = append(removedWings, indexedWing{idx: wIdx, spec: cloneWingSpec(cur.Geometry.Wings[wIdx])})
 	}
+	removedNacelles := make([]indexedNac, 0, len(nacIndices))
+	for _, nIdx := range nacIndices {
+		removedNacelles = append(removedNacelles, indexedNac{idx: nIdx, spec: cur.Geometry.Nacelles[nIdx]})
+	}
 
 	var cmd model.Command
-	if len(removedFuses) > 0 || len(removedWings) > 0 {
+	if len(removedFuses) > 0 || len(removedWings) > 0 || len(removedNacelles) > 0 {
 		cmd = &model.FuncCommand{
-			CmdID: fmt.Sprintf("del-multi-%d-%d", len(removedFuses), len(removedWings)),
-			Desc:  fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(hwIDs)),
-			Paths: []string{"geometry.fuselages", "geometry.wings", "ref"},
+			CmdID: fmt.Sprintf("del-multi-%d-%d-%d", len(removedFuses), len(removedWings), len(removedNacelles)),
+			Desc:  fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(removedNacelles)+len(hwIDs)),
+			Paths: []string{"geometry.fuselages", "geometry.wings", "geometry.nacelles", "ref"},
 			DoFn: func(m *model.AircraftModel) error {
 				// Delete in reverse index order so earlier indices stay valid.
 				for i := len(removedFuses) - 1; i >= 0; i-- {
@@ -478,6 +503,12 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 					idx := removedWings[i].idx
 					if idx >= 0 && idx < len(m.Geometry.Wings) {
 						m.Geometry.Wings = append(m.Geometry.Wings[:idx], m.Geometry.Wings[idx+1:]...)
+					}
+				}
+				for i := len(removedNacelles) - 1; i >= 0; i-- {
+					idx := removedNacelles[i].idx
+					if idx >= 0 && idx < len(m.Geometry.Nacelles) {
+						m.Geometry.Nacelles = append(m.Geometry.Nacelles[:idx], m.Geometry.Nacelles[idx+1:]...)
 					}
 				}
 				RecomputeReferenceGeom(m)
@@ -508,6 +539,18 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 					m.Geometry.Wings = append(m.Geometry.Wings, model.WingSpec{})
 					copy(m.Geometry.Wings[idx+1:], m.Geometry.Wings[idx:])
 					m.Geometry.Wings[idx] = cloneWingSpec(rw.spec)
+				}
+				for _, rn := range removedNacelles {
+					idx := rn.idx
+					if idx < 0 {
+						idx = 0
+					}
+					if idx > len(m.Geometry.Nacelles) {
+						idx = len(m.Geometry.Nacelles)
+					}
+					m.Geometry.Nacelles = append(m.Geometry.Nacelles, model.NacelleSpec{})
+					copy(m.Geometry.Nacelles[idx+1:], m.Geometry.Nacelles[idx:])
+					m.Geometry.Nacelles[idx] = rn.spec
 				}
 				RecomputeReferenceGeom(m)
 				return nil
@@ -542,13 +585,13 @@ func (c *Controller) deleteMultiSelection(compIDs []uint32, hwIDs []string) bool
 	if cmd == nil && hwMut == nil {
 		return false
 	}
-	desc := fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(hwIDs))
+	desc := fmt.Sprintf("Delete %d parts", len(removedFuses)+len(removedWings)+len(removedNacelles)+len(hwIDs))
 	if err := c.CommitCombinedEditInteractive(cmd, desc, hwMut); err != nil {
 		return false
 	}
 	c.SetActiveGizmoAxis(-1)
 	c.SetSelection(0, "", true)
-	c.LogConsole("CAD", "Deleted %d parts", len(removedFuses)+len(removedWings)+len(hwIDs))
+	c.LogConsole("CAD", "Deleted %d parts", len(removedFuses)+len(removedWings)+len(removedNacelles)+len(hwIDs))
 	return true
 }
 

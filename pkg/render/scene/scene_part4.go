@@ -83,6 +83,7 @@ const (
 type wingControlSurfaceSpec struct {
 	id         string
 	selected   bool
+	side       int8 // 0 = both sides, -1 = port/left (sign < 0), +1 = starboard/right (sign > 0)
 	kind       controlSurfaceKind
 	sStart     float64
 	sEnd       float64
@@ -277,11 +278,32 @@ func wingControlSurfaceSpecsFromModel(w model.WingSpec, controls []model.Control
 			uHinge = math.Max(0.35, math.Min(0.93, uHinge))
 		}
 
-		// Deduplicate overlapping identical span/edge entries (e.g. V-tail ruddervator
-		// pitch+yaw dual-slot entries or L/R elevon pair sharing the same wing span).
+		var side int8
+		if w.Symmetric {
+			switch c.Slot {
+			case model.SlotLeftElevon:
+				side = -1
+			case model.SlotRightElevon:
+				side = 1
+			default:
+				if !c.Symmetric {
+					lowerID := strings.ToLower(strings.TrimSpace(c.ID))
+					switch {
+					case strings.HasSuffix(lowerID, "-l") || strings.HasSuffix(lowerID, "_l") || strings.Contains(lowerID, "left"):
+						side = -1
+					case strings.HasSuffix(lowerID, "-r") || strings.HasSuffix(lowerID, "_r") || strings.Contains(lowerID, "right"):
+						side = 1
+					}
+				}
+			}
+		}
+
+		// Deduplicate overlapping identical span/edge entries on the same wing side
+		// (e.g. V-tail ruddervator pitch+yaw dual-slot entries), while keeping
+		// side-tagged L/R elevons distinct so each side renders and highlights cleanly.
 		dup := false
 		for i := range specs {
-			if specs[i].isLE == isLE && math.Abs(specs[i].sStart-s0) < 0.015 && math.Abs(specs[i].sEnd-s1) < 0.015 {
+			if specs[i].side == side && specs[i].isLE == isLE && math.Abs(specs[i].sStart-s0) < 0.015 && math.Abs(specs[i].sEnd-s1) < 0.015 {
 				if (specs[i].kind == ctrlElevator && kind == ctrlRudder) || (specs[i].kind == ctrlRudder && kind == ctrlElevator) {
 					specs[i].kind = ctrlRuddervator
 				}
@@ -302,6 +324,7 @@ func wingControlSurfaceSpecsFromModel(w model.WingSpec, controls []model.Control
 		}
 		specs = append(specs, wingControlSurfaceSpec{
 			id:         c.ID,
+			side:       side,
 			kind:       kind,
 			sStart:     s0,
 			sEnd:       s1,

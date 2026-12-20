@@ -162,26 +162,50 @@ func (c *Controller) RenameActiveProject(ctx context.Context, newName string) (s
 	if prevSnap != nil {
 		prevACName = prevSnap.Meta.Name
 	}
+	c.mu.RLock()
+	prevProjectName := c.ProjectName
+	c.mu.RUnlock()
+	didModelCommit := false
+	var renameDesc string
 	if prevACName != trimmed {
+		renameDesc = fmt.Sprintf("Rename project to %s", trimmed)
 		cmd := &model.FuncCommand{
 			CmdID: "project.rename",
-			Desc:  fmt.Sprintf("Rename project to %s", trimmed),
+			Desc:  renameDesc,
 			Paths: []string{"meta.name"},
 			DoFn: func(m *model.AircraftModel) error {
 				m.Meta.Name = trimmed
+				c.mu.Lock()
+				c.ProjectName = trimmed
+				c.mu.Unlock()
 				return nil
 			},
 			UndoFn: func(m *model.AircraftModel) error {
 				m.Meta.Name = prevACName
+				c.mu.Lock()
+				c.ProjectName = prevProjectName
+				c.mu.Unlock()
 				return nil
 			},
 		}
 		if _, _, err := c.Store.Commit(cmd); err != nil {
 			return "", err
 		}
+		didModelCommit = true
 	}
 
 	c.mu.Lock()
+	if didModelCommit {
+		beforeRev, afterRev := c.advanceRevLocked()
+		c.undoStack = append(c.undoStack, editRecord{
+			kind:      editKindModel,
+			desc:      renameDesc,
+			beforeRev: beforeRev,
+			afterRev:  afterRev,
+		})
+		c.trimUndoStackLocked()
+		c.clearRedoStackLocked()
+	}
 	oldPath := strings.TrimSpace(c.ProjectPath)
 	enc := c.projectEncrypted.Load()
 	sb := c.vaultSecret

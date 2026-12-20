@@ -193,7 +193,7 @@ func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error
 		return c.ExportTDPToPath(outPath)
 	}
 
-	m := c.Store.Snapshot()
+	m := c.EffectiveModelSnapshot()
 	if m == nil {
 		return "", fmt.Errorf("no active aircraft model")
 	}
@@ -205,9 +205,8 @@ func (c *Controller) ExportFormatToPath(formatID, outPath string) (string, error
 
 	switch id {
 	case "pdf":
-		c.mu.RLock()
-		sheets := append([]*vector.SheetDocument(nil), c.LiveBlueprint.Sheets...)
-		c.mu.RUnlock()
+		bp := c.ensureFreshBlueprintForExport()
+		sheets := append([]*vector.SheetDocument(nil), bp.Sheets...)
 		if len(sheets) == 0 {
 			return "", fmt.Errorf("no blueprint sheet generated yet")
 		}

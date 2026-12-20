@@ -745,19 +745,21 @@ func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
 // updateFastHardwareCoupling recomputes lightweight packaging audit, built-up mass/CG,
 // and coupled hardware deltas without running synchronous UI-thread VLM/RCS or RebuildScene.
 func (c *Controller) updateFastHardwareCoupling(cur *model.AircraftModel) {
-	c.updateFastHardwareCouplingWith(cur, nil, true)
+	c.updateFastHardwareCouplingWith(cur, nil, true, true)
 }
 
 // updateFastMassDeltas recomputes built-up mass/CG and coupled T/W deltas synchronously
-// during live drag previews without mutating LiveHWPack (preserving the HardwareParts cache).
+// during live drag previews without mutating LiveHWPack or bumping physicsGen
+// (so transient previews/cancels never discard in-flight RefreshLivePhysics).
 func (c *Controller) updateFastMassDeltas(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout) {
-	c.updateFastHardwareCouplingWith(cur, hwOverride, false)
+	c.updateFastHardwareCouplingWith(cur, hwOverride, false, false)
 }
 
-func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout, includePackaging bool) {
+func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout, includePackaging bool, bumpPhysicsGen bool) {
 	if c == nil || cur == nil {
 		return
 	}
+	suppressed := c.SuppressedFeaturesSnapshot()
 	c.mu.RLock()
 	var hwSnap *hardware.HardwareLayout
 	if hwOverride != nil {
@@ -777,12 +779,18 @@ func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hw
 		mach = 0.65
 	}
 
+	effM, effHW := FilterSuppressedAircraft(cur, hwSnap, suppressed)
+
 	var packRep hardware.PackagingReport
 	if includePackaging {
-		packRep = hardware.AuditPackaging(cur, hwSnap)
+		packRep = hardware.AuditPackaging(effM, effHW)
 	}
-	massRep := hardware.ComputeBuiltUpMass(cur, hwSnap, matID)
-	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
+	massRep := hardware.ComputeBuiltUpMass(effM, effHW, matID)
+	deltas := hardware.ComputeCoupledDeltas(effM, effHW, mach)
+	rollup, _ := c.buildLiveMassRollup(effM, effHW, matID)
+	if len(effM.MassItems) == 0 && rollup.HasMass {
+		syncBuiltUpReportWithRollup(&massRep, rollup)
+	}
 
 	c.mu.Lock()
 	if includePackaging {
@@ -790,7 +798,11 @@ func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hw
 	}
 	c.LiveHWMass = massRep
 	c.LiveHWDeltas = deltas
-	c.physicsGen.Add(1)
+	c.LiveMass = rollup.Inertia
+	c.storeLiveMassRollup(rollup)
+	if bumpPhysicsGen {
+		c.physicsGen.Add(1)
+	}
 	c.mu.Unlock()
 }
 

@@ -738,14 +738,13 @@ func TestStage2CrossBlobCadInteropZeroLeakAndEquationsUndo(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CommitEditInteractive(prior): %v", err)
 	}
-	depthBefore := ctrl.UndoDepth()
-
 	if err := ctrl.SetWave5EquationVariable("target_sref", 24.5); err != nil {
 		t.Fatalf("SetWave5EquationVariable: %v", err)
 	}
 	if err := ctrl.BindWave5Equation("target_sref", "ref.s_ref"); err != nil {
 		t.Fatalf("BindWave5Equation: %v", err)
 	}
+	depthBefore := ctrl.UndoDepth()
 	if _, err := ctrl.ApplyParametricEquations(nil); err != nil {
 		t.Fatalf("ApplyParametricEquations: %v", err)
 	}
@@ -758,8 +757,11 @@ func TestStage2CrossBlobCadInteropZeroLeakAndEquationsUndo(t *testing.T) {
 	if got := ctrl.Store.Snapshot().Meta.Name; got != "Pre-Equation Name" {
 		t.Fatalf("expected prior edit preserved after undoing equations, got %q", got)
 	}
-	if err := ctrl.UndoAny(); err != nil {
-		t.Fatalf("UndoAny(prior rename): %v", err)
+	// Undo BindWave5Equation + SetWave5EquationVariable + prior rename.
+	for _, step := range []string{"BindWave5Equation", "SetWave5EquationVariable", "prior rename"} {
+		if err := ctrl.UndoAny(); err != nil {
+			t.Fatalf("UndoAny(%s): %v", step, err)
+		}
 	}
 	if got := ctrl.Store.Snapshot().Meta.Name; got != origName {
 		t.Fatalf("expected origName %q restored after second undo, got %q", origName, got)
