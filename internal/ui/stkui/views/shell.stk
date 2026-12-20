@@ -25,6 +25,8 @@ aircraftName: Cessna 172
 fpsLabel: 240 FPS
 gpuLabel: Vulkan 4x MSAA
 unitsLabel: SI
+camProjLabel: PERSP
+camViewLabel: ISO
 statusHint: Ready
 ---
 
@@ -84,6 +86,9 @@ statusHint: Ready
           <text>{{statusHint}}</text>
         </hstack>
         <hstack gap="8" align="center">
+          <button ghost on:click="cam_toggle_proj">{{camProjLabel}}</button>
+          <badge>{{camViewLabel}}</badge>
+          <button ghost on:click="ctx_reset_cam">Reset</button>
           <button ghost on:click="cycle_units">{{unitsLabel}}</button>
           <button ghost on:click="open_project_hub">Hub</button>
         </hstack>
