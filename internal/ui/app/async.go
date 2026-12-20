@@ -81,15 +81,29 @@ func (c *Controller) ActiveWorkspace() WorkspaceKind {
 func (c *Controller) SetWorkspace(ws WorkspaceKind) {
 	switch ws {
 	case WorkspaceModel:
+		c.mu.Lock()
 		c.Mode = ModeCAD
+		c.mu.Unlock()
 	case WorkspaceAnalyze:
-		c.SetAnalyzeSubTab(c.AnalyzeSubTab)
+		c.mu.RLock()
+		tab := c.AnalyzeSubTab
+		c.mu.RUnlock()
+		c.SetAnalyzeSubTab(tab)
+		return
 	case WorkspaceFly:
+		c.mu.Lock()
 		c.Mode = ModeFlightFBW
+		c.mu.Unlock()
 	case WorkspaceOptimize:
+		c.mu.Lock()
 		c.Mode = ModeEvolution
+		c.mu.Unlock()
 	case WorkspaceExport:
-		c.SetExportSubTab(c.ExportSubTab)
+		c.mu.RLock()
+		tab := c.ExportSubTab
+		c.mu.RUnlock()
+		c.SetExportSubTab(tab)
+		return
 	}
 	c.MarkDirty(DirtyLayout)
 }
@@ -99,6 +113,7 @@ func (c *Controller) SetAnalyzeSubTab(tab int) {
 	if tab < 0 || tab > 3 {
 		tab = 0
 	}
+	c.mu.Lock()
 	c.AnalyzeSubTab = tab
 	switch tab {
 	case 0:
@@ -108,6 +123,7 @@ func (c *Controller) SetAnalyzeSubTab(tab int) {
 	case 3:
 		c.Mode = ModeStealthRadar
 	}
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 }
 
@@ -116,6 +132,7 @@ func (c *Controller) SetExportSubTab(tab int) {
 	if tab < 0 || tab > 3 {
 		tab = 0
 	}
+	c.mu.Lock()
 	c.ExportSubTab = tab
 	switch tab {
 	case 0, 1, 2:
@@ -123,6 +140,7 @@ func (c *Controller) SetExportSubTab(tab int) {
 	case 3:
 		c.Mode = ModeAIMCP
 	}
+	c.mu.Unlock()
 	c.MarkDirty(DirtyLayout)
 }
 
