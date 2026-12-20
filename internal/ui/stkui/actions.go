@@ -526,6 +526,43 @@ func (s *Shell) buildActions() stk.Actions {
 				}
 			}
 		},
+		"ctx_edit_shape": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl == nil {
+				return
+			}
+			if s.ctrl.ShowLoopEditor {
+				s.ctrl.SetLoopEditorOpen(false)
+			}
+			if s.ctrl.SelectedWingIndex() >= 0 {
+				active := s.ctrl.ToggleWingShapeMode()
+				if active {
+					s.statusHint = "3D Wing Shape Mode active (Esc to exit)"
+				} else {
+					s.statusHint = "3D Wing Shape Mode off"
+				}
+				s.syncCSEAndShapeState()
+				return
+			}
+			if s.ctrl.SelectedFuselageIndex() >= 0 {
+				active := s.ctrl.ToggleFuselageShapeMode()
+				if active {
+					s.statusHint = "3D Fuselage Shape Mode active (Esc to exit)"
+				} else {
+					s.statusHint = "3D Fuselage Shape Mode off"
+				}
+				s.syncCSEAndShapeState()
+				return
+			}
+			if s.ctrl.Store != nil {
+				if snap := s.ctrl.Store.Snapshot(); snap != nil && len(snap.Geometry.Fuselages) > 0 {
+					s.ctrl.SetMultiSelection([]uint32{1}, nil, false, true)
+					s.ctrl.SetFuselageShapeMode(true)
+					s.statusHint = "3D Fuselage Shape Mode active (Esc to exit)"
+					s.syncCSEAndShapeState()
+				}
+			}
+		},
 		"ctx_tool_move": func(stk.Event) {
 			s.closePopups()
 			s.activeTool = "move"
@@ -752,207 +789,5 @@ func formatClassification(raw string) string {
 			return strings.ToUpper(s[:1]) + s[1:]
 		}
 		return "Aircraft"
-	}
-}
-
-func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
-	if s == nil {
-		return
-	}
-	name := strings.ToLower(strings.TrimSpace(ev.Name))
-	if name == "shift" || name == "lshift" || name == "rshift" || name == "shift_l" || name == "shift_r" {
-		s.vp.setShiftHeld(ev.Pressed)
-	} else {
-		s.vp.setShiftHeld(ev.Modifiers.Contain(stk.ModShift))
-	}
-	if !ev.Pressed {
-		return
-	}
-	if s.ctrl != nil && s.ctrl.IsLockModalOpen() && name != "escape" {
-		return
-	}
-	ctrlMod := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
-
-	switch name {
-	case "escape":
-		if s.vp != nil && s.vp.CancelGizmoDrag() {
-			s.statusHint = "Transform cancelled"
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-			return
-		}
-		if s.handleCSEAndShapeEscape() {
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-			return
-		}
-		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() {
-			s.showCtxMenu = false
-			s.activeTopMenu = ""
-			s.showCmdPalette = false
-			s.showHardwareModal = false
-			s.showQuitModal = false
-			s.showSaveAsModal = false
-			s.pendingQuitAfterSave = false
-			s.closeDialogModals()
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		} else if s.ctrl != nil && s.ctrl.SelectionCount() > 0 {
-			s.ctrl.SetMultiSelection(nil, nil, false, true)
-			s.statusHint = "Selection cleared"
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "k":
-		if ctrlMod {
-			s.OpenCmdPalette()
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "o":
-		if ctrlMod {
-			s.triggerFileOpen()
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-			return
-		}
-	case "s":
-		if ctrlMod {
-			if ev.Modifiers.Contain(stk.ModShift) {
-				s.triggerFileSaveAs()
-			} else {
-				s.saveProject(false)
-			}
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-			return
-		}
-	case "z":
-		if ctrlMod && s.ctrl != nil {
-			if ev.Modifiers.Contain(stk.ModShift) {
-				if err := s.ctrl.RedoAny(); err == nil {
-					s.statusHint = "Redo"
-				} else {
-					s.statusHint = "Nothing to redo"
-				}
-			} else {
-				if err := s.ctrl.UndoAny(); err == nil {
-					s.statusHint = "Undo"
-				} else {
-					s.statusHint = "Nothing to undo"
-				}
-			}
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	case "y":
-		if ctrlMod && s.ctrl != nil {
-			if err := s.ctrl.RedoAny(); err == nil {
-				s.statusHint = "Redo"
-			} else {
-				s.statusHint = "Nothing to redo"
-			}
-			s.syncState()
-			if a != nil {
-				a.Invalidate()
-			}
-		}
-		return
-	}
-
-	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held, a modal is open, or a text input is focused.
-	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal || s.hasDialogModalOpen() || s.isInspectorOrTreeTextFocused() {
-		return
-	}
-
-	switch name {
-	case "f":
-		s.fitCamera()
-	case "q":
-		if s.ctrl != nil {
-			if s.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD {
-				s.viewLayoutIdx = 0
-				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeSingle)
-			} else {
-				s.viewLayoutIdx = 1
-				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
-			}
-		}
-	case "x":
-		if s.ctrl != nil {
-			s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "w":
-		if s.ctrl != nil {
-			s.shadingIdx = 2
-			s.ctrl.ViewportShading = gpuvk.ShadingWireframe
-			s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "g":
-		s.activeTool = "move"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("move")
-		}
-	case "r":
-		s.activeTool = "rotate"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("rotate")
-		}
-	case "s":
-		s.activeTool = "scale"
-		if s.ctrl != nil {
-			s.ctrl.SetGizmoTool("scale")
-		}
-	case "1":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetFront)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "2":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetRight)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "3":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetTop)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "7":
-		if s.ctrl != nil {
-			s.ctrl.Camera.Snap(camera.PresetIso)
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		}
-	case "delete", "deleteforward", "backspace":
-		if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
-			s.statusHint = "Deleted selected component"
-		}
-	default:
-		return
-	}
-	s.syncState()
-	if a != nil {
-		a.Invalidate()
 	}
 }
