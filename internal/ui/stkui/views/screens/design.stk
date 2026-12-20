@@ -1,0 +1,70 @@
+--- data
+viewLayoutIdx: 0
+showCGNP: true
+showGizmo: true
+toolSelectActive: true
+toolMoveActive: false
+toolRotateActive: false
+toolScaleActive: false
+toolMeasureActive: false
+toolSectionActive: false
+shadingIdx: 0
+xrayActive: false
+consoleActive: false
+---
+
+--- ui
+<zstack>
+  <overlay anchor="top-left" inset-x="12" inset-y="54">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <segmented bind="viewLayoutIdx" on:change="set_view_layout" items="Single 3D, Quad" />
+        <divider vertical height="18" />
+        <button ghost on:click="toggle_cgnp">CG/NP</button>
+        <button ghost on:click="toggle_gizmo">Gizmo</button>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="center-left" inset-x="12" inset-y="108">
+    <glass class="railPill">
+      <vstack gap="4" align="center">
+        <iconbtn icon="cursor" size="18" active="toolSelectActive" on:click="tool_select" />
+        <iconbtn icon="move" size="18" active="toolMoveActive" on:click="tool_move" />
+        <iconbtn icon="rotate" size="18" active="toolRotateActive" on:click="tool_rotate" />
+        <iconbtn icon="scale" size="18" active="toolScaleActive" on:click="tool_scale" />
+        <divider width="22" />
+        <iconbtn icon="measure" size="18" active="toolMeasureActive" on:click="tool_measure" />
+        <iconbtn icon="cube" size="18" active="toolSectionActive" on:click="tool_section" />
+        <iconbtn icon="layers" size="18" on:click="toggle_explorer" />
+        <iconbtn icon="grid" size="18" on:click="fit_camera" />
+      </vstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="top-right" inset-x="332" inset-y="58">
+    <slot name="viewcube" />
+  </overlay>
+
+  <overlay anchor="bottom-left" inset-x="12" inset-y="44">
+    <glass class="topPill">
+      <hstack gap="4" align="center">
+        <button primary on:click="add_part">+ Part</button>
+        <button ghost on:click="open_hardware_modal">+ Hardware</button>
+        <button ghost on:click="align_parts">Align</button>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="bottom-center" inset-y="44">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <segmented bind="shadingIdx" on:change="set_shading_mode" items="EDGES, SHADED, WIRE" />
+        <divider vertical height="18" />
+        <button ghost on:click="toggle_xray">X-Ray</button>
+        <button ghost on:click="toggle_console">Console</button>
+      </hstack>
+    </glass>
+  </overlay>
+</zstack>
+---

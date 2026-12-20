@@ -22,3 +22,4 @@ result-*
 # Runtime / scratch
 *.log
 /tmp/
+.syubil-cache/

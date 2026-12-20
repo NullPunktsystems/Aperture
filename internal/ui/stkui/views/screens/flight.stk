@@ -1,0 +1,36 @@
+--- data
+flightRunning: false
+fbwModeIdx: 0
+flightSpeedKts: 340 kts
+flightAltFt: 15000 ft
+flightMach: M 0.62
+flightGLoad: 1.0 G
+flightThrottlePct: 72
+---
+
+--- ui
+<zstack>
+  <overlay anchor="top-left" inset-x="12" inset-y="54">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <iconbtn icon="play" size="16" active="flightRunning" on:click="flight_toggle_play" />
+        <segmented bind="fbwModeIdx" on:change="set_fbw_mode" items="Normal FBW, Direct, Autotrim" />
+        <divider vertical height="18" />
+        <button ghost on:click="flight_reset">Reset 6-DOF</button>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="bottom-center" inset-y="44">
+    <glass class="topPill">
+      <hstack gap="12" align="center">
+        <badge accent>{{flightSpeedKts}}</badge>
+        <text mono>{{flightAltFt}}</text>
+        <text mono>{{flightMach}}</text>
+        <text mono>{{flightGLoad}}</text>
+        <text>Throttle `{{flightThrottlePct}}%`</text>
+      </hstack>
+    </glass>
+  </overlay>
+</zstack>
+---

@@ -147,10 +147,11 @@ type ViewportPanel struct {
 	floatingShell    bool
 	leftInsetPx      int
 	rightInsetPx     int
-	lastAspect       float64
-	lastW       int
-	lastH       int
-	lastFlyTime time.Time
+	lastAspect     float64
+	lastW          int
+	lastH          int
+	lastFlyTime    time.Time
+	lastScrollTime time.Time
 
 	focusTag               int
 	hoverPickPos           f32.Point

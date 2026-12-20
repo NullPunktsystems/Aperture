@@ -1,0 +1,61 @@
+--- data
+hubVersion: Aperture STK v2
+hubSummary: Select a reference aircraft or resume your active workspace.
+---
+
+--- ui
+<zstack>
+  <overlay anchor="center" inset="24">
+    <glass class="modalCard" width="640">
+      <vstack gap="12">
+        <hstack justify="between" align="center">
+          <vstack gap="2">
+            <h1 bold>Aperture Project Hub</h1>
+            <text>{{hubSummary}}</text>
+          </vstack>
+          <badge accent>{{hubVersion}}</badge>
+        </hstack>
+        <divider />
+        <h3 bold>Reference Airframes</h3>
+        <hstack gap="8">
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>F-16C Viper</h3>
+              <text>Supersonic multi-role fighter baseline</text>
+              <button primary on:click="hub_load_f16">Open F-16C</button>
+            </vstack>
+          </glass>
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>5th-Gen Fighter</h3>
+              <text>Low-observable twin-tail stealth airframe</text>
+              <button ghost on:click="hub_load_5thgen">Open 5th-Gen</button>
+            </vstack>
+          </glass>
+        </hstack>
+        <hstack gap="8">
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>Blended Wing Body</h3>
+              <text>High-L/D transonic tailless transport</text>
+              <button ghost on:click="hub_load_bwb">Open BWB</button>
+            </vstack>
+          </glass>
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>2m Autonomous UAV</h3>
+              <text>Electric endurance fixed-wing drone</text>
+              <button ghost on:click="hub_load_uav">Open UAV</button>
+            </vstack>
+          </glass>
+        </hstack>
+        <divider />
+        <hstack justify="between" align="center">
+          <text>Active: **{{aircraftName}}**</text>
+          <button primary on:click="hub_resume">Resume Workspace</button>
+        </hstack>
+      </vstack>
+    </glass>
+  </overlay>
+</zstack>
+---

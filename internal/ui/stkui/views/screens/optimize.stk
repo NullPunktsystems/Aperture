@@ -1,0 +1,31 @@
+--- data
+optObjectiveIdx: 0
+optRunning: false
+optGenLabel: Gen 0 / 50
+optBestScore: L/D 10.60
+---
+
+--- ui
+<zstack>
+  <overlay anchor="top-left" inset-x="12" inset-y="54">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <segmented bind="optObjectiveIdx" on:change="set_opt_objective" items="Max L/D, Max Range, Min Mass" />
+        <divider vertical height="18" />
+        <badge accent>{{optGenLabel}}</badge>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="bottom-center" inset-y="44">
+    <glass class="topPill">
+      <hstack gap="8" align="center">
+        <text mono>Best: {{optBestScore}}</text>
+        <divider vertical height="18" />
+        <button primary on:click="opt_toggle_run">Start Evolution</button>
+        <button ghost on:click="opt_apply_best">Apply Winner</button>
+      </hstack>
+    </glass>
+  </overlay>
+</zstack>
+---

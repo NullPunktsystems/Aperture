@@ -1,0 +1,70 @@
+--- data
+hwCategoryIdx: 0
+cmdQuery:
+---
+
+--- ui
+<zstack>
+  <modal open="showHardwareModal" title="Hardware &amp; Systems Catalog" width="520" gap="10">
+    <segmented bind="hwCategoryIdx" on:change="hw_category_change" items="Avionics, Propulsion, Power, Payload, Gear" />
+    <divider />
+    <text>Add certified open-data OEM hardware items directly into the internal airframe packaging bay.</text>
+    <vstack gap="6">
+      <glass class="subCard">
+        <hstack justify="between" align="center">
+          <vstack gap="2">
+            <h3 bold>Flight Control Computer (FCC)</h3>
+            <text>Triple-redundant avionics unit (2.4 kg, 45 W)</text>
+          </vstack>
+          <button primary on:click="add_hw_fcc">Add</button>
+        </hstack>
+      </glass>
+      <glass class="subCard">
+        <hstack justify="between" align="center">
+          <vstack gap="2">
+            <h3 bold>Main Fuel Tank Bay</h3>
+            <text>Conformal fuselage fuel cell with live CG shift</text>
+          </vstack>
+          <button primary on:click="add_hw_fuel">Add</button>
+        </hstack>
+      </glass>
+      <glass class="subCard">
+        <hstack justify="between" align="center">
+          <vstack gap="2">
+            <h3 bold>Turbofan / Electric Powerplant</h3>
+            <text>Primary propulsion assembly mounted aft centerline</text>
+          </vstack>
+          <button primary on:click="add_hw_engine">Add</button>
+        </hstack>
+      </glass>
+    </vstack>
+    <hstack justify="end" gap="8">
+      <button ghost on:click="close_modals">Close</button>
+    </hstack>
+  </modal>
+
+  <modal open="showQuitModal" title="Confirm Quit" width="400" gap="10">
+    <text>You have unsaved changes to **{{aircraftName}}**. Save before closing Aperture?</text>
+    <hstack justify="end" gap="8">
+      <button ghost on:click="close_modals">Cancel</button>
+      <button ghost on:click="quit_discard">Discard</button>
+      <button primary on:click="quit_save">Save &amp; Quit</button>
+    </hstack>
+  </modal>
+
+  <modal open="showCmdPalette" title="Command Palette (Ctrl+K)" width="480" gap="10">
+    <input bind="cmdQuery" placeholder="Type a command, workspace, or aircraft..." />
+    <divider />
+    <vstack gap="4">
+      <button ghost on:click="fit_camera">View: Fit Aircraft to Viewport</button>
+      <button ghost on:click="toggle_xray">Shading: Toggle X-Ray Cutaway</button>
+      <button ghost on:click="toggle_cgnp">Overlay: Toggle CG / NP Markers</button>
+      <button ghost on:click="toggle_theme">Appearance: Switch Dark / Light Theme</button>
+      <button ghost on:click="open_project_hub">File: Open Project Hub</button>
+    </vstack>
+    <hstack justify="end" gap="8">
+      <button ghost on:click="close_modals">Close</button>
+    </hstack>
+  </modal>
+</zstack>
+---

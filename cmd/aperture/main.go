@@ -12,6 +12,7 @@ import (
 	gioapp "github.com/NullPunktsystems/santokki/app"
 	"github.com/NullPunktsystems/santokki/unit"
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
+	"github.com/NullPunktsystems/Aperture/internal/ui/stkui"
 	"github.com/NullPunktsystems/Aperture/pkg/evalgate"
 	"github.com/NullPunktsystems/Aperture/pkg/storage"
 )
@@ -36,6 +37,8 @@ type launchOpts struct {
 	allowHumanMCP   bool
 	licensePath     string
 	benchFirstFrame bool
+	stkUI           bool
+	stkDevDir       string
 }
 
 func main() {
@@ -62,6 +65,8 @@ func main() {
 	flag.BoolVar(&opts.allowHumanMCP, "allow-human-mcp", false, "Allow external MCP human-interaction usability testing input injection")
 	flag.StringVar(&opts.licensePath, "license", "", "Optional explicit path to .nplic offline license file")
 	flag.BoolVar(&opts.benchFirstFrame, "bench-first-frame", false, "Run headless cold-start benchmark (Vulkan + shaders + Aero model + 1st frame), print JSON metrics, and exit")
+	flag.BoolVar(&opts.stkUI, "stk-ui", os.Getenv("APERTURE_STK_UI") == "1", "Enable Aperture's multi-file .stk GPU Liquid Glass UI")
+	flag.StringVar(&opts.stkDevDir, "stk-dev-dir", os.Getenv("APERTURE_STK_DEV_DIR"), "Optional .stk views directory for live hot-reload via stk.LoadDir")
 	flag.Parse()
 
 	evalgate.InitFromDiscovery(opts.licensePath)
@@ -83,6 +88,24 @@ func main() {
 			opts.openExplicit = true
 		}
 	})
+
+	if opts.stkUI {
+		if err := stkui.Run(stkui.RunConfig{
+			Title:       "Aperture - Industrial Aerospace Engineering IDE",
+			WidthDp:     1440,
+			HeightDp:    900,
+			LightTheme:  strings.EqualFold(strings.TrimSpace(opts.themeName), "light"),
+			DevDir:      opts.stkDevDir,
+			RefAircraft: opts.ref,
+			OpenPath:    opts.openPath,
+			StartHub:    opts.startScreen,
+			GPUName:     opts.gpuName,
+			GPUVRAMGB:   opts.gpuVRAMGB,
+		}); err != nil {
+			log.Fatal(err)
+		}
+		os.Exit(0)
+	}
 
 	go func() {
 		w := new(gioapp.Window)

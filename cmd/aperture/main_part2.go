@@ -12,6 +12,7 @@ import (
 	"time"
 
 	gioapp "github.com/NullPunktsystems/santokki/app"
+	"github.com/NullPunktsystems/santokki/gpu"
 	"github.com/NullPunktsystems/santokki/layout"
 	"github.com/NullPunktsystems/santokki/op"
 	"github.com/NullPunktsystems/santokki/op/paint"
@@ -487,6 +488,9 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		licenseModal:      panels.NewLicenseModal(),
 	}
 	s.ensureWorkbench()
+	if vp, ok := registry["viewport"].(*panels.ViewportPanel); ok && vp != nil {
+		vp.SetExternalTextureRegistry(gpu.NewExternalTextureRegistry(nil), 1)
+	}
 	if img := assets.AppIconImage(); img != nil {
 		s.appIconOp = paint.NewImageOp(img)
 		s.appIconSize = img.Bounds().Size()

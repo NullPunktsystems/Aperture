@@ -1,0 +1,31 @@
+--- data
+releaseTabIdx: 0
+dfmStatusLabel: DFM Ready (0 Critical)
+exportStatusLabel: ASME Y14.5 Technical Data Package
+---
+
+--- ui
+<zstack>
+  <overlay anchor="top-left" inset-x="12" inset-y="54">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <segmented bind="releaseTabIdx" on:change="set_release_tab" items="Blueprints, DFM, STEP/IGES, PLM" />
+        <divider vertical height="18" />
+        <badge accent>{{dfmStatusLabel}}</badge>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="bottom-center" inset-y="44">
+    <glass class="topPill">
+      <hstack gap="8" align="center">
+        <text>{{exportStatusLabel}}</text>
+        <divider vertical height="18" />
+        <button primary on:click="export_blueprint">Generate 3-View PDF</button>
+        <button ghost on:click="export_step">Export STEP</button>
+        <button ghost on:click="export_tdp">Export TDP</button>
+      </hstack>
+    </glass>
+  </overlay>
+</zstack>
+---

@@ -31,7 +31,16 @@ nix develop --command go test -race -count=1 ./internal/archcheck/... ./pkg/mcp/
 
 # Full test suite
 nix develop --command go test -race -count=1 ./...
+
+# Mandatory fail-closed verification gate (includes Syubil v0.7.0)
+nix develop --command ./scripts/np-vv verify
 ```
+
+## Mandatory Syubil v0.7.0 Verification Gate
+
+- Every commit (`pre-commit`), `./scripts/np-vv verify`, and `pre-push` enforces fail-closed **Syubil v0.7.0** (`syubil.toml` + `.syubil-baseline.json` ratchet) inside Gate 4.
+- `pre-commit` runs `syubil diff --base HEAD`, `verify`/`full`/`release` run `syubil check ./...`, and `pre-push` requires `"syubil": "PASS"` in `.git/np-vv-stamps/<HEAD>.json`.
+- `nix develop` exposes `.nix-bin/syubil` on `$PATH` (resolving `$NP_SYUBIL_BIN`, `/nix/store/*-syubil-*/bin/syubil`, or sibling `../syubil` cached under `~/.cache/nullpunkt/syubil-<sha>`).
 
 ## PR-Only `main` & Zero-Wait Continuous PR Mode (Default)
 
