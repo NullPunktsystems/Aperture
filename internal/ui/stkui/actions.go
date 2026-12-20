@@ -1,7 +1,9 @@
 package stkui
 
 import (
+	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/NullPunktsystems/santokki/stk"
@@ -93,15 +95,38 @@ func (s *Shell) buildActions() stk.Actions {
 		"file_new_blank": func(stk.Event) { s.loadRefAircraft("blank") },
 		"file_save": func(stk.Event) {
 			s.closePopups()
-			if s.ctrl != nil {
-				if p, err := s.ctrl.AutosaveNow(); err == nil && p != "" {
-					s.ctrl.MarkSaved()
-					s.statusHint = "Saved project snapshot"
-				} else {
-					s.statusHint = "Save queued"
+			s.saveProject(false)
+		},
+		"file_save_as": func(stk.Event) {
+			s.closePopups()
+			s.openSaveAsModal(false)
+			s.dispatch("save_as")
+		},
+		"save_as_path_change": func(ev stk.Event) {
+			if str, ok := ev.Value.(string); ok {
+				s.saveAsPath = str
+			}
+		},
+		"save_as_confirm": func(stk.Event) {
+			if s.ctrl == nil {
+				return
+			}
+			dest, err := s.ctrl.SaveActiveProjectAs(context.Background(), s.saveAsPath)
+			if err != nil {
+				s.statusHint = fmt.Sprintf("Save failed: %v", err)
+				return
+			}
+			s.showSaveAsModal = false
+			quitAfter := s.pendingQuitAfterSave
+			s.pendingQuitAfterSave = false
+			s.statusHint = "Saved " + filepath.Base(dest)
+			s.dispatch("save_project")
+			if quitAfter {
+				s.forceQuit = true
+				if s.app != nil {
+					s.app.Close()
 				}
 			}
-			s.dispatch("save_project")
 		},
 		"file_quit": func(stk.Event) {
 			s.closePopups()
@@ -112,7 +137,7 @@ func (s *Shell) buildActions() stk.Actions {
 		"edit_undo": func(stk.Event) {
 			s.closePopups()
 			if s.ctrl != nil {
-				if err := s.ctrl.Undo(); err == nil {
+				if err := s.ctrl.UndoAny(); err == nil {
 					s.statusHint = "Undid last edit"
 				} else {
 					s.statusHint = "Nothing to undo"
@@ -123,7 +148,7 @@ func (s *Shell) buildActions() stk.Actions {
 		"edit_redo": func(stk.Event) {
 			s.closePopups()
 			if s.ctrl != nil {
-				if err := s.ctrl.Redo(); err == nil {
+				if err := s.ctrl.RedoAny(); err == nil {
 					s.statusHint = "Redid edit"
 				} else {
 					s.statusHint = "Nothing to redo"
@@ -232,7 +257,7 @@ func (s *Shell) buildActions() stk.Actions {
 		"tools_add_nacelle": func(stk.Event) {
 			s.closePopups()
 			if s.ctrl != nil {
-				s.ctrl.AddDropTankPrimitive()
+				s.ctrl.AddNacellePrimitive()
 				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
 				s.statusHint = "Added Nacelle / Pod"
 			}
@@ -246,13 +271,6 @@ func (s *Shell) buildActions() stk.Actions {
 				s.workspaceIdx = ev.Index
 				s.applyWorkspaceSideEffects(ev.Index)
 			}
-		},
-		"toggle_aero": func(stk.Event) {
-			s.closePopups()
-			if s.ctrl != nil {
-				s.ctrl.ToggleIntentBar()
-			}
-			s.dispatch("toggle_intent_bar")
 		},
 		"open_cmd_palette": func(stk.Event) {
 			s.closePopups()
@@ -421,13 +439,6 @@ func (s *Shell) buildActions() stk.Actions {
 			if s.ctrl != nil {
 				s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
 				s.ctrl.MarkDirty(uiapp.DirtyCamera)
-			}
-		},
-		"toggle_console": func(stk.Event) {
-			s.showConsole = !s.showConsole
-			if s.ctrl != nil {
-				s.ctrl.ShowBottomDock = s.showConsole
-				s.ctrl.MarkDirty(uiapp.DirtyLayout)
 			}
 		},
 
@@ -702,6 +713,8 @@ func (s *Shell) buildActions() stk.Actions {
 		"close_modals": func(stk.Event) {
 			s.showHardwareModal = false
 			s.showQuitModal = false
+			s.showSaveAsModal = false
+			s.pendingQuitAfterSave = false
 			s.showCmdPalette = false
 			s.showCtxMenu = false
 			s.activeTopMenu = ""
@@ -717,18 +730,15 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 		"quit_save": func(stk.Event) {
 			s.showQuitModal = false
-			s.forceQuit = true
+			if s.customOnQuit && s.onQuit != nil {
+				s.forceQuit = true
+				s.onQuit(true)
+				return
+			}
 			if s.onQuit != nil {
 				s.onQuit(true)
 			} else {
-				if s.ctrl != nil {
-					if p, err := s.ctrl.AutosaveNow(); err == nil && p != "" {
-						s.ctrl.MarkSaved()
-					}
-				}
-				if s.app != nil {
-					s.app.Close()
-				}
+				_ = s.saveProject(true)
 			}
 		},
 	}
@@ -775,5 +785,186 @@ func formatClassification(raw string) string {
 			return strings.ToUpper(s[:1]) + s[1:]
 		}
 		return "Aircraft"
+	}
+}
+
+func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
+	if s == nil {
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(ev.Name))
+	if name == "shift" || name == "lshift" || name == "rshift" || name == "shift_l" || name == "shift_r" {
+		s.vp.setShiftHeld(ev.Pressed)
+	} else {
+		s.vp.setShiftHeld(ev.Modifiers.Contain(stk.ModShift))
+	}
+	if !ev.Pressed {
+		return
+	}
+	if s.ctrl != nil && s.ctrl.IsLockModalOpen() && name != "escape" {
+		return
+	}
+	ctrlMod := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
+
+	switch name {
+	case "escape":
+		if c, ok := any(s.vp).(interface{ CancelGizmoDrag() bool }); ok && c.CancelGizmoDrag() {
+			s.statusHint = "Transform cancelled"
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+			return
+		}
+		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal {
+			s.showCtxMenu = false
+			s.activeTopMenu = ""
+			s.showCmdPalette = false
+			s.showHardwareModal = false
+			s.showQuitModal = false
+			s.showSaveAsModal = false
+			s.pendingQuitAfterSave = false
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		} else if s.ctrl != nil && s.ctrl.SelectionCount() > 0 {
+			s.ctrl.SetMultiSelection(nil, nil, false, true)
+			s.statusHint = "Selection cleared"
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "k":
+		if ctrlMod {
+			s.OpenCmdPalette()
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "s":
+		if ctrlMod {
+			s.saveProject(false)
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+			return
+		}
+	case "z":
+		if ctrlMod && s.ctrl != nil {
+			if ev.Modifiers.Contain(stk.ModShift) {
+				if err := s.ctrl.RedoAny(); err == nil {
+					s.statusHint = "Redo"
+				} else {
+					s.statusHint = "Nothing to redo"
+				}
+			} else {
+				if err := s.ctrl.UndoAny(); err == nil {
+					s.statusHint = "Undo"
+				} else {
+					s.statusHint = "Nothing to undo"
+				}
+			}
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	case "y":
+		if ctrlMod && s.ctrl != nil {
+			if err := s.ctrl.RedoAny(); err == nil {
+				s.statusHint = "Redo"
+			} else {
+				s.statusHint = "Nothing to redo"
+			}
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		}
+		return
+	}
+
+	// Suppress single-key CAD shortcuts while Ctrl/Cmd is held or a modal is open.
+	if ctrlMod || s.showCmdPalette || s.showHardwareModal || s.showQuitModal || s.showSaveAsModal {
+		return
+	}
+
+	switch name {
+	case "f":
+		s.fitCamera()
+	case "q":
+		if s.ctrl != nil {
+			if s.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD {
+				s.viewLayoutIdx = 0
+				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeSingle)
+			} else {
+				s.viewLayoutIdx = 1
+				s.ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
+			}
+		}
+	case "x":
+		if s.ctrl != nil {
+			s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "w":
+		if s.ctrl != nil {
+			s.shadingIdx = 2
+			s.ctrl.ViewportShading = gpuvk.ShadingWireframe
+			s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "g":
+		s.activeTool = "move"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("move")
+		}
+	case "r":
+		s.activeTool = "rotate"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("rotate")
+		}
+	case "s":
+		s.activeTool = "scale"
+		if s.ctrl != nil {
+			s.ctrl.SetGizmoTool("scale")
+		}
+	case "1":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetFront)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "2":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetRight)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "3":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetTop)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "7":
+		if s.ctrl != nil {
+			s.ctrl.Camera.Snap(camera.PresetIso)
+			s.ctrl.MarkDirty(uiapp.DirtyCamera)
+		}
+	case "delete", "deleteforward", "backspace":
+		if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
+			s.statusHint = "Deleted selected component"
+		}
+	default:
+		return
+	}
+	s.syncState()
+	if a != nil {
+		a.Invalidate()
 	}
 }

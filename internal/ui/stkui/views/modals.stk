@@ -61,6 +61,15 @@ showMenuTools: false
     </hstack>
   </modal>
 
+  <modal open="showSaveAsModal" title="Save Project (.aperture)" width="500" gap="12" onclose="close_modals">
+    <text>Enter destination file path for {{aircraftName}}:</text>
+    <input bind="saveAsPath" placeholder="/path/to/project.aperture" on:change="save_as_path_change" />
+    <hstack justify="end" gap="8">
+      <button ghost on:click="close_modals">Cancel</button>
+      <button primary on:click="save_as_confirm">Save Project</button>
+    </hstack>
+  </modal>
+
   <modal open="showCmdPalette" title="Command Palette (Ctrl+K)" width="480" gap="10" onclose="close_modals">
     <input bind="cmdQuery" placeholder="Type a command, workspace, or aircraft..." />
     <divider />
@@ -80,7 +89,8 @@ showMenuTools: false
   <popover open="showMenuFile" x="10" y="52" width="240" onclose="close_top_menu">
     <button class="treeRow" fullwidth on:click="file_new_blank">New Blank Aircraft</button>
     <button class="treeRow" fullwidth on:click="open_project_hub">Open Project Hub...</button>
-    <button class="treeRow" fullwidth on:click="file_save">Save Project (.aperture)</button>
+    <button class="treeRow" fullwidth on:click="file_save">Save Project (Ctrl+S)</button>
+    <button class="treeRow" fullwidth on:click="file_save_as">Save Project As...</button>
     <divider />
     <button class="treeRow" fullwidth on:click="export_step">Export STEP (.step)</button>
     <button class="treeRow" fullwidth on:click="export_iges">Export IGES (.iges)</button>

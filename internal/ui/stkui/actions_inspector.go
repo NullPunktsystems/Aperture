@@ -5,14 +5,29 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"time"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/evo"
+	"github.com/NullPunktsystems/Aperture/pkg/render/cycles"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
+
+func (s *Shell) studioCyclesPreset() cycles.Preset {
+	switch s.studioEnvIdx {
+	case 1:
+		return cycles.PresetHangarDaylight
+	case 2:
+		return cycles.PresetTarmacSunset
+	case 3:
+		return cycles.PresetXRayCutaway
+	default:
+		return cycles.PresetStudioDark
+	}
+}
 
 func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	// Inspector tabs & live Props sliders
@@ -273,7 +288,8 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 				p := s.ctrl.AeroSweepParamsSnapshot()
 				p.Mach = mach
 				s.ctrl.SetAeroSweepParams(p)
-				s.ctrl.RefreshLivePhysics(context.Background())
+				s.ctrl.MarkDirty(uiapp.DirtySceneAero | uiapp.DirtyLayout)
+				s.ctrl.ScheduleBackgroundRefresh(150 * time.Millisecond)
 				s.statusHint = fmt.Sprintf("Mach %.2f", mach)
 			}
 		}
@@ -326,9 +342,9 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	}
 	a["set_studio_env"] = func(ev stk.Event) {
 		s.studioEnvIdx = ev.Index
-		envs := [4]string{"Hangar", "Overcast", "High Alt", "Night"}
+		envs := [4]string{"Studio Dark", "Hangar Day", "Sunset", "X-Ray"}
 		if ev.Index >= 0 && ev.Index < len(envs) {
-			s.statusHint = "Studio lighting: " + envs[ev.Index]
+			s.statusHint = "Studio rig: " + envs[ev.Index]
 		}
 		if s.ctrl != nil {
 			s.ctrl.MarkDirty(uiapp.DirtyCamera)
@@ -337,6 +353,7 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	a["studio_render"] = func(stk.Event) {
 		if s.ctrl != nil {
 			s.ctrl.StartStudioCyclesRender(uiapp.StudioRenderConfig{
+				Preset:  s.studioCyclesPreset(),
 				Width:   1280,
 				Height:  720,
 				Samples: 32,
@@ -361,7 +378,8 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 				p := s.ctrl.AeroSweepParamsSnapshot()
 				p.Mach = mach
 				s.ctrl.SetAeroSweepParams(p)
-				s.ctrl.RefreshLivePhysics(context.Background())
+				s.ctrl.MarkDirty(uiapp.DirtySceneAero | uiapp.DirtyLayout)
+				s.ctrl.ScheduleBackgroundRefresh(150 * time.Millisecond)
 				s.statusHint = fmt.Sprintf("Flight condition: M %.2f", mach)
 			}
 		}
@@ -384,8 +402,10 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	// Flight screen
 	a["flight_toggle_play"] = func(stk.Event) {
 		if s.ctrl != nil {
+			s.lastFlightStep = time.Time{}
 			s.ctrl.ToggleLiveFlight()
 			if s.ctrl.LiveFlyActive {
+				s.ctrl.LiveFly.Input.Throttle = float64(s.flightThrottlePct) / 100.0
 				s.statusHint = "6-DOF flight active"
 			} else {
 				s.statusHint = "6-DOF flight paused"
@@ -394,23 +414,41 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	}
 	a["set_fbw_mode"] = func(ev stk.Event) {
 		s.fbwModeIdx = ev.Index
-		modes := [3]string{"Normal FBW", "Direct", "Autotrim"}
-		if ev.Index >= 0 && ev.Index < len(modes) {
-			s.statusHint = "FBW: " + modes[ev.Index]
+		if s.ctrl == nil {
+			return
+		}
+		switch ev.Index {
+		case 0:
+			s.setAircraftFCSArchitecture("fbw_ndi", "FBW: Normal NDI")
+			s.statusHint = "FBW: Normal FBW"
+		case 1:
+			s.setAircraftFCSArchitecture("mechanical", "FBW: Direct Law")
+			s.statusHint = "FBW: Direct"
+		case 2:
+			s.setAircraftFCSArchitecture("fbw_cas", "FBW: Autotrim")
+			s.ctrl.ResetFlightTrim()
+			s.ctrl.LiveFly.Input.Pitch = 0
+			s.ctrl.LiveFly.Input.Roll = 0
+			s.ctrl.LiveFly.Input.Yaw = 0
+			s.statusHint = "FBW: Autotrim"
 		}
 	}
 	a["flight_set_throttle"] = func(ev stk.Event) {
 		if v, ok := eventFloat(ev.Value); ok {
 			s.flightThrottlePct = int(math.Round(math.Max(0, math.Min(100, v))))
 			if s.ctrl != nil {
-				s.ctrl.PropPLA = float64(s.flightThrottlePct) / 100.0
+				thr := float64(s.flightThrottlePct) / 100.0
+				s.ctrl.PropPLA = thr
+				s.ctrl.LiveFly.Input.Throttle = thr
 			}
 			s.statusHint = fmt.Sprintf("Throttle %d%%", s.flightThrottlePct)
 		}
 	}
 	a["flight_reset"] = func(stk.Event) {
 		if s.ctrl != nil {
+			s.lastFlightStep = time.Time{}
 			s.ctrl.ResetLiveFlightAirborne()
+			s.ctrl.LiveFly.Input.Throttle = float64(s.flightThrottlePct) / 100.0
 		}
 		s.dispatch("reset_flight_sim")
 		s.statusHint = "6-DOF reset airborne"
@@ -422,11 +460,14 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 		if s.ctrl != nil {
 			switch ev.Index {
 			case 0:
-				s.ctrl.SetEvoObjective(evo.ObjectiveMaxRange)
+				s.ctrl.SetEvoObjective(evo.ObjectiveBalanced)
+				s.statusHint = "Objective: Max L/D (Balanced)"
 			case 1:
-				s.ctrl.SetEvoObjective(evo.ObjectiveLightWeight)
+				s.ctrl.SetEvoObjective(evo.ObjectiveMaxRange)
+				s.statusHint = "Objective: Max Range"
 			case 2:
-				s.ctrl.SetEvoObjective(evo.ObjectiveMinRCS)
+				s.ctrl.SetEvoObjective(evo.ObjectiveLightWeight)
+				s.statusHint = "Objective: Min Mass"
 			}
 		}
 	}
