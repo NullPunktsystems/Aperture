@@ -225,7 +225,7 @@ func (c *Controller) ToggleFuselageShapeMode() bool {
 
 // GizmoOverlayVisible reports whether the on-canvas 3D transform gizmo overlay is enabled.
 func (c *Controller) GizmoOverlayVisible() bool {
-	return c != nil && !c.Viewport.HideGizmo && !c.WingHandlesVisible() && !c.FuselageHandlesVisible()
+	return c != nil && !c.Viewport.HideGizmo && !c.ShowLoopEditor && !c.WingHandlesVisible() && !c.FuselageHandlesVisible()
 }
 
 // CGNPOverlayVisible reports whether CG/NP badges and 3D markers should render.
