@@ -323,6 +323,9 @@ func appendIntakeParts(parts []cadexport.AssemblyPart, m *model.AircraftModel, l
 func aircraftRoughBBox(m *model.AircraftModel) math3d.BBox3 {
 	bb := math3d.EmptyBBox3()
 	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		for _, s := range f.Sections {
 			bb.Expand(math3d.Vec3{X: f.OriginCAD.X + s.StationX, Y: f.OriginCAD.Y + 0.5*s.Width, Z: f.OriginCAD.Z + s.CenterZ + 0.5*s.Height})
 			bb.Expand(math3d.Vec3{X: f.OriginCAD.X + s.StationX, Y: f.OriginCAD.Y - 0.5*s.Width, Z: f.OriginCAD.Z + s.CenterZ - 0.5*s.Height})

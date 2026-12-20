@@ -66,6 +66,9 @@ func BuildWatertightAssemblyPanelMesh(m *model.AircraftModel) *mesh.PanelMesh {
 
 	// 1. All fuselages + mirrored twin booms.
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		ef, err := component.EvaluateFuselage(f, 24)
 		if err != nil || ef == nil {
 			continue

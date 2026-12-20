@@ -130,7 +130,7 @@ func baySubdivisions(f model.FuselageSpec, s0, s1 model.FuselageSection, globalB
 	maxH := math.Max(s0.Height, s1.Height)
 	rapidTaper := (maxW > 1e-4 && math.Abs(s1.Width-s0.Width)/maxW > 0.35) ||
 		(maxH > 1e-4 && math.Abs(s1.Height-s0.Height)/maxH > 0.35)
-	if f.IsCanopy() || globalBayIdx <= 2 || rapidTaper {
+	if globalBayIdx <= 2 || rapidTaper {
 		return 10
 	}
 	return 7
@@ -559,37 +559,6 @@ func appendOpenShellLoft(
 	}
 }
 
-func appendCanopyBox(mb *MeshBuffer, center, size math3d.Vec3, compID uint32, panelID *uint32) {
-	hx, hy, hz := size.X*0.5, size.Y*0.5, size.Z*0.5
-	v000 := math3d.Vec3{X: center.X - hx, Y: center.Y - hy, Z: center.Z - hz}
-	v100 := math3d.Vec3{X: center.X + hx, Y: center.Y - hy, Z: center.Z - hz}
-	v110 := math3d.Vec3{X: center.X + hx, Y: center.Y + hy, Z: center.Z - hz}
-	v010 := math3d.Vec3{X: center.X - hx, Y: center.Y + hy, Z: center.Z - hz}
-	v001 := math3d.Vec3{X: center.X - hx, Y: center.Y - hy, Z: center.Z + hz}
-	v101 := math3d.Vec3{X: center.X + hx, Y: center.Y - hy, Z: center.Z + hz}
-	v111 := math3d.Vec3{X: center.X + hx, Y: center.Y + hy, Z: center.Z + hz}
-	v011 := math3d.Vec3{X: center.X - hx, Y: center.Y + hy, Z: center.Z + hz}
-
-	appendQuad(mb, v001, v101, v111, v011, compID, panelID) // +Z top
-	appendQuad(mb, v000, v010, v110, v100, compID, panelID) // -Z bottom
-	appendQuad(mb, v100, v110, v111, v101, compID, panelID) // +X aft
-	appendQuad(mb, v010, v000, v001, v011, compID, panelID) // -X front
-	appendQuad(mb, v010, v011, v111, v110, compID, panelID) // +Y right
-	appendQuad(mb, v000, v100, v101, v001, compID, panelID) // -Y left
-}
-
-func appendCanopyFuselage(mb *MeshBuffer, f model.FuselageSpec, compID uint32, panelID *uint32) {
-	// Pure hollow open-bottom optical glass arch shell (0..180 deg top arch, 48 segments).
-	// Real cockpit interior geometry (ACES II ejection seat, consoles, HUD, dark tub)
-	// comes from the recessed OpenLoop fuselage bay and installed cockpit hardware
-	// so there are no duplicate translucent boxes or oversized hardcoded bows clipping the glass.
-	canopyShell := f
-	if canopyShell.ShellThicknessM <= 0 {
-		canopyShell.ShellThicknessM = 0.022
-	}
-	appendOpenShellLoft(mb, canopyShell, fuselageOpenSegs, 0.0, 180.0, compID, panelID)
-}
-
 // poleFanRecord tracks a single-shared-apex fuselage pole triangle fan so
 // analytical axial or per-wedge cone slope normals can be applied cleanly after
 // ComputeSmoothNormals without radial normal pinching streaks.
@@ -736,7 +705,6 @@ func appendFuselageWithPoleRecs(mb *MeshBuffer, f model.FuselageSpec, compID uin
 		return
 	}
 	if f.IsCanopy() {
-		appendCanopyFuselage(mb, f, compID, panelID)
 		return
 	}
 

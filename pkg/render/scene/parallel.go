@@ -132,7 +132,10 @@ func estimateFuselageTriangles(f model.FuselageSpec) int {
 	if f.Symmetric && math.Abs(f.OriginCAD.Y) > 1e-4 {
 		sides = 2
 	}
-	if f.IsCanopy() || f.OpenLoop {
+	if f.IsCanopy() {
+		return 0
+	}
+	if f.OpenLoop {
 		return sides * ((nSec-1)*10*fuselageOpenSegs*4 + fuselageOpenSegs*8)
 	}
 	wallMult := 2
@@ -309,7 +312,7 @@ func BuildAircraftPreviewMeshWithWorkers(
 	jobs := make([]previewCompJob, 0, len(m.Geometry.Fuselages)+len(m.Geometry.Wings)+len(m.Geometry.Nacelles))
 	compID := uint32(1)
 	for _, f := range m.Geometry.Fuselages {
-		if skipCompIDs == nil || !skipCompIDs[compID] {
+		if !f.IsCanopy() && (skipCompIDs == nil || !skipCompIDs[compID]) {
 			jobs = append(jobs, previewCompJob{
 				compID: compID,
 				kind:   previewCompFuselage,
