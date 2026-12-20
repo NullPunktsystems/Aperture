@@ -37,11 +37,11 @@ func TestWorkstationChromeWidgetsAndOps(t *testing.T) {
 		Constraints: layout.Exact(image.Pt(1440, 900)),
 	}
 
-	// 1. Tool Rail (36dp)
+	// 1. Tool Rail (42dp floating glass capsule)
 	rail := NewToolRail(ctrl)
 	railDims := rail.Layout(gtx, th)
-	if railDims.Size.X != 36 {
-		t.Fatalf("ToolRail width = %d, want 36", railDims.Size.X)
+	if railDims.Size.X != 42 {
+		t.Fatalf("ToolRail width = %d, want 42", railDims.Size.X)
 	}
 	ctrl.SetRailTool("section")
 	if !ctrl.SliceActive {

@@ -1,0 +1,96 @@
+--- data
+inspectorTab: 0
+aircraftTitle: F-16C Fighting Falcon
+aircraftCategory: Supersonic Fighter
+wingSpanM: 9.96 m
+wingAreaM2: 27.87 m2
+aspectRatio: 3.56
+sweepDeg: 40.0 deg
+taperRatio: 0.23
+clMax: 1.48
+ldMax: 10.6
+staticMarginPct: 4.8% MAC
+mtowKg: 12003 kg
+emptyMassKg: 8570 kg
+cgXM: 7.42 m
+npXM: 7.58 m
+fuelFractionPct: 75
+airfoilName: NACA 64A204
+liveryName: Low-Vis Air Superiority Gray
+controlSurfacesLabel: Flaperons, Elevators, Rudder
+---
+
+--- ui
+<overlay anchor="center-right" inset-x="12" inset-y="62">
+  <glass class="dockPanel" width="308">
+    <vstack gap="8">
+      <hstack justify="between" align="center">
+        <h3 bold>Inspector</h3>
+        <iconbtn icon="close" size="14" on:click="toggle_inspector" />
+      </hstack>
+      <segmented bind="inspectorTab" on:change="switch_inspector_tab" items="Props, Airfoil, Paint, Moving, Phys" />
+      <divider />
+      <scroll height="480">
+        <vstack gap="8">
+          <glass class="subCard">
+            <vstack gap="4">
+              <hstack justify="between" align="center">
+                <h3 bold>{{aircraftTitle}}</h3>
+                <badge accent>{{aircraftCategory}}</badge>
+              </hstack>
+              <text>Span `{{wingSpanM}}` | Area `{{wingAreaM2}}` | MTOW `{{mtowKg}}`</text>
+            </vstack>
+          </glass>
+
+          <accordion title="Aircraft Overview" open="true">
+            <vstack gap="4">
+              <text>**Selected:** {{selectedPartName}}</text>
+              <text>**Airfoil:** {{airfoilName}}</text>
+              <text>**Livery:** {{liveryName}}</text>
+            </vstack>
+          </accordion>
+
+          <accordion title="General" open="true">
+            <vstack gap="4">
+              <text>Category: **{{aircraftCategory}}**</text>
+              <text>Control Surfaces: {{controlSurfacesLabel}}</text>
+              <hstack gap="6">
+                <button ghost on:click="fit_camera">Reset Camera</button>
+                <button ghost on:click="refresh_physics">Recalculate</button>
+              </hstack>
+            </vstack>
+          </accordion>
+
+          <accordion title="Planform" open="true">
+            <vstack gap="4">
+              <text>Wingspan: `{{wingSpanM}}`</text>
+              <text>Reference Area: `{{wingAreaM2}}`</text>
+              <text>Aspect Ratio: `{{aspectRatio}}` | Taper: `{{taperRatio}}`</text>
+              <text>Leading-Edge Sweep: `{{sweepDeg}}`</text>
+            </vstack>
+          </accordion>
+
+          <accordion title="Aerodynamics" open="true">
+            <vstack gap="4">
+              <text>CLmax: `{{clMax}}` | L/Dmax: `{{ldMax}}`</text>
+              <text>Static Margin: `{{staticMarginPct}}`</text>
+              <text>Neutral Point X: `{{npXM}}`</text>
+            </vstack>
+          </accordion>
+
+          <accordion title="Mass &amp; Balance" open="true">
+            <vstack gap="6">
+              <text>MTOW: `{{mtowKg}}` | Empty: `{{emptyMassKg}}`</text>
+              <text>CG X: `{{cgXM}}` | NP X: `{{npXM}}`</text>
+              <text>**Fuel Fraction:** `{{fuelFractionPct}}%`</text>
+              <slider bind="fuelFractionPct" min="0" max="100" on:change="set_fuel_fraction" />
+            </vstack>
+          </accordion>
+
+          <slot name="inspectorExtra" />
+        </vstack>
+      </scroll>
+    </vstack>
+  </glass>
+</overlay>
+---

@@ -1,0 +1,87 @@
+--- data
+workspaceIdx: 0
+isDesign: true
+isStudio: false
+isSimulate: false
+isFlight: false
+isOptimize: false
+isRelease: false
+isProjectHub: false
+showExplorer: false
+showInspector: true
+showBottomConsole: false
+showHardwareModal: false
+showQuitModal: false
+showCmdPalette: false
+themeLabel: Light
+aircraftName: F-16C Viper
+fpsLabel: 240 FPS
+gpuLabel: Vulkan 4x MSAA
+unitsLabel: SI
+statusHint: Ready
+---
+
+--- ui
+<zstack>
+  <viewport id="main" />
+
+  <overlay anchor="top-left" inset-x="12" inset-y="8">
+    <glass class="topPill">
+      <hstack gap="4" align="center">
+        <button ghost on:click="menu_file">File</button>
+        <button ghost on:click="menu_edit">Edit</button>
+        <button ghost on:click="menu_view">View</button>
+        <button ghost on:click="menu_aircraft">Aircraft</button>
+        <button ghost on:click="menu_tools">Tools</button>
+        <badge accent>{{aircraftName}}</badge>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="top-center" inset-y="8">
+    <glass class="topPill">
+      <segmented bind="workspaceIdx" on:change="switch_workspace" items="Design, Studio, Simulate, Flight, Optimize, Release" />
+    </glass>
+  </overlay>
+
+  <overlay anchor="top-right" inset-x="12" inset-y="8">
+    <glass class="topPill">
+      <hstack gap="4" align="center">
+        <button ghost on:click="toggle_aero">Aero</button>
+        <button ghost on:click="open_cmd_palette">Ctrl+K</button>
+        <button ghost on:click="toggle_explorer">Explorer</button>
+        <button ghost on:click="toggle_inspector">Inspector</button>
+        <button ghost on:click="toggle_theme">{{themeLabel}}</button>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <include src="screens/design.stk" if="isDesign" />
+  <include src="screens/studio.stk" if="isStudio" />
+  <include src="screens/simulate.stk" if="isSimulate" />
+  <include src="screens/flight.stk" if="isFlight" />
+  <include src="screens/optimize.stk" if="isOptimize" />
+  <include src="screens/release.stk" if="isRelease" />
+  <include src="screens/project_hub.stk" if="isProjectHub" />
+
+  <include src="explorer.stk" if="showExplorer" />
+  <include src="inspector.stk" if="showInspector" />
+  <include src="modals.stk" />
+
+  <overlay anchor="bottom-left" inset-x="0" inset-y="0">
+    <glass class="statusBar">
+      <hstack gap="14" justify="between" align="center">
+        <hstack gap="10" align="center">
+          <badge accent>{{fpsLabel}}</badge>
+          <text mono>{{gpuLabel}}</text>
+          <text>{{statusHint}}</text>
+        </hstack>
+        <hstack gap="8" align="center">
+          <button ghost on:click="cycle_units">{{unitsLabel}}</button>
+          <button ghost on:click="open_project_hub">Hub</button>
+        </hstack>
+      </hstack>
+    </glass>
+  </overlay>
+</zstack>
+---

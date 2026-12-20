@@ -26,6 +26,41 @@ ratchet = true
 check_cycles = true
 forbid_replace = true
 
+[[arch.forbidden]]
+name = "stkui-stk-only-boundary"
+from = ["internal/ui/stkui", "internal/ui/stkui/**"]
+import = [
+  "github.com/NullPunktsystems/santokki/app",
+  "github.com/NullPunktsystems/santokki/app/**",
+  "github.com/NullPunktsystems/santokki/layout",
+  "github.com/NullPunktsystems/santokki/layout/**",
+  "github.com/NullPunktsystems/santokki/op",
+  "github.com/NullPunktsystems/santokki/op/**",
+  "github.com/NullPunktsystems/santokki/widget",
+  "github.com/NullPunktsystems/santokki/widget/**",
+  "github.com/NullPunktsystems/santokki/io",
+  "github.com/NullPunktsystems/santokki/io/**",
+  "github.com/NullPunktsystems/santokki/liquidglass",
+  "github.com/NullPunktsystems/santokki/liquidglass/**",
+  "github.com/NullPunktsystems/santokki/gpu",
+  "github.com/NullPunktsystems/santokki/gpu/**",
+  "github.com/NullPunktsystems/santokki/unit",
+  "github.com/NullPunktsystems/santokki/unit/**",
+  "github.com/NullPunktsystems/santokki/f32",
+  "github.com/NullPunktsystems/santokki/f32/**",
+  "github.com/NullPunktsystems/santokki/text",
+  "github.com/NullPunktsystems/santokki/text/**",
+  "github.com/NullPunktsystems/santokki/font",
+  "github.com/NullPunktsystems/santokki/font/**",
+  "github.com/NullPunktsystems/santokki/svg",
+  "github.com/NullPunktsystems/santokki/svg/**",
+  "github.com/NullPunktsystems/santokki/anim",
+  "github.com/NullPunktsystems/santokki/anim/**",
+  "github.com/NullPunktsystems/santokki/gesture",
+  "github.com/NullPunktsystems/santokki/gesture/**",
+]
+reason = "App .stk UI packages must import ONLY github.com/NullPunktsystems/santokki/stk; expose any missing primitives through santokki/stk."
+
 [test]
 race = true
 repeat = 1

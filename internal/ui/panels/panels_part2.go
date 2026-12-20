@@ -515,6 +515,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 					p.ctrl.StopViewportCameraGlide()
 					focusGliding = false
 					viewCubeGliding = false
+					p.lastScrollTime = now
+					gtx.Execute(op.InvalidateCmd{At: now.Add(200 * time.Millisecond)})
 					p.zoomCameraAtCursor(pe.Position, pe.Scroll.Y, physW, physH)
 					p.ctrl.MarkDirty(app.DirtyCamera)
 				}
@@ -577,7 +579,8 @@ func (p *ViewportPanel) layoutSingle3DCanvas(gtx layout.Context, th *theme.Theme
 	}
 
 	p.renderMu.Lock()
-	interactive := p.dragging || p.panMode || p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" || p.HasActiveFuselageModal() || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || viewCubeGliding || liveFlying
+	scrollActive := !p.lastScrollTime.IsZero() && now.Sub(p.lastScrollTime) < 200*time.Millisecond
+	interactive := p.dragging || p.panMode || scrollActive || p.gizmoAxis >= 0 || p.wingNodeDragIdx >= 0 || p.fusNodeDragKind != "" || p.HasActiveFuselageModal() || p.marqueeActive || p.ctrl.Animating || p.ctrl.HasPreviewModel() || focusGliding || viewCubeGliding || liveFlying
 	isPathTrace := p.ctrl.Shading == swrast.ShadingPathTrace
 	effectiveShading := p.ctrl.Shading
 	backend := p.activeBackendLocked()

@@ -1,0 +1,40 @@
+--- data
+simTabIdx: 0
+simMachPct: 80
+simAoADeg: 4
+simCL: 0.42
+simCD: 0.039
+simLD: 10.6
+simSolverStatus: L1 VLM Ready
+---
+
+--- ui
+<zstack>
+  <overlay anchor="top-left" inset-x="12" inset-y="54">
+    <glass class="topPill">
+      <hstack gap="6" align="center">
+        <segmented bind="simTabIdx" on:change="set_sim_tab" items="Aero, Propulsion, Structures" />
+        <divider vertical height="18" />
+        <badge accent>{{simSolverStatus}}</badge>
+      </hstack>
+    </glass>
+  </overlay>
+
+  <overlay anchor="bottom-left" inset-x="12" inset-y="44">
+    <glass class="dockPanel" width="290">
+      <vstack gap="6">
+        <hstack justify="between" align="center">
+          <h3 bold>Flight Condition</h3>
+          <badge>CL {{simCL}} | L/D {{simLD}}</badge>
+        </hstack>
+        <text>Mach `0.{{simMachPct}}` | AoA `{{simAoADeg}} deg` | CD `{{simCD}}`</text>
+        <slider bind="simMachPct" min="15" max="98" on:change="sim_update_condition" />
+        <hstack gap="6">
+          <button primary on:click="sim_run_sweep">Run Polar Sweep</button>
+          <button ghost on:click="sim_toggle_cp">Cp Map</button>
+        </hstack>
+      </vstack>
+    </glass>
+  </overlay>
+</zstack>
+---
