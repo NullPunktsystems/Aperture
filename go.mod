@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	github.com/NullPunktsystems/Gongjang-core v1.34.2-0.20261220022038-bf134a3eca1c
-	github.com/NullPunktsystems/santokki v0.0.0-20261220022451-b9d1e524a734
+	github.com/NullPunktsystems/santokki v0.0.0-20261220025803-81c48d3a8cc8
 	github.com/klauspost/compress v1.21.0
 )
 

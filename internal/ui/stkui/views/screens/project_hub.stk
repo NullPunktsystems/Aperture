@@ -6,7 +6,7 @@ hubSummary: Select a reference aircraft or resume your active workspace.
 --- ui
 <zstack>
   <overlay anchor="center" inset="24">
-    <glass class="modalCard" width="640">
+    <glass class="modalCard" width="660">
       <vstack gap="12">
         <hstack justify="between" align="center">
           <vstack gap="2">
@@ -20,32 +20,32 @@ hubSummary: Select a reference aircraft or resume your active workspace.
         <hstack gap="8">
           <glass class="subCard">
             <vstack gap="4">
-              <h3 bold>F-16C Viper</h3>
-              <text>Supersonic multi-role fighter baseline</text>
-              <button primary on:click="hub_load_f16">Open F-16C</button>
+              <h3 bold>Cessna 172</h3>
+              <text>High-wing GA trainer baseline</text>
+              <button primary on:click="hub_load_c172">Open C172</button>
             </vstack>
           </glass>
           <glass class="subCard">
             <vstack gap="4">
-              <h3 bold>5th-Gen Fighter</h3>
-              <text>Low-observable twin-tail stealth airframe</text>
-              <button ghost on:click="hub_load_5thgen">Open 5th-Gen</button>
+              <h3 bold>Boeing 747</h3>
+              <text>4-engine transonic widebody</text>
+              <button ghost on:click="hub_load_b747">Open B747</button>
+            </vstack>
+          </glass>
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>HALE UAV</h3>
+              <text>High-aspect endurance drone</text>
+              <button ghost on:click="hub_load_hale">Open HALE</button>
             </vstack>
           </glass>
         </hstack>
         <hstack gap="8">
           <glass class="subCard">
             <vstack gap="4">
-              <h3 bold>Blended Wing Body</h3>
-              <text>High-L/D transonic tailless transport</text>
-              <button ghost on:click="hub_load_bwb">Open BWB</button>
-            </vstack>
-          </glass>
-          <glass class="subCard">
-            <vstack gap="4">
-              <h3 bold>2m Autonomous UAV</h3>
-              <text>Electric endurance fixed-wing drone</text>
-              <button ghost on:click="hub_load_uav">Open UAV</button>
+              <h3 bold>Custom Blank Canvas</h3>
+              <text>Parametric clean-sheet airframe</text>
+              <button ghost on:click="file_new_blank">New Blank</button>
             </vstack>
           </glass>
         </hstack>

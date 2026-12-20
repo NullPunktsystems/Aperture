@@ -21,6 +21,18 @@ flightThrottlePct: 72
     </glass>
   </overlay>
 
+  <overlay anchor="bottom-left" inset-x="12" inset-y="44">
+    <glass class="dockPanel" width="240">
+      <vstack gap="6">
+        <hstack justify="between" align="center">
+          <h3 bold>Throttle</h3>
+          <text mono>{{flightThrottlePct}}%</text>
+        </hstack>
+        <slider bind="flightThrottlePct" min="0" max="100" on:change="flight_set_throttle" />
+      </vstack>
+    </glass>
+  </overlay>
+
   <overlay anchor="bottom-center" inset-y="44">
     <glass class="topPill">
       <hstack gap="12" align="center">
@@ -28,7 +40,6 @@ flightThrottlePct: 72
         <text mono>{{flightAltFt}}</text>
         <text mono>{{flightMach}}</text>
         <text mono>{{flightGLoad}}</text>
-        <text>Throttle `{{flightThrottlePct}}%`</text>
       </hstack>
     </glass>
   </overlay>

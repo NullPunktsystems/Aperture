@@ -96,8 +96,13 @@ type Shell struct {
 	showQuitModal     bool
 	showCmdPalette    bool
 	showCtxMenu       bool
+	ctxMenuOnPart     bool
 	ctxMenuX          int
 	ctxMenuY          int
+	activeTopMenu     string // "", "file", "edit", "view", "aircraft", "tools"
+	activeSwatch      string
+	physAoADeg        float64
+	flightThrottlePct int
 	showConsole       bool
 	lastFPS           float64
 	lastRenderMs      float64
@@ -114,13 +119,16 @@ func NewShell(ctrl *uiapp.Controller, devDir string, lightTheme bool, onCommand 
 		return nil, fmt.Errorf("stkui: load project: %w", err)
 	}
 	s := &Shell{
-		proj:       proj,
-		ctrl:       ctrl,
-		vp:         newViewportEngine(ctrl),
-		onCommand:  onCommand,
-		dark:       !lightTheme,
-		activeTool: "select",
-		statusHint: "Ready",
+		proj:              proj,
+		ctrl:              ctrl,
+		vp:                newViewportEngine(ctrl),
+		onCommand:         onCommand,
+		dark:              !lightTheme,
+		activeTool:        "select",
+		activeSwatch:      "white",
+		physAoADeg:        4.0,
+		flightThrottlePct: 72,
+		statusHint:        "Ready",
 	}
 	s.wireViewportCallbacks()
 	s.centerCameraOnAircraft()
@@ -199,6 +207,10 @@ func Run(cfg RunConfig) error {
 		showCtxMenu:       os.Getenv("APERTURE_STK_CTX") == "1",
 		ctxMenuX:          420,
 		ctxMenuY:          320,
+		activeTopMenu:     os.Getenv("APERTURE_STK_MENU"),
+		activeSwatch:      "white",
+		physAoADeg:        4.0,
+		flightThrottlePct: 72,
 		statusHint:        "Ready",
 	}
 	s.wireViewportCallbacks()
@@ -469,8 +481,25 @@ func (s *Shell) syncState() {
 	st["showQuitModal"] = s.showQuitModal
 	st["showCmdPalette"] = s.showCmdPalette
 	st["showCtxMenu"] = s.showCtxMenu
+	st["ctxMenuOnPart"] = s.ctxMenuOnPart
 	st["ctxMenuX"] = s.ctxMenuX
 	st["ctxMenuY"] = s.ctxMenuY
+	st["showMenuFile"] = s.activeTopMenu == "file"
+	st["showMenuEdit"] = s.activeTopMenu == "edit"
+	st["showMenuView"] = s.activeTopMenu == "view"
+	st["showMenuAircraft"] = s.activeTopMenu == "aircraft"
+	st["showMenuTools"] = s.activeTopMenu == "tools"
+	st["menuFileActive"] = s.activeTopMenu == "file"
+	st["menuEditActive"] = s.activeTopMenu == "edit"
+	st["menuViewActive"] = s.activeTopMenu == "view"
+	st["menuAircraftActive"] = s.activeTopMenu == "aircraft"
+	st["menuToolsActive"] = s.activeTopMenu == "tools"
+	st["swatchWhiteActive"] = s.activeSwatch == "white"
+	st["swatchGreyActive"] = s.activeSwatch == "grey"
+	st["swatchObsidianActive"] = s.activeSwatch == "obsidian"
+	st["swatchOrangeActive"] = s.activeSwatch == "orange"
+	st["swatchBlueActive"] = s.activeSwatch == "blue"
+	st["swatchGreenActive"] = s.activeSwatch == "green"
 	st["showBottomConsole"] = s.showConsole
 	st["consoleActive"] = s.showConsole
 	st["statusHint"] = s.statusHint
@@ -524,8 +553,51 @@ func (s *Shell) syncState() {
 	if gpuLbl := strings.TrimSpace(s.ctrl.RenderBackendLabel); gpuLbl != "" {
 		st["gpuLabel"] = gpuLbl
 	}
-	if selLbl := strings.TrimSpace(s.ctrl.SelectedComponentLabel()); selLbl != "" {
+	if s.ctrl.HasMultiSelection() {
+		st["selectedPartName"] = fmt.Sprintf("%d parts selected", s.ctrl.SelectionCount())
+	} else if selLbl := strings.TrimSpace(s.ctrl.SelectedComponentLabel()); selLbl != "" {
 		st["selectedPartName"] = selLbl
+	} else {
+		st["selectedPartName"] = "Aircraft"
+	}
+
+	st["aileronDeg"] = int(math.Round(s.ctrl.AileronDeg))
+	st["elevatorDeg"] = int(math.Round(s.ctrl.ElevatorDeg))
+	st["rudderDeg"] = int(math.Round(s.ctrl.RudderDeg))
+	st["flapDeg"] = int(math.Round(s.ctrl.FlapDeg))
+	st["aileronLabel"] = fmt.Sprintf("%+.0f deg", s.ctrl.AileronDeg)
+	st["elevatorLabel"] = fmt.Sprintf("%+.0f deg", s.ctrl.ElevatorDeg)
+	st["rudderLabel"] = fmt.Sprintf("%+.0f deg", s.ctrl.RudderDeg)
+	st["flapLabel"] = fmt.Sprintf("%.0f deg", s.ctrl.FlapDeg)
+
+	machPct := int(math.Round(s.ctrl.AeroMach * 100.0))
+	if machPct < 15 {
+		machPct = 15
+	} else if machPct > 220 {
+		machPct = 220
+	}
+	st["simMachPct"] = machPct
+	st["physMachLabel"] = fmt.Sprintf("M %.2f", float64(machPct)/100.0)
+	st["simAoADeg"] = int(math.Round(s.physAoADeg))
+	st["physAoALabel"] = fmt.Sprintf("%+.1f deg", s.physAoADeg)
+	st["flightThrottlePct"] = s.flightThrottlePct
+
+	if ft := s.ctrl.LiveFlightTelemetrySnapshot(); ft.AirspeedKts > 0 || s.ctrl.LiveFlyActive {
+		st["flightSpeedKts"] = fmt.Sprintf("%.0f kts", ft.AirspeedKts)
+		st["flightAltFt"] = fmt.Sprintf("%.0f ft", ft.AltFt)
+		st["flightMach"] = fmt.Sprintf("M %.2f", ft.Mach)
+		st["flightGLoad"] = fmt.Sprintf("%.1f G", ft.GLoad)
+	}
+	if evoSnap := s.ctrl.EvoSnapshot(); evoSnap.Generations > 0 {
+		st["optRunning"] = evoSnap.Running
+		curGen := 0
+		if evoSnap.Result != nil {
+			curGen = len(evoSnap.Result.History)
+		}
+		st["optGenLabel"] = fmt.Sprintf("Gen %d / %d", curGen, evoSnap.Generations)
+		if evoSnap.Result != nil && evoSnap.Result.Best.ScalarScore > 0 {
+			st["optBestScore"] = fmt.Sprintf("Score %.2f", evoSnap.Result.Best.ScalarScore)
+		}
 	}
 
 	fuelPct := int(math.Round(s.ctrl.FuelFraction * 100))
@@ -597,7 +669,11 @@ func (s *Shell) syncState() {
 		}
 		st["aircraftCategory"] = formatClassification(ac.Meta.Classification)
 		if len(ac.Geometry.Wings) > 0 {
-			w := ac.Geometry.Wings[0]
+			wIdx := s.activeWingIndex(ac)
+			if wIdx < 0 || wIdx >= len(ac.Geometry.Wings) {
+				wIdx = 0
+			}
+			w := ac.Geometry.Wings[wIdx]
 			if len(w.Sections) >= 2 {
 				span := math.Abs(w.Sections[len(w.Sections)-1].SpanY)
 				if w.Symmetric {
@@ -608,16 +684,54 @@ func (s *Shell) syncState() {
 				if span > 0 {
 					wingSpanM = span
 					st["wingSpanM"] = fmt.Sprintf("%.2f m", span)
+					st["propSpanVal"] = int(math.Round(span * 10.0)) // decimeters for 0.1m resolution
+				}
+				if rootC > 0 {
+					st["rootChordM"] = fmt.Sprintf("%.2f m", rootC)
+					st["propRootChordVal"] = int(math.Round(rootC * 10.0))
 				}
 				if rootC > 0 && tipC > 0 {
-					st["taperRatio"] = fmt.Sprintf("%.2f", tipC/rootC)
+					taper := tipC / rootC
+					st["taperRatio"] = fmt.Sprintf("%.2f", taper)
+					st["propTaperPct"] = int(math.Round(taper * 100.0))
 				}
 				sweepDeg := w.Sections[0].SweepRad * 180.0 / math.Pi
 				st["sweepDeg"] = fmt.Sprintf("%.1f deg", sweepDeg)
+				st["propSweepDeg"] = int(math.Round(sweepDeg))
+				dihedralDeg := w.Sections[0].Dihedral * 180.0 / math.Pi
+				st["dihedralDeg"] = fmt.Sprintf("%.1f deg", dihedralDeg)
+				st["propDihedralDeg"] = int(math.Round(dihedralDeg))
 				if w.Sections[0].Airfoil.Code != "" {
 					st["airfoilName"] = strings.ToUpper(w.Sections[0].Airfoil.Type) + " " + w.Sections[0].Airfoil.Code
 				}
+				thickPct := w.Sections[0].Airfoil.ThickMax * 100.0
+				if thickPct <= 0 {
+					thickPct = 12.0
+				}
+				camberPct := 2.0
+				if w.Sections[0].Airfoil.Type == "naca4" && len(w.Sections[0].Airfoil.Code) == 4 && w.Sections[0].Airfoil.Code[0] >= '0' && w.Sections[0].Airfoil.Code[0] <= '9' {
+					camberPct = float64(w.Sections[0].Airfoil.Code[0] - '0')
+				}
+				st["airfoilThickPct"] = int(math.Round(thickPct))
+				st["airfoilCamberPct"] = int(math.Round(camberPct * 10.0))
+				st["airfoilThickLabel"] = fmt.Sprintf("%.1f%%", thickPct)
+				st["airfoilCamberLabel"] = fmt.Sprintf("%.1f%%", camberPct)
 			}
+			// Selected component origin X/Y/Z (or active wing origin)
+			origin := w.OriginCAD
+			sel := int(s.ctrl.SelectedComp)
+			nFus := len(ac.Geometry.Fuselages)
+			if sel >= 1 && sel <= nFus {
+				origin = ac.Geometry.Fuselages[sel-1].OriginCAD
+			} else if nIdx := sel - nFus - len(ac.Geometry.Wings) - 1; nIdx >= 0 && nIdx < len(ac.Geometry.Nacelles) {
+				origin = ac.Geometry.Nacelles[nIdx].OriginCAD
+			}
+			st["propPosX"] = int(math.Round(origin.X * 10.0))
+			st["propPosY"] = int(math.Round(origin.Y * 10.0))
+			st["propPosZ"] = int(math.Round(origin.Z * 10.0))
+			st["posXLabel"] = fmt.Sprintf("%.2f m", origin.X)
+			st["posYLabel"] = fmt.Sprintf("%.2f m", origin.Y)
+			st["posZLabel"] = fmt.Sprintf("%.2f m", origin.Z)
 		}
 	}
 
@@ -652,18 +766,34 @@ func (s *Shell) wireViewportCallbacks() {
 	if s == nil || s.vp == nil {
 		return
 	}
-	s.vp.onRightClick = func(x, y float32) {
+	s.vp.onRightClick = func(x, y float32, onPart bool) {
+		s.activeTopMenu = ""
 		s.showCtxMenu = true
+		s.ctxMenuOnPart = onPart
 		s.ctxMenuX = int(math.Round(float64(x)))
 		s.ctxMenuY = int(math.Round(float64(y)))
 		s.syncState()
 	}
-	s.vp.onPartPicked = func(compID uint32) {
+	s.vp.onPartPicked = func(compID uint32, multi bool) {
 		s.showCtxMenu = false
+		s.activeTopMenu = ""
 		if s.ctrl != nil {
-			s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
+			if s.ctrl.HasMultiSelection() {
+				s.statusHint = fmt.Sprintf("Selected %d parts", s.ctrl.SelectionCount())
+			} else if compID > 0 {
+				s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
+			} else {
+				s.statusHint = "Selection cleared"
+			}
 		}
 		s.syncState()
+	}
+	s.vp.onGizmoCommit = func(mode string, axis int, delta float64) {
+		if s.commitGizmoTransform(mode, axis, delta) {
+			axisName := [3]string{"X", "Y", "Z"}[axis%3]
+			s.statusHint = fmt.Sprintf("Gizmo %s %s (%+.2f)", mode, axisName, delta)
+			s.syncState()
+		}
 	}
 }
 
@@ -687,11 +817,19 @@ func (s *Shell) handleKey(a *stk.App, ev stk.KeyEvent) {
 
 	switch name {
 	case "escape":
-		if s.showCtxMenu || s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
+		if s.showCtxMenu || s.activeTopMenu != "" || s.showCmdPalette || s.showHardwareModal || s.showQuitModal {
 			s.showCtxMenu = false
+			s.activeTopMenu = ""
 			s.showCmdPalette = false
 			s.showHardwareModal = false
 			s.showQuitModal = false
+			s.syncState()
+			if a != nil {
+				a.Invalidate()
+			}
+		} else if s.ctrl != nil && s.ctrl.SelectionCount() > 0 {
+			s.ctrl.SetMultiSelection(nil, nil, false, true)
+			s.statusHint = "Selection cleared"
 			s.syncState()
 			if a != nil {
 				a.Invalidate()
