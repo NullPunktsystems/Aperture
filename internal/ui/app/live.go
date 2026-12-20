@@ -184,12 +184,20 @@ func (c *Controller) LoadReferenceAircraft(refID string) error {
 	if defaultRAM == "" {
 		defaultRAM = "PEC"
 	}
-	store, err := model.NewStore(m)
-	if err != nil {
-		return err
-	}
 	c.mu.Lock()
-	c.Store = store
+	if c.Store != nil {
+		if err := c.Store.Reset(m); err != nil {
+			c.mu.Unlock()
+			return err
+		}
+	} else {
+		store, err := model.NewStore(m)
+		if err != nil {
+			c.mu.Unlock()
+			return err
+		}
+		c.Store = store
+	}
 	c.ActiveRefID = refID
 	c.ProjectPath = ""
 	c.ProjectName = m.Meta.Name
