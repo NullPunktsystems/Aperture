@@ -234,9 +234,12 @@ func (p *FeatureTreePanel) buildRows(m *model.AircraftModel) []featureRow {
 
 	var rows []featureRow
 
-	// 1. Airframe Parametric Features (Fuselages, Canopies, S-Ducts, Wings, Canards, Fins)
+	// 1. Airframe Parametric Features (Fuselages, S-Ducts, Wings, Canards, Fins)
 	var airframeRows []featureRow
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		name := friendlyAirframeName(f.Name, f.Role, "Fuselage Loft")
 		tag := roleTag(f.Role, "FUS")
 		key := fmt.Sprintf("fus:%d", i)

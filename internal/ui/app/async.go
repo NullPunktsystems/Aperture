@@ -430,15 +430,6 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 	c.mu.Unlock()
 
 	isBlankCustom := isScratchOrOpenTubeCanvas(activeRef, cur)
-	hasExplicitCanopy := false
-	if cur != nil {
-		for _, f := range cur.Geometry.Fuselages {
-			if f.IsCanopy() {
-				hasExplicitCanopy = true
-				break
-			}
-		}
-	}
 
 	artMeshes := kinematics.BuildArticulatedMeshes(cur, rigSnap)
 	partByID := make(map[string]kinematics.MovingPart, len(rigSnap.Parts))
@@ -463,9 +454,7 @@ func (c *Controller) buildMovingPartSceneMeshes(cur *model.AircraftModel) []scen
 			kinematics.KindElevator, kinematics.KindRudder, kinematics.KindFlap, kinematics.KindSlat:
 			continue
 		case kinematics.KindCanopy:
-			if isBlankCustom && !hasExplicitCanopy {
-				continue
-			}
+			continue
 		case kinematics.KindTVCNozzle, kinematics.KindPropRotor:
 			if isBlankCustom {
 				continue

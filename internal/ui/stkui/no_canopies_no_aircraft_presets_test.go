@@ -13,6 +13,8 @@ import (
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/internal/ui/manifest"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 )
 
 func TestBlankProjectAddFuselageHasZeroCanopiesAndZeroGhostHardware(t *testing.T) {
@@ -63,6 +65,18 @@ func TestBlankProjectAddFuselageHasZeroCanopiesAndZeroGhostHardware(t *testing.T
 				t.Fatalf("unexpected canopy/cockpit component %q emitted in 3D scene", name)
 			}
 		}
+		if sc.Primary != nil {
+			for i, pid := range sc.Primary.PanelID {
+				if pid&scene.PanelFlagCockpitInterior != 0 {
+					t.Fatalf("triangle %d unexpectedly stamped with PanelFlagCockpitInterior", i)
+				}
+			}
+		}
+		for i, mp := range sc.MovingParts {
+			if strings.Contains(strings.ToLower(mp.Role), "canopy") {
+				t.Fatalf("sc.MovingParts[%d] unexpectedly emitted canopy role %q", i, mp.Role)
+			}
+		}
 	}
 }
 
@@ -74,6 +88,23 @@ func TestLegacyApertureJSONWithCanopiesKeyOpensCleanly(t *testing.T) {
 	t.Cleanup(func() { ctrl.Close() })
 
 	ctrl.AddFuselagePrimitive()
+	// Include a legacy role:"canopy" fuselage before saving so the bundle revision hash matches a real legacy file.
+	legacyModel, err := ctrl.Store.Snapshot().Clone()
+	if err != nil {
+		t.Fatalf("Clone: %v", err)
+	}
+	legacyModel.Geometry.Fuselages = append(legacyModel.Geometry.Fuselages, model.FuselageSpec{
+		ID:   "legacy-role-canopy",
+		Name: "Legacy Role Canopy",
+		Role: "canopy",
+		Sections: []model.FuselageSection{
+			{StationX: 0.5, Width: 0.4, Height: 0.3, Shape: "ellipse"},
+			{StationX: 2.0, Width: 0.8, Height: 0.5, Shape: "ellipse"},
+		},
+	})
+	if err := ctrl.SetModel(legacyModel); err != nil {
+		t.Fatalf("SetModel(legacyModel): %v", err)
+	}
 
 	tmpPath := filepath.Join(t.TempDir(), "legacy_canopies.aperture")
 	if _, err := ctrl.SaveActiveProjectAs(context.Background(), tmpPath); err != nil {
@@ -116,18 +147,42 @@ func TestLegacyApertureJSONWithCanopiesKeyOpensCleanly(t *testing.T) {
 	if err := reloaded.OpenLocalProject(tmpPath, ""); err != nil {
 		t.Fatalf("OpenLocalProject with legacy canopies key failed: %v", err)
 	}
-	snap := reloaded.Store.Snapshot()
-	for i, f := range snap.Geometry.Fuselages {
-		if f.IsCanopy() {
-			t.Fatalf("legacy canopies key leaked canopy fuselage[%d]: %+v", i, f)
-		}
-	}
 	if sc := reloaded.Scene(); sc != nil {
 		for _, name := range sc.CompNames {
 			low := strings.ToLower(name)
 			if strings.Contains(low, "canopy") || strings.Contains(low, "cockpit") {
 				t.Fatalf("legacy canopies key emitted scene component %q", name)
 			}
+		}
+		if sc.Primary != nil {
+			for i, pid := range sc.Primary.PanelID {
+				if pid&scene.PanelFlagCockpitInterior != 0 {
+					t.Fatalf("legacy canopy triangle %d unexpectedly stamped with PanelFlagCockpitInterior", i)
+				}
+			}
+		}
+		for i, mp := range sc.MovingParts {
+			if strings.Contains(strings.ToLower(mp.Role), "canopy") {
+				t.Fatalf("legacy canopy leaked into sc.MovingParts[%d] with role %q", i, mp.Role)
+			}
+		}
+	}
+
+	sh, err := NewShell(reloaded, "", false, nil)
+	if err != nil {
+		t.Fatalf("NewShell(reloaded): %v", err)
+	}
+	sh.syncState()
+	if partList, ok := sh.proj.State()["partList"].([]string); ok {
+		for _, name := range partList {
+			if strings.Contains(strings.ToLower(name), "canopy") {
+				t.Fatalf("legacy canopy fuselage leaked into Explorer partList: %q", name)
+			}
+		}
+	}
+	for _, row := range sh.inspectorState().treeRows {
+		if strings.Contains(strings.ToLower(row.Label), "canopy") {
+			t.Fatalf("legacy canopy fuselage leaked into Explorer treeRows: %q", row.Label)
 		}
 	}
 }

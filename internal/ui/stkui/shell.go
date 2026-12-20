@@ -173,7 +173,7 @@ func Run(cfg RunConfig) error {
 
 	var liveApp *stk.App
 	refTrim := strings.ToLower(strings.TrimSpace(cfg.RefAircraft))
-	startBlank := strings.TrimSpace(cfg.OpenPath) == "" && (refTrim == "" || refTrim == "blank" || refTrim == "new_blank")
+	startBlank := refTrim == "" || refTrim == "blank" || refTrim == "new_blank"
 	ctrl, err := uiapp.NewControllerWithOptions(func() {
 		if liveApp != nil {
 			liveApp.Invalidate()
@@ -712,11 +712,14 @@ func (s *Shell) syncState() {
 	ac, hwLayout := s.ctrl.ActiveAircraftForPhysics()
 	if ac != nil {
 		partCount := len(ac.Geometry.Fuselages) + len(ac.Geometry.Wings) + len(ac.Geometry.Nacelles)
-		st["partCountLabel"] = fmt.Sprintf("%d components", partCount)
 		partNames := make([]string, 0, partCount)
 		partIDs := make([]uint32, 0, partCount)
 		var compID uint32 = 1
 		for i, f := range ac.Geometry.Fuselages {
+			if f.IsCanopy() {
+				compID++
+				continue
+			}
 			name := strings.TrimSpace(f.Name)
 			if name == "" {
 				name = fmt.Sprintf("Fuselage %d", i+1)
@@ -743,6 +746,7 @@ func (s *Shell) syncState() {
 			partIDs = append(partIDs, compID)
 			compID++
 		}
+		st["partCountLabel"] = fmt.Sprintf("%d components", len(partIDs))
 		s.partCompIDs = partIDs
 		st["partList"] = partNames
 

@@ -108,10 +108,16 @@ func (c *Controller) ResetFeatureLocks() {
 
 // FeatureKeyForComp maps a 1-based 3D airframe ComponentID to its feature tree key ("fus:<i>" or "wing:<i>").
 func (c *Controller) FeatureKeyForComp(compID uint32) string {
-	if c == nil || compID == 0 || c.Store == nil {
+	if c == nil || compID == 0 {
 		return ""
 	}
-	m := c.Store.Snapshot()
+	c.mu.RLock()
+	store := c.Store
+	c.mu.RUnlock()
+	if store == nil {
+		return ""
+	}
+	m := store.Snapshot()
 	if m == nil {
 		return ""
 	}
