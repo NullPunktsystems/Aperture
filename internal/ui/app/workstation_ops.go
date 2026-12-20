@@ -213,12 +213,23 @@ func (c *Controller) HiddenCompAndHardwareSets(m *model.AircraftModel, hw *hardw
 				skipComps[uint32(i+1)] = true
 			}
 		}
+		nWing := len(m.Geometry.Wings)
 		for i := range m.Geometry.Wings {
 			if hidden[fmt.Sprintf("wing:%d", i)] {
 				if skipComps == nil {
 					skipComps = make(map[uint32]bool)
 				}
 				skipComps[uint32(nFus+i+1)] = true
+			}
+		}
+		for i, n := range m.Geometry.Nacelles {
+			if hidden[fmt.Sprintf("nac:%d", i)] ||
+				hidden[fmt.Sprintf("nacelle:%d", i)] ||
+				(n.ID != "" && (hidden["nac:"+n.ID] || hidden["nacelle:"+n.ID])) {
+				if skipComps == nil {
+					skipComps = make(map[uint32]bool)
+				}
+				skipComps[uint32(nFus+nWing+i+1)] = true
 			}
 		}
 	}

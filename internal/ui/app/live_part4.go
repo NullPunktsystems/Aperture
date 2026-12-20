@@ -10,6 +10,8 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/NullPunktsystems/Aperture/pkg/flight"
+	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/fastpng"
 )
 
@@ -169,4 +171,45 @@ func (c *Controller) cancelBackgroundPhysicsCoalesced() {
 		bc.mu.Unlock()
 	}
 	c.bgComputing.Store(false)
+}
+
+// StepFlightSim advances the live 6-DOF RK4 simulation by durationSec seconds
+// and pushes each resulting frame through the lock-free SPSC TelemetryRing.
+func (c *Controller) StepFlightSim(durationSec float64) {
+	c.mu.Lock()
+	lf := &c.LiveFlight
+	if lf.Coupled == nil || lf.Coupled.Sim == nil {
+		c.mu.Unlock()
+		return
+	}
+	const dt = 0.02
+	steps := int(math.Max(1, math.Round(durationSec/dt)))
+	for i := 0; i < steps; i++ {
+		u := lf.SimControl
+		tRel := lf.SimState.TimeS - lf.ManeuverStartT
+		switch lf.ActiveManeuver {
+		case "Pitch Doublet":
+			u.Controls[model.SlotElevator] += flight.EvalManeuverInput(flight.ManeuverDoublet, tRel, 0.05, 0.6, -0.06)
+		case "4g Pull-Up":
+			if tRel < 3.0 {
+				u.Controls[model.SlotElevator] -= 0.11
+			}
+		case "Roll Input":
+			u.Controls[model.SlotAileron] += flight.EvalManeuverInput(flight.ManeuverStep, tRel, 0.05, 0.8, 0.09)
+		}
+		lf.Coupled.Sim.StepRK4(&lf.SimState, &u, dt)
+		// Guard against numerical divergence during aggressive open-loop inputs
+		if math.IsNaN(lf.SimState.VelBody.X) || math.IsInf(lf.SimState.VelBody.X, 0) || lf.SimState.AltM < 10 {
+			if lf.TrimRes != nil {
+				lf.SimState = lf.TrimRes.State
+				lf.SimControl = lf.TrimRes.Input
+			}
+			lf.SimRunning = false
+			break
+		}
+		tf := stateToTelemetry(lf.SimState, u, lf.Coupled)
+		_ = c.Ring.Push(tf)
+	}
+	c.mu.Unlock()
+	c.DrainTelemetry()
 }

@@ -136,7 +136,7 @@ func (c *Controller) NewProjectAsync(templateID string, onDone func(error)) uint
 // LoadPresetAsync loads a built-in reference preset on a cancellable background worker,
 // cancelling any superseded load and discarding stale results (#88).
 func (c *Controller) LoadPresetAsync(refID string, onDone func(error)) uint64 {
-	return c.loadPresetOrTemplateAsync(refID, false, onDone)
+	return c.loadPresetOrTemplateAsync(refID, true, onDone)
 }
 
 func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bool, onDone func(error)) uint64 {
@@ -252,6 +252,7 @@ func (c *Controller) loadPresetOrTemplateAsync(refID string, clearProjectPath bo
 		c.physicsGen.Add(1)
 		c.mu.Unlock()
 
+		c.clearWave46Stores()
 		c.RefreshLivePhysics(ctx)
 		if ctx.Err() != nil || !c.isLatestLaneGen(AsyncLaneProjectLoad, gen) {
 			if onDone != nil {

@@ -31,6 +31,152 @@ func (c *Controller) Wave4ParentingSpecs() []parenting.AttachmentSpec {
 	return out
 }
 
+func (c *Controller) recordWave46B5Undo(desc string, undoFn, redoFn func()) {
+	c.mu.Lock()
+	c.pushB5EditLocked(desc, &b5EditPayload{
+		category: "custom",
+		undoFn:   undoFn,
+		redoFn:   redoFn,
+	})
+	c.mu.Unlock()
+	c.MarkDirty(DirtyLayout)
+}
+
+func cloneWave5Mission(cfg Wave5MissionBundle) Wave5MissionBundle {
+	cp := Wave5MissionBundle{
+		Segments: append([]mission.MissionSegment(nil), cfg.Segments...),
+	}
+	if cfg.PerfInput != nil {
+		p := *cfg.PerfInput
+		cp.PerfInput = &p
+	}
+	if cfg.RocketAscent != nil {
+		r := *cfg.RocketAscent
+		cp.RocketAscent = &r
+	}
+	return cp
+}
+
+func cloneWave5Staging(cfg *staging.RocketConfig) *staging.RocketConfig {
+	if cfg == nil {
+		return nil
+	}
+	cp := *cfg
+	cp.Stages = append([]staging.StageSpec(nil), cfg.Stages...)
+	return &cp
+}
+
+func cloneWave5Simulation(cfg Wave5SimulationBundle) Wave5SimulationBundle {
+	cp := Wave5SimulationBundle{
+		RocketPadEnabled:    cfg.RocketPadEnabled,
+		ShowWakeStreamlines: cfg.ShowWakeStreamlines,
+	}
+	if cfg.RocketPad != nil {
+		p := *cfg.RocketPad
+		cp.RocketPad = &p
+	}
+	if cfg.MouseYoke != nil {
+		m := *cfg.MouseYoke
+		cp.MouseYoke = &m
+	}
+	return cp
+}
+
+func cloneWave5TraceBridge(cfg Wave5TraceBridgeBundle) Wave5TraceBridgeBundle {
+	var cp Wave5TraceBridgeBundle
+	if cfg.Mount != nil {
+		m := *cfg.Mount
+		cp.Mount = &m
+	}
+	if cfg.BayEnvelope != nil {
+		b := *cfg.BayEnvelope
+		cp.BayEnvelope = &b
+	}
+	if cfg.ImportOpts != nil {
+		o := *cfg.ImportOpts
+		cp.ImportOpts = &o
+	}
+	return cp
+}
+
+func cloneWave6HighLift(cfg Wave6HighLiftBundle) Wave6HighLiftBundle {
+	cp := Wave6HighLiftBundle{
+		Devices:  append([]highlift.DeviceSpec(nil), cfg.Devices...),
+		Spoilers: append([]highlift.SpoilerSpec(nil), cfg.Spoilers...),
+	}
+	if cfg.Spoileron != nil {
+		s := *cfg.Spoileron
+		cp.Spoileron = &s
+	}
+	return cp
+}
+
+func cloneWave6Kinematics(cfg Wave6KinematicsBundle) Wave6KinematicsBundle {
+	cp := Wave6KinematicsBundle{
+		Propulsors: append([]geomkin.VectoringPropulsor(nil), cfg.Propulsors...),
+	}
+	if cfg.VariableSweep != nil {
+		v := *cfg.VariableSweep
+		cp.VariableSweep = &v
+	}
+	if cfg.WingFold != nil {
+		w := *cfg.WingFold
+		cp.WingFold = &w
+	}
+	if cfg.FoldingProp != nil {
+		f := *cfg.FoldingProp
+		cp.FoldingProp = &f
+	}
+	return cp
+}
+
+func cloneWave6LandingGear(cfg *gear.GearSystemConfig) *gear.GearSystemConfig {
+	if cfg == nil {
+		return nil
+	}
+	cp := *cfg
+	cp.Assemblies = append([]gear.AssemblyConfig(nil), cfg.Assemblies...)
+	return &cp
+}
+
+func cloneWave6Intakes(cfg Wave6IntakesBundle) Wave6IntakesBundle {
+	return Wave6IntakesBundle{
+		Intakes: append([]intake.IntakeSpec(nil), cfg.Intakes...),
+		SDucts:  append([]intake.SDuctSpec(nil), cfg.SDucts...),
+		Nozzles: append([]intake.NozzleSpec(nil), cfg.Nozzles...),
+	}
+}
+
+func cloneWave6Tanks(cfg Wave6TanksBundle) Wave6TanksBundle {
+	cp := Wave6TanksBundle{
+		Wingbox:  append([]tanks.WingboxTankSpec(nil), cfg.Wingbox...),
+		Fuselage: append([]tanks.FuselageTankSpec(nil), cfg.Fuselage...),
+	}
+	if cfg.BurnOpts != nil {
+		b := *cfg.BurnOpts
+		cp.BurnOpts = &b
+	}
+	return cp
+}
+
+func cloneWave6FOV(cfg Wave6FOVBundle) Wave6FOVBundle {
+	cp := Wave6FOVBundle{
+		Sensors: append([]fov.SensorFOVConfig(nil), cfg.Sensors...),
+	}
+	if cfg.Cockpit != nil {
+		ck := *cfg.Cockpit
+		cp.Cockpit = &ck
+	}
+	return cp
+}
+
+func (c *Controller) setWave4ParentingSpecsRaw(specs []parenting.AttachmentSpec) {
+	st := c.wave4State()
+	st.mu.Lock()
+	st.parentingSpecs = append([]parenting.AttachmentSpec(nil), specs...)
+	st.mu.Unlock()
+}
+
 // SetWave4ParentingSpecs replaces the stored component parenting attachment specs.
 func (c *Controller) SetWave4ParentingSpecs(specs []parenting.AttachmentSpec) {
 	if c == nil {
@@ -38,8 +184,14 @@ func (c *Controller) SetWave4ParentingSpecs(specs []parenting.AttachmentSpec) {
 	}
 	st := c.wave4State()
 	st.mu.Lock()
-	st.parentingSpecs = append([]parenting.AttachmentSpec(nil), specs...)
+	prev := append([]parenting.AttachmentSpec(nil), st.parentingSpecs...)
+	next := append([]parenting.AttachmentSpec(nil), specs...)
+	st.parentingSpecs = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update parenting attachments",
+		func() { c.setWave4ParentingSpecsRaw(prev) },
+		func() { c.setWave4ParentingSpecsRaw(next) },
+	)
 }
 
 // Wave4Fairings returns a copy of the stored aerodynamic fairing specifications.
@@ -61,8 +213,24 @@ func (c *Controller) SetWave4Fairings(specs []compgeom.FairingSpec) {
 	}
 	st := c.wave4State()
 	st.mu.Lock()
-	st.fairings = append([]compgeom.FairingSpec(nil), specs...)
+	prev := append([]compgeom.FairingSpec(nil), st.fairings...)
+	next := append([]compgeom.FairingSpec(nil), specs...)
+	st.fairings = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update fairings",
+		func() {
+			s := c.wave4State()
+			s.mu.Lock()
+			s.fairings = append([]compgeom.FairingSpec(nil), prev...)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave4State()
+			s.mu.Lock()
+			s.fairings = append([]compgeom.FairingSpec(nil), next...)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // SetWave5EquationVariable sets a parametric variable on the equation graph and persistence spec.
@@ -71,6 +239,9 @@ func (c *Controller) SetWave5EquationVariable(name string, val float64) error {
 		return nil
 	}
 	st := c.wave5State()
+	st.mu.RLock()
+	prev := snapshotWave5EquationsLocked(st)
+	st.mu.RUnlock()
 	if err := st.eqGraph.SetVariable(name, val); err != nil {
 		return err
 	}
@@ -80,7 +251,12 @@ func (c *Controller) SetWave5EquationVariable(name string, val float64) error {
 	}
 	delete(st.eqSpec.Equations, name)
 	st.eqSpec.Variables[name] = val
+	next := snapshotWave5EquationsLocked(st)
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Set equation variable "+name,
+		func() { c.restoreWave5Equations(prev) },
+		func() { c.restoreWave5Equations(next) },
+	)
 	return nil
 }
 
@@ -90,6 +266,9 @@ func (c *Controller) SetWave5EquationExpr(name, exprSrc string) error {
 		return nil
 	}
 	st := c.wave5State()
+	st.mu.RLock()
+	prev := snapshotWave5EquationsLocked(st)
+	st.mu.RUnlock()
 	if err := st.eqGraph.SetEquation(name, exprSrc); err != nil {
 		return err
 	}
@@ -99,7 +278,12 @@ func (c *Controller) SetWave5EquationExpr(name, exprSrc string) error {
 	}
 	delete(st.eqSpec.Variables, name)
 	st.eqSpec.Equations[name] = exprSrc
+	next := snapshotWave5EquationsLocked(st)
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Set equation "+name,
+		func() { c.restoreWave5Equations(prev) },
+		func() { c.restoreWave5Equations(next) },
+	)
 	return nil
 }
 
@@ -109,12 +293,20 @@ func (c *Controller) BindWave5Equation(varName, targetPath string) error {
 		return nil
 	}
 	st := c.wave5State()
+	st.mu.RLock()
+	prev := snapshotWave5EquationsLocked(st)
+	st.mu.RUnlock()
 	if err := st.eqGraph.Bind(varName, targetPath); err != nil {
 		return err
 	}
 	st.mu.Lock()
 	st.eqSpec.Bindings = st.eqGraph.Bindings()
+	next := snapshotWave5EquationsLocked(st)
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Bind equation "+varName,
+		func() { c.restoreWave5Equations(prev) },
+		func() { c.restoreWave5Equations(next) },
+	)
 	return nil
 }
 
@@ -158,19 +350,24 @@ func (c *Controller) SetWave5MissionConfig(cfg Wave5MissionBundle) {
 	}
 	st := c.wave5State()
 	st.mu.Lock()
-	cp := Wave5MissionBundle{
-		Segments: append([]mission.MissionSegment(nil), cfg.Segments...),
-	}
-	if cfg.PerfInput != nil {
-		p := *cfg.PerfInput
-		cp.PerfInput = &p
-	}
-	if cfg.RocketAscent != nil {
-		r := *cfg.RocketAscent
-		cp.RocketAscent = &r
-	}
-	st.mission = cp
+	prev := cloneWave5Mission(st.mission)
+	next := cloneWave5Mission(cfg)
+	st.mission = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update mission configuration",
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.mission = cloneWave5Mission(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.mission = cloneWave5Mission(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave5StagingConfig returns a copy of the stored multi-stage rocket configuration.
@@ -196,14 +393,24 @@ func (c *Controller) SetWave5StagingConfig(cfg *staging.RocketConfig) {
 	}
 	st := c.wave5State()
 	st.mu.Lock()
-	if cfg == nil {
-		st.stagingCfg = nil
-	} else {
-		cp := *cfg
-		cp.Stages = append([]staging.StageSpec(nil), cfg.Stages...)
-		st.stagingCfg = &cp
-	}
+	prev := cloneWave5Staging(st.stagingCfg)
+	next := cloneWave5Staging(cfg)
+	st.stagingCfg = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update staging configuration",
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.stagingCfg = cloneWave5Staging(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.stagingCfg = cloneWave5Staging(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave5SimulationConfig returns a copy of the stored simulation flags and 6-DOF configs.
@@ -236,22 +443,34 @@ func (c *Controller) SetWave5SimulationConfig(cfg Wave5SimulationBundle) {
 	}
 	st := c.wave5State()
 	st.mu.Lock()
-	st.snap.RocketPadEnabled = cfg.RocketPadEnabled
-	st.snap.ShowWakeStreamlines = cfg.ShowWakeStreamlines
-	cp := Wave5SimulationBundle{
-		RocketPadEnabled:    cfg.RocketPadEnabled,
-		ShowWakeStreamlines: cfg.ShowWakeStreamlines,
-	}
-	if cfg.RocketPad != nil {
-		p := *cfg.RocketPad
-		cp.RocketPad = &p
-	}
-	if cfg.MouseYoke != nil {
-		m := *cfg.MouseYoke
-		cp.MouseYoke = &m
-	}
-	st.simCfg = cp
+	prev := cloneWave5Simulation(st.simCfg)
+	prev.RocketPadEnabled = st.snap.RocketPadEnabled
+	prev.ShowWakeStreamlines = st.snap.ShowWakeStreamlines
+	next := cloneWave5Simulation(cfg)
+	st.snap.RocketPadEnabled = next.RocketPadEnabled
+	st.snap.ShowWakeStreamlines = next.ShowWakeStreamlines
+	st.simCfg = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update simulation configuration",
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			p := cloneWave5Simulation(prev)
+			s.snap.RocketPadEnabled = p.RocketPadEnabled
+			s.snap.ShowWakeStreamlines = p.ShowWakeStreamlines
+			s.simCfg = p
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			n := cloneWave5Simulation(next)
+			s.snap.RocketPadEnabled = n.RocketPadEnabled
+			s.snap.ShowWakeStreamlines = n.ShowWakeStreamlines
+			s.simCfg = n
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave5TraceBridgeConfig returns a copy of the stored Trace avionics bridge configuration.
@@ -285,21 +504,24 @@ func (c *Controller) SetWave5TraceBridgeConfig(cfg Wave5TraceBridgeBundle) {
 	}
 	st := c.wave5State()
 	st.mu.Lock()
-	var cp Wave5TraceBridgeBundle
-	if cfg.Mount != nil {
-		m := *cfg.Mount
-		cp.Mount = &m
-	}
-	if cfg.BayEnvelope != nil {
-		b := *cfg.BayEnvelope
-		cp.BayEnvelope = &b
-	}
-	if cfg.ImportOpts != nil {
-		o := *cfg.ImportOpts
-		cp.ImportOpts = &o
-	}
-	st.traceBridge = cp
+	prev := cloneWave5TraceBridge(st.traceBridge)
+	next := cloneWave5TraceBridge(cfg)
+	st.traceBridge = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update Trace bridge configuration",
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.traceBridge = cloneWave5TraceBridge(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave5State()
+			s.mu.Lock()
+			s.traceBridge = cloneWave5TraceBridge(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave6HighLiftConfig returns a copy of the stored Wave 6 high-lift configuration.
@@ -328,16 +550,24 @@ func (c *Controller) SetWave6HighLiftConfig(cfg Wave6HighLiftBundle) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	cp := Wave6HighLiftBundle{
-		Devices:  append([]highlift.DeviceSpec(nil), cfg.Devices...),
-		Spoilers: append([]highlift.SpoilerSpec(nil), cfg.Spoilers...),
-	}
-	if cfg.Spoileron != nil {
-		s := *cfg.Spoileron
-		cp.Spoileron = &s
-	}
-	st.highLift = cp
+	prev := cloneWave6HighLift(st.highLift)
+	next := cloneWave6HighLift(cfg)
+	st.highLift = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update high-lift configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.highLift = cloneWave6HighLift(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.highLift = cloneWave6HighLift(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave6KinematicsConfig returns a copy of the stored Wave 6 kinematics configuration.
@@ -373,23 +603,24 @@ func (c *Controller) SetWave6KinematicsConfig(cfg Wave6KinematicsBundle) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	cp := Wave6KinematicsBundle{
-		Propulsors: append([]geomkin.VectoringPropulsor(nil), cfg.Propulsors...),
-	}
-	if cfg.VariableSweep != nil {
-		v := *cfg.VariableSweep
-		cp.VariableSweep = &v
-	}
-	if cfg.WingFold != nil {
-		w := *cfg.WingFold
-		cp.WingFold = &w
-	}
-	if cfg.FoldingProp != nil {
-		f := *cfg.FoldingProp
-		cp.FoldingProp = &f
-	}
-	st.kinematics = cp
+	prev := cloneWave6Kinematics(st.kinematics)
+	next := cloneWave6Kinematics(cfg)
+	st.kinematics = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update kinematics configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.kinematics = cloneWave6Kinematics(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.kinematics = cloneWave6Kinematics(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // SetWave6FlightPhaseSchedule upserts a flight phase schedule on the controller's PhaseBook.
@@ -399,9 +630,29 @@ func (c *Controller) SetWave6FlightPhaseSchedule(sched flightfcs.PhaseSchedule) 
 	}
 	st := c.wave6State()
 	st.mu.Lock()
+	prev := Wave6FlightPhasesBundle{
+		ActivePhaseID: st.phases.ActivePhaseID(),
+		BlendProgress: st.phases.TransitionProgress(),
+		Schedules:     st.phases.ListPhases(),
+	}
 	err := st.phases.UpsertPhase(sched)
+	var next Wave6FlightPhasesBundle
+	if err == nil {
+		next = Wave6FlightPhasesBundle{
+			ActivePhaseID: st.phases.ActivePhaseID(),
+			BlendProgress: st.phases.TransitionProgress(),
+			Schedules:     st.phases.ListPhases(),
+		}
+	}
 	st.mu.Unlock()
-	return err
+	if err != nil {
+		return err
+	}
+	c.recordWave46B5Undo("Update flight phase schedule",
+		func() { c.restoreWave6FlightPhases(prev) },
+		func() { c.restoreWave6FlightPhases(next) },
+	)
+	return nil
 }
 
 // Wave6LandingGearConfig returns a copy of the stored Wave 6 landing gear configuration.
@@ -427,14 +678,24 @@ func (c *Controller) SetWave6LandingGearConfig(cfg *gear.GearSystemConfig) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	if cfg == nil {
-		st.landingGear = nil
-	} else {
-		cp := *cfg
-		cp.Assemblies = append([]gear.AssemblyConfig(nil), cfg.Assemblies...)
-		st.landingGear = &cp
-	}
+	prev := cloneWave6LandingGear(st.landingGear)
+	next := cloneWave6LandingGear(cfg)
+	st.landingGear = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update landing gear configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.landingGear = cloneWave6LandingGear(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.landingGear = cloneWave6LandingGear(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave6IntakesConfig returns a copy of the stored Wave 6 intake/S-duct/nozzle configuration.
@@ -460,12 +721,24 @@ func (c *Controller) SetWave6IntakesConfig(cfg Wave6IntakesBundle) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	st.intakes = Wave6IntakesBundle{
-		Intakes: append([]intake.IntakeSpec(nil), cfg.Intakes...),
-		SDucts:  append([]intake.SDuctSpec(nil), cfg.SDucts...),
-		Nozzles: append([]intake.NozzleSpec(nil), cfg.Nozzles...),
-	}
+	prev := cloneWave6Intakes(st.intakes)
+	next := cloneWave6Intakes(cfg)
+	st.intakes = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update intakes configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.intakes = cloneWave6Intakes(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.intakes = cloneWave6Intakes(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave6TanksConfig returns a copy of the stored Wave 6 volumetric tanks configuration.
@@ -494,16 +767,24 @@ func (c *Controller) SetWave6TanksConfig(cfg Wave6TanksBundle) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	cp := Wave6TanksBundle{
-		Wingbox:  append([]tanks.WingboxTankSpec(nil), cfg.Wingbox...),
-		Fuselage: append([]tanks.FuselageTankSpec(nil), cfg.Fuselage...),
-	}
-	if cfg.BurnOpts != nil {
-		b := *cfg.BurnOpts
-		cp.BurnOpts = &b
-	}
-	st.tanks = cp
+	prev := cloneWave6Tanks(st.tanks)
+	next := cloneWave6Tanks(cfg)
+	st.tanks = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update tanks configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.tanks = cloneWave6Tanks(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.tanks = cloneWave6Tanks(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // Wave6FOVConfig returns a copy of the stored Wave 6 cockpit/sensor FOV configuration.
@@ -531,15 +812,24 @@ func (c *Controller) SetWave6FOVConfig(cfg Wave6FOVBundle) {
 	}
 	st := c.wave6State()
 	st.mu.Lock()
-	cp := Wave6FOVBundle{
-		Sensors: append([]fov.SensorFOVConfig(nil), cfg.Sensors...),
-	}
-	if cfg.Cockpit != nil {
-		ck := *cfg.Cockpit
-		cp.Cockpit = &ck
-	}
-	st.fov = cp
+	prev := cloneWave6FOV(st.fov)
+	next := cloneWave6FOV(cfg)
+	st.fov = next
 	st.mu.Unlock()
+	c.recordWave46B5Undo("Update FOV configuration",
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.fov = cloneWave6FOV(prev)
+			s.mu.Unlock()
+		},
+		func() {
+			s := c.wave6State()
+			s.mu.Lock()
+			s.fov = cloneWave6FOV(next)
+			s.mu.Unlock()
+		},
+	)
 }
 
 // --- Exported ReferenceEnvelope Undo Command Helpers (Stage-2 Hook for wave5_seams_part2.go) ---

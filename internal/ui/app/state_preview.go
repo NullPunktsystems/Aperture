@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -142,11 +143,13 @@ func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string
 	}
 	var hwCompIDs []uint32
 	hwSym := false
+	var hwSnap *hardware.HardwareLayout
 	if hwID != "" && c.LiveHardware != nil {
 		hwCompIDs = resolveAllCompIDsInHardwareLayout(c.LiveHardware, hwID)
 		if it := c.LiveHardware.Find(hwID); it != nil {
 			hwSym = it.Symmetric
 		}
+		hwSnap = c.LiveHardware.Clone()
 	}
 	cur := c.Store.Snapshot()
 	c.mu.Unlock()
@@ -226,7 +229,17 @@ func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string
 	c.sceneSnap.Store(&sc)
 	c.sceneVersion.Add(1)
 	c.geomVersion.Add(1)
-	c.MarkDirty(DirtySceneGeom | DirtyCamera)
+	if hwID != "" && hwSnap != nil {
+		if it := hwSnap.Find(hwID); it != nil {
+			it.PositionCAD = it.PositionCAD.Add(delta)
+		}
+		c.updateFastMassDeltas(cur, hwSnap)
+	} else if compID > 0 && cur != nil {
+		if previewM := cloneModelWithTranslatedComps(cur, []uint32{compID}, delta); previewM != nil {
+			c.updateFastMassDeltas(previewM, nil)
+		}
+	}
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera | DirtyCharts)
 	return true
 }
 
@@ -249,7 +262,9 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 	}
 	hwTargetCompIDs := make(map[uint32]bool, len(hwIDs)*2)
 	hwMirrorCompIDs := make(map[uint32]bool, len(hwIDs))
+	var hwSnap *hardware.HardwareLayout
 	if len(hwIDs) > 0 && c.LiveHardware != nil {
+		hwSnap = c.LiveHardware.Clone()
 		for _, id := range hwIDs {
 			cids := resolveAllCompIDsInHardwareLayout(c.LiveHardware, id)
 			for idx, cid := range cids {
@@ -335,8 +350,48 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 	c.sceneSnap.Store(&sc)
 	c.sceneVersion.Add(1)
 	c.geomVersion.Add(1)
-	c.MarkDirty(DirtySceneGeom | DirtyCamera)
+	if cur != nil {
+		previewM := cur
+		if len(compIDs) > 0 {
+			if pm := cloneModelWithTranslatedComps(cur, compIDs, delta); pm != nil {
+				previewM = pm
+			}
+		}
+		if len(hwIDs) > 0 && hwSnap != nil {
+			for _, id := range hwIDs {
+				if it := hwSnap.Find(id); it != nil {
+					it.PositionCAD = it.PositionCAD.Add(delta)
+				}
+			}
+		}
+		c.updateFastMassDeltas(previewM, hwSnap)
+	}
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera | DirtyCharts)
 	return true
+}
+
+func cloneModelWithTranslatedComps(cur *model.AircraftModel, compIDs []uint32, delta math3d.Vec3) *model.AircraftModel {
+	if cur == nil || len(compIDs) == 0 {
+		return cur
+	}
+	cp, err := cur.Clone()
+	if err != nil || cp == nil {
+		return cur
+	}
+	nFus := len(cp.Geometry.Fuselages)
+	nWing := len(cp.Geometry.Wings)
+	nNac := len(cp.Geometry.Nacelles)
+	for _, cid := range compIDs {
+		sel := int(cid)
+		if sel >= 1 && sel <= nFus {
+			cp.Geometry.Fuselages[sel-1].OriginCAD = cp.Geometry.Fuselages[sel-1].OriginCAD.Add(delta)
+		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+			cp.Geometry.Wings[wIdx].OriginCAD = cp.Geometry.Wings[wIdx].OriginCAD.Add(delta)
+		} else if nIdx := sel - nFus - nWing - 1; nIdx >= 0 && nIdx < nNac {
+			cp.Geometry.Nacelles[nIdx].OriginCAD = cp.Geometry.Nacelles[nIdx].OriginCAD.Add(delta)
+		}
+	}
+	return cp
 }
 
 func isAirframeCompSymmetric(m *model.AircraftModel, compID uint32) bool {
@@ -350,6 +405,9 @@ func isAirframeCompSymmetric(m *model.AircraftModel, compID uint32) bool {
 	}
 	if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < len(m.Geometry.Wings) {
 		return m.Geometry.Wings[wIdx].Symmetric
+	}
+	if nIdx := sel - nFus - len(m.Geometry.Wings) - 1; nIdx >= 0 && nIdx < len(m.Geometry.Nacelles) {
+		return m.Geometry.Nacelles[nIdx].Symmetric
 	}
 	return false
 }

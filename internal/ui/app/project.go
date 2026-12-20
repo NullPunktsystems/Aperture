@@ -528,6 +528,10 @@ func (c *Controller) ApplyProjectBundle(
 	c.restoreB5BundleExtras(bundle.Settings)
 	c.restoreWave46Settings(bundle.Settings)
 
+	c.mu.Lock()
+	c.resetUndoAndDirtyLocked()
+	c.mu.Unlock()
+
 	c.RefreshLivePhysics(context.Background())
 	if sc := c.Scene(); sc != nil && sc.Primary != nil {
 		c.Camera.FitBBox(sc.Primary.BBox)
