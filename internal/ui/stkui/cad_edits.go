@@ -99,12 +99,15 @@ func (s *Shell) mutateWing(cmdID, desc string, fn func(w *model.WingSpec) bool) 
 }
 
 func (s *Shell) setActiveWingSpanM(spanM float64) bool {
-	if spanM < 1.0 {
-		spanM = 1.0
-	} else if spanM > 80.0 {
-		spanM = 80.0
+	if math.IsNaN(spanM) || math.IsInf(spanM, 0) {
+		return false
 	}
-	return s.mutateWing("stk_wing_span", fmt.Sprintf("Set wingspan %.2f m", spanM), func(w *model.WingSpec) bool {
+	if spanM < 0.01 {
+		spanM = 0.01
+	} else if spanM > 120.0 {
+		spanM = 120.0
+	}
+	return s.mutateWing("stk_wing_span", fmt.Sprintf("Set wingspan %.3f m", spanM), func(w *model.WingSpec) bool {
 		if len(w.Sections) < 2 {
 			return false
 		}
@@ -113,7 +116,7 @@ func (s *Shell) setActiveWingSpanM(spanM float64) bool {
 			targetHalf = spanM * 0.5
 		}
 		curHalf := math.Abs(w.Sections[len(w.Sections)-1].SpanY)
-		if curHalf < 1e-4 {
+		if curHalf < 1e-5 {
 			curHalf = 1.0
 		}
 		scale := targetHalf / curHalf
@@ -128,17 +131,20 @@ func (s *Shell) setActiveWingSpanM(spanM float64) bool {
 }
 
 func (s *Shell) setActiveWingRootChordM(chordM float64) bool {
-	if chordM < 0.2 {
-		chordM = 0.2
-	} else if chordM > 15.0 {
-		chordM = 15.0
+	if math.IsNaN(chordM) || math.IsInf(chordM, 0) {
+		return false
 	}
-	return s.mutateWing("stk_wing_root_chord", fmt.Sprintf("Set root chord %.2f m", chordM), func(w *model.WingSpec) bool {
+	if chordM < 0.005 {
+		chordM = 0.005
+	} else if chordM > 30.0 {
+		chordM = 30.0
+	}
+	return s.mutateWing("stk_wing_root_chord", fmt.Sprintf("Set root chord %.3f m", chordM), func(w *model.WingSpec) bool {
 		if len(w.Sections) < 2 {
 			return false
 		}
 		oldRoot := w.Sections[0].Chord
-		if oldRoot < 1e-4 {
+		if oldRoot < 1e-5 {
 			oldRoot = 1.0
 		}
 		taper := w.Sections[len(w.Sections)-1].Chord / oldRoot
@@ -146,27 +152,27 @@ func (s *Shell) setActiveWingRootChordM(chordM float64) bool {
 		if len(w.Sections) > 2 {
 			for i := 1; i < len(w.Sections)-1; i++ {
 				frac := float64(i) / float64(len(w.Sections)-1)
-				w.Sections[i].Chord = chordM * (1.0 - frac*(1.0-taper))
+				w.Sections[i].Chord = math.Max(0.005, chordM*(1.0-frac*(1.0-taper)))
 			}
 		}
-		w.Sections[len(w.Sections)-1].Chord = math.Max(0.1, chordM*taper)
+		w.Sections[len(w.Sections)-1].Chord = math.Max(0.005, chordM*taper)
 		return true
 	})
 }
 
 func (s *Shell) setActiveWingTaperPct(taperPct float64) bool {
-	taper := math.Max(0.10, math.Min(1.0, taperPct/100.0))
+	taper := math.Max(0.05, math.Min(1.5, taperPct/100.0))
 	return s.mutateWing("stk_wing_taper", fmt.Sprintf("Set taper ratio %.2f", taper), func(w *model.WingSpec) bool {
 		if len(w.Sections) < 2 {
 			return false
 		}
 		rootC := w.Sections[0].Chord
-		if rootC < 0.1 {
-			rootC = 1.0
+		if rootC < 0.005 {
+			rootC = 0.1
 		}
 		for i := 1; i < len(w.Sections); i++ {
 			frac := float64(i) / float64(len(w.Sections)-1)
-			w.Sections[i].Chord = math.Max(0.1, rootC*(1.0-frac*(1.0-taper)))
+			w.Sections[i].Chord = math.Max(0.005, rootC*(1.0-frac*(1.0-taper)))
 		}
 		return true
 	})

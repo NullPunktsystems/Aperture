@@ -5,27 +5,79 @@ isTabAirfoil: false
 isTabPaint: false
 isTabMoving: false
 isTabPhys: false
+isSelWing: true
+isSelFuselage: false
+isSelNacelle: false
+isSelPropeller: false
+isSelHardware: false
+isSelMassItem: false
+isSelMassOrHW: false
+showNumericInput: false
+numericDraft:
+numericFieldLabel: Value
 aircraftTitle: Aircraft
 aircraftCategory: General Aviation
 selectedPartName: Aircraft
 wingSpanM: 11.00 m
 rootChordM: 1.50 m
+tipChordM: 1.00 m
 wingAreaM2: 16.20 m2
 aspectRatio: 7.47
 sweepDeg: 0.0 deg
 dihedralDeg: 1.7 deg
+twistDeg: 0.0 deg
+incidenceDeg: 0.0 deg
 taperRatio: 0.67
+propSpanNorm: 300
+propRootChordNorm: 200
+propTipChordNorm: 150
 propSpanVal: 110
 propRootChordVal: 15
 propTaperPct: 67
 propSweepDeg: 0
 propDihedralDeg: 2
+propTwistDeg: 0
+propIncidenceDeg: 0
+propPosXNorm: 500
+propPosYNorm: 500
+propPosZNorm: 500
 propPosX: 0
 propPosY: 0
 propPosZ: 0
-posXLabel: 0.00 m
-posYLabel: 0.00 m
-posZLabel: 0.00 m
+posXLabel: 0.000 m
+posYLabel: 0.000 m
+posZLabel: 0.000 m
+wingControlListLabel: None
+wingCtrlPitchActive: false
+wingCtrlRollActive: false
+wingCtrlYawActive: false
+wingCtrlFlapActive: false
+fusLengthLabel: 8.20 m
+fusLengthNorm: 300
+fusStationCount: 5 stations
+fusFrontCapIdx: 3
+fusRearCapIdx: 2
+fusFrontCapLenLabel: 0.400 m
+fusRearCapLenLabel: 0.400 m
+fusFrontCapLenNorm: 250
+fusRearCapLenNorm: 250
+fusSkinLabel: 2.0 mm
+nacLengthLabel: 0.500 m
+nacLengthNorm: 200
+nacDiaLabel: 0.250 m
+nacDiaNorm: 200
+propPitchLabel: 0.150 m
+propPitchNorm: 200
+propBlades: 2
+propBladesLabel: 2 blades
+propConfigIdx: 0
+propTypeIdx: 0
+massItemKgLabel: 0.50 kg
+massItemKgNorm: 100
+massItemCategory: payload
+massPosXLabel: 0.000 m
+massPosYLabel: 0.000 m
+massPosZLabel: 0.000 m
 airfoilName: NACA 2412
 airfoilThickPct: 12
 airfoilCamberPct: 20
@@ -87,40 +139,187 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
             </vstack>
           </card>
 
+          <card if="showNumericInput">
+            <vstack gap="6">
+              <text>**Edit {{numericFieldLabel}}** (active units)</text>
+              <input bind="numericDraft" placeholder="Enter value..." on:change="prop_numeric_draft" />
+              <hstack gap="6" justify="end">
+                <button ghost on:click="prop_numeric_cancel">Cancel</button>
+                <button primary on:click="prop_commit_numeric">Apply</button>
+              </hstack>
+            </vstack>
+          </card>
+
           <vstack gap="8" if="isTabProps">
-            <accordion title="Wing Planform (Live 3D)" open="true">
-              <vstack gap="6">
-                <hstack justify="between" align="center">
-                  <text>Wingspan</text>
-                  <text mono>{{wingSpanM}}</text>
-                </hstack>
-                <slider bind="propSpanVal" min="20" max="650" on:change="prop_set_span" />
+            <vstack gap="8" if="isSelWing">
+              <accordion title="Wing Planform (Selected Wing)" open="true">
+                <vstack gap="6">
+                  <hstack justify="between" align="center">
+                    <text>Wingspan</text>
+                    <button ghost on:click="edit_span">{{wingSpanM}}</button>
+                  </hstack>
+                  <slider bind="propSpanNorm" min="0" max="1000" on:change="prop_set_span" />
 
-                <hstack justify="between" align="center">
-                  <text>Root Chord</text>
-                  <text mono>{{rootChordM}}</text>
-                </hstack>
-                <slider bind="propRootChordVal" min="4" max="120" on:change="prop_set_root_chord" />
+                  <hstack justify="between" align="center">
+                    <text>Root Chord</text>
+                    <button ghost on:click="edit_root_chord">{{rootChordM}}</button>
+                  </hstack>
+                  <slider bind="propRootChordNorm" min="0" max="1000" on:change="prop_set_root_chord" />
 
-                <hstack justify="between" align="center">
-                  <text>Taper Ratio</text>
-                  <text mono>{{taperRatio}}</text>
-                </hstack>
-                <slider bind="propTaperPct" min="15" max="100" on:change="prop_set_taper" />
+                  <hstack justify="between" align="center">
+                    <text>Tip Chord</text>
+                    <button ghost on:click="edit_tip_chord">{{tipChordM}}</button>
+                  </hstack>
+                  <slider bind="propTipChordNorm" min="0" max="1000" on:change="prop_set_tip_chord" />
 
-                <hstack justify="between" align="center">
-                  <text>LE Sweep</text>
-                  <text mono>{{sweepDeg}}</text>
-                </hstack>
-                <slider bind="propSweepDeg" min="-15" max="65" on:change="prop_set_sweep" />
+                  <hstack justify="between" align="center">
+                    <text>Taper Ratio</text>
+                    <text mono>{{taperRatio}}</text>
+                  </hstack>
+                  <slider bind="propTaperPct" min="5" max="120" on:change="prop_set_taper" />
 
-                <hstack justify="between" align="center">
-                  <text>Dihedral</text>
-                  <text mono>{{dihedralDeg}}</text>
-                </hstack>
-                <slider bind="propDihedralDeg" min="-15" max="20" on:change="prop_set_dihedral" />
-              </vstack>
-            </accordion>
+                  <hstack justify="between" align="center">
+                    <text>LE Sweep</text>
+                    <text mono>{{sweepDeg}}</text>
+                  </hstack>
+                  <slider bind="propSweepDeg" min="-20" max="65" on:change="prop_set_sweep" />
+
+                  <hstack justify="between" align="center">
+                    <text>Dihedral</text>
+                    <text mono>{{dihedralDeg}}</text>
+                  </hstack>
+                  <slider bind="propDihedralDeg" min="-15" max="25" on:change="prop_set_dihedral" />
+
+                  <hstack justify="between" align="center">
+                    <text>Twist (Washout)</text>
+                    <text mono>{{twistDeg}}</text>
+                  </hstack>
+                  <slider bind="propTwistDeg" min="-20" max="20" on:change="prop_set_twist" />
+
+                  <hstack justify="between" align="center">
+                    <text>Incidence</text>
+                    <text mono>{{incidenceDeg}}</text>
+                  </hstack>
+                  <slider bind="propIncidenceDeg" min="-15" max="20" on:change="prop_set_incidence" />
+                </vstack>
+              </accordion>
+
+              <accordion title="Control Surfaces &amp; Responses" open="true">
+                <vstack gap="6">
+                  <text>**Surfaces:** {{wingControlListLabel}}</text>
+                  <hstack gap="4">
+                    <button ghost on:click="wing_add_aileron">+ Ail</button>
+                    <button ghost on:click="wing_add_elevator">+ Elev</button>
+                    <button ghost on:click="wing_add_rudder">+ Rud</button>
+                    <button ghost on:click="wing_add_flap">+ Flap</button>
+                    <button ghost on:click="wing_add_elevon">+ Elevon</button>
+                  </hstack>
+                  <hstack gap="4">
+                    <button ghost active="wingCtrlPitchActive" on:click="wing_toggle_ctrl_pitch">Pitch</button>
+                    <button ghost active="wingCtrlRollActive" on:click="wing_toggle_ctrl_roll">Roll</button>
+                    <button ghost active="wingCtrlYawActive" on:click="wing_toggle_ctrl_yaw">Yaw</button>
+                    <button ghost active="wingCtrlFlapActive" on:click="wing_toggle_ctrl_flap">Flap</button>
+                  </hstack>
+                </vstack>
+              </accordion>
+            </vstack>
+
+            <vstack gap="8" if="isSelFuselage">
+              <accordion title="Fuselage Loft &amp; End Caps" open="true">
+                <vstack gap="6">
+                  <hstack justify="between" align="center">
+                    <text>Length</text>
+                    <button ghost on:click="edit_fus_length">{{fusLengthLabel}}</button>
+                  </hstack>
+                  <slider bind="fusLengthNorm" min="0" max="1000" on:change="fus_set_length" />
+
+                  <hstack justify="between" align="center">
+                    <text>Stations / Skin</text>
+                    <text mono>{{fusStationCount}} · {{fusSkinLabel}}</text>
+                  </hstack>
+
+                  <text>**Front End Cap**</text>
+                  <segmented bind="fusFrontCapIdx" on:change="fus_set_front_cap" items="Open, Flat, Point, Round, Ogive" />
+                  <hstack justify="between" align="center">
+                    <text>Front Cap Length</text>
+                    <text mono>{{fusFrontCapLenLabel}}</text>
+                  </hstack>
+                  <slider bind="fusFrontCapLenNorm" min="0" max="1000" on:change="fus_set_front_cap_len" />
+
+                  <text>**Rear End Cap**</text>
+                  <segmented bind="fusRearCapIdx" on:change="fus_set_rear_cap" items="Open, Flat, Point, Round, Ogive" />
+                  <hstack justify="between" align="center">
+                    <text>Rear Cap Length</text>
+                    <text mono>{{fusRearCapLenLabel}}</text>
+                  </hstack>
+                  <slider bind="fusRearCapLenNorm" min="0" max="1000" on:change="fus_set_rear_cap_len" />
+
+                  <hstack gap="6">
+                    <button primary on:click="fus_open_cse">2D CSE Editor</button>
+                    <button ghost on:click="fus_toggle_shape_mode">3D Shape Mode</button>
+                  </hstack>
+                </vstack>
+              </accordion>
+            </vstack>
+
+            <vstack gap="8" if="isSelNacelle">
+              <accordion title="Nacelle &amp; Propulsion Drive" open="true">
+                <vstack gap="6">
+                  <hstack justify="between" align="center">
+                    <text>Length</text>
+                    <text mono>{{nacLengthLabel}}</text>
+                  </hstack>
+                  <slider bind="nacLengthNorm" min="0" max="1000" on:change="nac_set_length" />
+
+                  <hstack justify="between" align="center">
+                    <text>Diameter</text>
+                    <button ghost on:click="edit_nac_dia">{{nacDiaLabel}}</button>
+                  </hstack>
+                  <slider bind="nacDiaNorm" min="0" max="1000" on:change="nac_set_diameter" />
+
+                  <vstack gap="6" if="isSelPropeller">
+                    <hstack justify="between" align="center">
+                      <text>Propeller Pitch</text>
+                      <button ghost on:click="edit_prop_pitch">{{propPitchLabel}}</button>
+                    </hstack>
+                    <slider bind="propPitchNorm" min="0" max="1000" on:change="nac_set_pitch" />
+
+                    <hstack justify="between" align="center">
+                      <text>Blades</text>
+                      <text mono>{{propBladesLabel}}</text>
+                    </hstack>
+                    <slider bind="propBlades" min="2" max="8" on:change="nac_set_blades" />
+
+                    <text>**Configuration**</text>
+                    <segmented bind="propConfigIdx" on:change="nac_set_config" items="Tractor, Pusher" />
+                  </vstack>
+
+                  <text>**Propulsion System**</text>
+                  <segmented bind="propTypeIdx" on:change="nac_set_propulsion_type" items="Electric, Piston, Rocket" />
+                </vstack>
+              </accordion>
+            </vstack>
+
+            <vstack gap="8" if="isSelMassOrHW">
+              <accordion title="Mass &amp; Packaging Properties" open="true">
+                <vstack gap="6">
+                  <hstack justify="between" align="center">
+                    <text>Category</text>
+                    <badge>{{massItemCategory}}</badge>
+                  </hstack>
+                  <hstack justify="between" align="center">
+                    <text>Mass</text>
+                    <button ghost on:click="edit_mass_kg">{{massItemKgLabel}}</button>
+                  </hstack>
+                  <slider bind="massItemKgNorm" min="0" max="1000" on:change="mass_set_kg" />
+
+                  <hstack gap="6">
+                    <button primary on:click="tree_add_mass_item">+ Mass Item</button>
+                    <button ghost on:click="open_hardware_modal">+ Hardware</button>
+                  </hstack>
+                </vstack>
+              </accordion>
+            </vstack>
 
             <accordion title="Position (CAD Origin)" open="true">
               <vstack gap="6">
@@ -128,19 +327,19 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
                   <text>Position X</text>
                   <text mono>{{posXLabel}}</text>
                 </hstack>
-                <slider bind="propPosX" min="-200" max="300" on:change="prop_set_pos_x" />
+                <slider bind="propPosXNorm" min="0" max="1000" on:change="prop_set_pos_x" />
 
                 <hstack justify="between" align="center">
                   <text>Position Y</text>
                   <text mono>{{posYLabel}}</text>
                 </hstack>
-                <slider bind="propPosY" min="-100" max="100" on:change="prop_set_pos_y" />
+                <slider bind="propPosYNorm" min="0" max="1000" on:change="prop_set_pos_y" />
 
                 <hstack justify="between" align="center">
                   <text>Position Z</text>
                   <text mono>{{posZLabel}}</text>
                 </hstack>
-                <slider bind="propPosZ" min="-50" max="80" on:change="prop_set_pos_z" />
+                <slider bind="propPosZNorm" min="0" max="1000" on:change="prop_set_pos_z" />
 
                 <hstack gap="6">
                   <button ghost on:click="fit_camera">Fit View</button>
@@ -164,6 +363,7 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
                   <button ghost on:click="airfoil_sc20714">SC(2)-0714</button>
                   <button ghost on:click="airfoil_clarky">Clark Y</button>
                 </hstack>
+                <button primary fullwidth on:click="wing_import_selig_dat">Import Selig .dat Airfoil...</button>
               </vstack>
             </accordion>
 
