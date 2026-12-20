@@ -1,8 +1,8 @@
 --- style
-topPill: radius=999 pad=3 glass=clear
+topPill: radius=999 pad=4 glass=clear
 railPill: radius=21 pad=4 glass=clear
 dockPanel: radius=16 pad=12 glass=frosted
 modalCard: radius=16 pad=16 glass=frosted
 subCard: radius=10 pad=10 glass=ultrathin
-statusBar: radius=0 pad=6 glass=obsidian
+statusBar: radius=0 pad=6 glass=frosted
 ---
