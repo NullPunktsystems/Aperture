@@ -332,9 +332,6 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 		OnViewportScroll: func(a *stk.App, _ string, ev stk.ScrollEvent) {
 			s.vp.onScroll(a, ev)
 		},
-		OnViewportKey: func(a *stk.App, _ string, ev stk.KeyEvent) {
-			s.handleKey(a, ev)
-		},
 		OnKey: func(a *stk.App, ev stk.KeyEvent) {
 			s.handleKey(a, ev)
 		},
