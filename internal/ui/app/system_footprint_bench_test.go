@@ -167,8 +167,10 @@ func TestIdleCPUZeroWakeup(t *testing.T) {
 	for _, mode := range modes {
 		var inv atomic.Int64
 		ctrl := setupIdleController(t, mode, &inv)
-		// Flush GC from prior tests in the same binary before sampling idle CPU.
+		// Flush GC and background heap scavenging from prior tests in the same binary before sampling idle CPU.
 		runtime.GC()
+		debug.FreeOSMemory()
+		time.Sleep(50 * time.Millisecond)
 		cpuBefore := processCPUTimeSec()
 		wallBefore := time.Now()
 		time.Sleep(perMode)

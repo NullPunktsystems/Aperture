@@ -1,13 +1,13 @@
 package stkui
 
 import (
-	"context"
-	"math"
+	"fmt"
 
 	"github.com/NullPunktsystems/santokki/stk"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
@@ -16,6 +16,20 @@ func (s *Shell) dispatch(cmd string) {
 	if s.onCommand != nil {
 		s.onCommand(cmd)
 	}
+}
+
+func (s *Shell) toggleTopMenu(name string) {
+	s.showCtxMenu = false
+	if s.activeTopMenu == name {
+		s.activeTopMenu = ""
+	} else {
+		s.activeTopMenu = name
+	}
+}
+
+func (s *Shell) closePopups() {
+	s.activeTopMenu = ""
+	s.showCtxMenu = false
 }
 
 func (s *Shell) applyWorkspaceSideEffects(idx int) {
@@ -53,41 +67,179 @@ func (s *Shell) loadRefAircraft(ref string) {
 	if s.ctrl == nil {
 		return
 	}
+	s.closePopups()
 	if err := s.ctrl.LoadReferenceAircraft(ref); err == nil {
 		s.showProjectHub = false
 		s.ctrl.SetStartScreenOpen(false)
-		if sc := s.ctrl.Scene(); sc != nil && sc.Primary != nil {
-			s.ctrl.Camera.FitBBox(sc.Primary.BBox)
-		}
-		s.statusHint = "Loaded " + ref
+		s.centerCameraOnAircraft()
+		s.fitCamera()
+		s.statusHint = "Loaded " + s.ctrl.ActiveAircraftShortName()
 		s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
 	}
 }
 
 func (s *Shell) buildActions() stk.Actions {
-	return stk.Actions{
-		// Top menu bar & global chrome
-		"menu_file": func(stk.Event) {
-			s.showProjectHub = !s.showProjectHub
+	a := stk.Actions{
+		// Top menu bar dropdown triggers
+		"menu_file":      func(stk.Event) { s.toggleTopMenu("file") },
+		"menu_edit":      func(stk.Event) { s.toggleTopMenu("edit") },
+		"menu_view":      func(stk.Event) { s.toggleTopMenu("view") },
+		"menu_aircraft":  func(stk.Event) { s.toggleTopMenu("aircraft") },
+		"menu_tools":     func(stk.Event) { s.toggleTopMenu("tools") },
+		"close_top_menu": func(stk.Event) { s.activeTopMenu = "" },
+
+		// File menu items
+		"file_new_blank": func(stk.Event) { s.loadRefAircraft("blank") },
+		"file_save": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				if p, err := s.ctrl.AutosaveNow(); err == nil && p != "" {
+					s.ctrl.MarkSaved()
+					s.statusHint = "Saved project snapshot"
+				} else {
+					s.statusHint = "Save queued"
+				}
+			}
+			s.dispatch("save_project")
 		},
-		"menu_edit": func(stk.Event) {
+		"file_quit": func(stk.Event) {
+			s.closePopups()
+			s.OpenQuitModal()
+		},
+
+		// Edit menu items
+		"edit_undo": func(stk.Event) {
+			s.closePopups()
 			if s.ctrl != nil {
 				if err := s.ctrl.Undo(); err == nil {
 					s.statusHint = "Undid last edit"
+				} else {
+					s.statusHint = "Nothing to undo"
 				}
 			}
 			s.dispatch("undo")
 		},
-		"menu_view": func(stk.Event) {
-			s.fitCamera()
+		"edit_redo": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				if err := s.ctrl.Redo(); err == nil {
+					s.statusHint = "Redid edit"
+				} else {
+					s.statusHint = "Nothing to redo"
+				}
+			}
+			s.dispatch("redo")
 		},
-		"menu_aircraft": func(stk.Event) {
-			s.showProjectHub = true
+		"edit_select_all": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil && len(s.partCompIDs) > 0 {
+				s.ctrl.SetMultiSelection(append([]uint32(nil), s.partCompIDs...), nil, false, true)
+				s.statusHint = fmt.Sprintf("Selected all %d parts", len(s.partCompIDs))
+			}
 		},
-		"menu_tools": func(stk.Event) {
-			s.OpenCmdPalette()
+		"edit_deselect": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.SetMultiSelection(nil, nil, false, true)
+				s.statusHint = "Selection cleared"
+			}
 		},
+
+		// View menu camera presets
+		"view_front": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.Camera.Snap(camera.PresetFront)
+				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Front View"
+			}
+		},
+		"view_side": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.Camera.Snap(camera.PresetRight)
+				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Side View"
+			}
+		},
+		"view_top": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.Camera.Snap(camera.PresetTop)
+				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Top View"
+			}
+		},
+		"view_iso": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.Camera.Snap(camera.PresetIso)
+				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Isometric View"
+			}
+		},
+
+		// Aircraft menu presets
+		"preset_c172":   func(stk.Event) { s.loadRefAircraft("c172") },
+		"preset_f16":    func(stk.Event) { s.loadRefAircraft("f16") },
+		"preset_b747":   func(stk.Event) { s.loadRefAircraft("b747") },
+		"preset_hale":   func(stk.Event) { s.loadRefAircraft("hale") },
+		"preset_5thgen": func(stk.Event) { s.loadRefAircraft("5thgen") },
+		"preset_arrow":  func(stk.Event) { s.loadRefAircraft("arrow-x1") },
+
+		// Tools menu component creation
+		"tools_add_wing": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddNeutralWingPrimitive()
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Wing"
+			}
+		},
+		"tools_add_fuselage": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddFuselagePrimitive()
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Fuselage"
+			}
+		},
+		"tools_add_htail": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddWingPrimitive("hstab", "Horizontal Tail", 3.6, 1.1, 0.55, 0.25, 0, true, math3d.Vec3{})
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Horizontal Tail"
+			}
+		},
+		"tools_add_vtail": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddWingPrimitive("vstab", "Vertical Tail", 2.2, 1.4, 0.65, 0.45, 1.5707963, false, math3d.Vec3{})
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Vertical Tail"
+			}
+		},
+		"tools_add_canard": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddWingPrimitive("canard", "Canard", 2.4, 0.75, 0.40, 0.25, 0, true, math3d.Vec3{})
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Canard"
+			}
+		},
+		"tools_add_nacelle": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddDropTankPrimitive()
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Nacelle / Pod"
+			}
+		},
+
+		// Global chrome
 		"switch_workspace": func(ev stk.Event) {
+			s.closePopups()
 			s.showProjectHub = false
 			if ev.Index >= 0 && ev.Index < len(WorkspaceScreens) {
 				s.workspaceIdx = ev.Index
@@ -95,12 +247,14 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 		"toggle_aero": func(stk.Event) {
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.ToggleIntentBar()
 			}
 			s.dispatch("toggle_intent_bar")
 		},
 		"open_cmd_palette": func(stk.Event) {
+			s.closePopups()
 			s.OpenCmdPalette()
 		},
 		"toggle_explorer": func(stk.Event) {
@@ -116,6 +270,7 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 		"toggle_theme": func(stk.Event) {
+			s.closePopups()
 			s.SetDarkTheme(!s.dark)
 			if s.ctrl != nil {
 				s.ctrl.MarkDirty(uiapp.DirtyTheme | uiapp.DirtyCamera)
@@ -128,6 +283,7 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 		"open_project_hub": func(stk.Event) {
+			s.closePopups()
 			s.showProjectHub = true
 			s.showCmdPalette = false
 		},
@@ -145,6 +301,7 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 		"toggle_cgnp": func(stk.Event) {
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.Viewport.ShowCGNP = !s.ctrl.Viewport.ShowCGNP
 				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -152,6 +309,7 @@ func (s *Shell) buildActions() stk.Actions {
 			s.dispatch("toggle_cgnp_overlay")
 		},
 		"toggle_gizmo": func(stk.Event) {
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.SetGizmoOverlayVisible(!s.ctrl.GizmoOverlayVisible())
 			}
@@ -207,11 +365,13 @@ func (s *Shell) buildActions() stk.Actions {
 			s.statusHint = "Added Canard"
 		},
 		"open_hardware_modal": func(stk.Event) {
+			s.closePopups()
 			s.showHardwareModal = true
 			s.showQuitModal = false
 			s.showCmdPalette = false
 		},
 		"align_parts": func(stk.Event) {
+			s.closePopups()
 			s.fitCamera()
 			s.dispatch("align_centerline")
 			s.statusHint = "Aligned view"
@@ -222,13 +382,13 @@ func (s *Shell) buildActions() stk.Actions {
 				return
 			}
 			switch ev.Index {
-			case 0: // EDGES
+			case 0:
 				s.ctrl.ViewportShading = gpuvk.ShadingCADWithEdges
 				s.ctrl.SetShadingState(swrast.ShadingMatte, false, s.ctrl.Colormap)
-			case 1: // SHADED
+			case 1:
 				s.ctrl.ViewportShading = gpuvk.ShadingCAD
 				s.ctrl.SetShadingState(swrast.ShadingMatte, false, s.ctrl.Colormap)
-			case 2: // WIRE
+			case 2:
 				s.ctrl.ViewportShading = gpuvk.ShadingWireframe
 				s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
 			}
@@ -248,182 +408,8 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 
-		// Explorer & Inspector
-		"select_fuselage": func(stk.Event) {
-			s.statusHint = "Selected Fuselage"
-			s.dispatch("select_fuselage")
-		},
-		"select_main_wing": func(stk.Event) {
-			s.statusHint = "Selected Main Wing"
-			s.dispatch("select_main_wing")
-		},
-		"select_htail": func(stk.Event) {
-			s.statusHint = "Selected Horizontal Tail"
-			s.dispatch("select_htail")
-		},
-		"select_vtail": func(stk.Event) {
-			s.statusHint = "Selected Vertical Stabilizer"
-			s.dispatch("select_vtail")
-		},
-		"select_propulsion": func(stk.Event) {
-			s.statusHint = "Selected Powerplant Bay"
-			s.dispatch("select_propulsion")
-		},
-		"switch_inspector_tab": func(ev stk.Event) {
-			s.inspectorTab = ev.Index
-		},
-		"fit_camera": func(stk.Event) {
-			s.fitCamera()
-		},
-		"refresh_physics": func(stk.Event) {
-			if s.ctrl != nil {
-				s.ctrl.RefreshLivePhysics(context.Background())
-				s.statusHint = "Physics recalculated"
-			}
-		},
-		"set_fuel_fraction": func(ev stk.Event) {
-			if s.ctrl == nil {
-				return
-			}
-			var pct float64
-			switch v := ev.Value.(type) {
-			case float32:
-				pct = float64(v)
-			case float64:
-				pct = v
-			case int:
-				pct = float64(v)
-			default:
-				return
-			}
-			frac := math.Max(0, math.Min(1, pct/100.0))
-			s.ctrl.SetHardwareFuelFraction(frac)
-			s.ctrl.MarkDirty(uiapp.DirtySceneAero | uiapp.DirtyCamera)
-		},
-
-		// Studio screen
-		"set_studio_mode": func(ev stk.Event) {
-			s.studioModeIdx = ev.Index
-			if s.ctrl == nil {
-				return
-			}
-			if ev.Index == 1 {
-				s.ctrl.SetShadingState(swrast.ShadingPathTrace, false, s.ctrl.Colormap)
-				s.statusHint = "Live RT Path Tracer"
-			} else {
-				s.ctrl.ViewportShading = gpuvk.ShadingStudioPBR
-				s.ctrl.SetShadingState(swrast.ShadingMatte, false, s.ctrl.Colormap)
-				s.statusHint = "Studio PBR"
-			}
-			s.ctrl.MarkDirty(uiapp.DirtyCamera)
-		},
-		"set_studio_env": func(ev stk.Event) {
-			s.studioEnvIdx = ev.Index
-			s.statusHint = "Updated Studio lighting"
-		},
-		"studio_render": func(stk.Event) {
-			s.dispatch("render_studio_still")
-			s.statusHint = "Studio render queued"
-		},
-
-		// Simulate screen
-		"set_sim_tab": func(ev stk.Event) {
-			s.simTabIdx = ev.Index
-			if s.ctrl != nil {
-				s.ctrl.SetAnalyzeSubTab(ev.Index)
-			}
-		},
-		"sim_update_condition": func(stk.Event) {
-			s.statusHint = "Flight condition updated"
-		},
-		"sim_run_sweep": func(stk.Event) {
-			if s.ctrl != nil {
-				s.ctrl.RefreshLivePhysics(context.Background())
-				s.statusHint = "Polar sweep complete"
-			}
-		},
-		"sim_toggle_cp": func(stk.Event) {
-			if s.ctrl != nil {
-				s.ctrl.ToggleShadingMode(swrast.ShadingColormap)
-				s.ctrl.MarkDirty(uiapp.DirtyCamera)
-			}
-		},
-
-		// Flight screen
-		"flight_toggle_play": func(stk.Event) {
-			if s.ctrl != nil {
-				s.ctrl.ToggleLiveFlight()
-			}
-		},
-		"set_fbw_mode": func(ev stk.Event) {
-			s.fbwModeIdx = ev.Index
-			s.statusHint = "FBW mode updated"
-		},
-		"flight_reset": func(stk.Event) {
-			if s.ctrl != nil {
-				s.ctrl.ResetFlightTrim()
-			}
-			s.dispatch("reset_flight_sim")
-			s.statusHint = "6-DOF reset"
-		},
-
-		// Optimize screen
-		"set_opt_objective": func(ev stk.Event) {
-			s.optObjectiveIdx = ev.Index
-		},
-		"opt_toggle_run": func(stk.Event) {
-			s.dispatch("toggle_evo_run")
-			s.statusHint = "Evolution toggled"
-		},
-		"opt_apply_best": func(stk.Event) {
-			s.dispatch("apply_evo_best")
-			s.statusHint = "Applied best candidate"
-		},
-
-		// Release screen
-		"set_release_tab": func(ev stk.Event) {
-			s.releaseTabIdx = ev.Index
-			if s.ctrl != nil {
-				s.ctrl.SetExportSubTab(ev.Index)
-			}
-		},
-		"export_blueprint": func(stk.Event) {
-			s.dispatch("export_blueprint_pdf")
-			s.statusHint = "Blueprint queued"
-		},
-		"export_step": func(stk.Event) {
-			s.dispatch("export_step")
-			s.statusHint = "STEP export queued"
-		},
-		"export_tdp": func(stk.Event) {
-			s.dispatch("export_tdp")
-			s.statusHint = "TDP export queued"
-		},
-
-		// Project Hub screen
-		"hub_load_f16": func(stk.Event) {
-			s.loadRefAircraft("f16")
-		},
-		"hub_load_5thgen": func(stk.Event) {
-			s.loadRefAircraft("5thgen")
-		},
-		"hub_load_bwb": func(stk.Event) {
-			s.loadRefAircraft("bwb")
-		},
-		"hub_load_uav": func(stk.Event) {
-			s.loadRefAircraft("uav")
-		},
-		"hub_resume": func(stk.Event) {
-			s.showProjectHub = false
-			if s.ctrl != nil {
-				s.ctrl.SetStartScreenOpen(false)
-			}
-		},
-
-		// Modals
-		"hw_category_change": func(ev stk.Event) {
-			s.hwCategoryIdx = ev.Index
-		},
+		// Modals & Hardware Catalog
+		"hw_category_change": func(ev stk.Event) { s.hwCategoryIdx = ev.Index },
 		"add_hw_fcc": func(stk.Event) {
 			if s.ctrl != nil {
 				_, _ = s.ctrl.AddHardwareFromCatalog("payload_pod_standard")
@@ -448,11 +434,11 @@ func (s *Shell) buildActions() stk.Actions {
 			s.showHardwareModal = false
 			s.statusHint = "Added Powerplant"
 		},
+
 		// Dynamic Explorer tree selection
 		"select_part": func(ev stk.Event) {
 			if s.ctrl != nil && ev.Index >= 0 && ev.Index < len(s.partCompIDs) {
-				s.ctrl.SelectedComp = s.partCompIDs[ev.Index]
-				s.ctrl.SelectedHardwareID = ""
+				s.ctrl.SetMultiSelection([]uint32{s.partCompIDs[ev.Index]}, nil, false, true)
 				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 				s.statusHint = "Selected " + s.ctrl.SelectedComponentLabel()
 			}
@@ -462,15 +448,14 @@ func (s *Shell) buildActions() stk.Actions {
 				if s.hwIDs[ev.Index] == "" {
 					s.showHardwareModal = true
 				} else if s.ctrl != nil {
-					s.ctrl.SelectedHardwareID = s.hwIDs[ev.Index]
-					s.ctrl.SelectedComp = 0
+					s.ctrl.SetMultiSelection(nil, []string{s.hwIDs[ev.Index]}, false, true)
 					s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
 					s.statusHint = "Selected hardware"
 				}
 			}
 		},
 
-		// Command Palette actions (auto-close after executing)
+		// Command Palette actions
 		"cmd_fit_camera": func(stk.Event) {
 			s.showCmdPalette = false
 			s.fitCamera()
@@ -496,6 +481,7 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 		"cmd_toggle_cgnp": func(stk.Event) {
 			s.showCmdPalette = false
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.Viewport.ShowCGNP = !s.ctrl.Viewport.ShowCGNP
 				s.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
@@ -503,19 +489,72 @@ func (s *Shell) buildActions() stk.Actions {
 		},
 		"cmd_toggle_theme": func(stk.Event) {
 			s.showCmdPalette = false
+			s.closePopups()
 			s.SetDarkTheme(!s.dark)
 		},
 
 		// Right-click CAD Context Menu (<popover>) actions
-		"close_ctx_menu": func(stk.Event) {
-			s.showCtxMenu = false
-		},
+		"close_ctx_menu": func(stk.Event) { s.showCtxMenu = false },
 		"ctx_fit": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			s.fitCamera()
 		},
+		"ctx_focus": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				if s.ctrl.IsFocusActive() {
+					s.ctrl.UnfocusPart()
+					s.statusHint = "Unfocused part"
+				} else if s.ctrl.SelectionCount() > 0 {
+					s.ctrl.FocusSelectedPart()
+					s.statusHint = "Focused " + s.ctrl.SelectedComponentLabel()
+				} else {
+					s.fitCamera()
+				}
+			}
+		},
+		"ctx_tool_move": func(stk.Event) {
+			s.closePopups()
+			s.activeTool = "move"
+			if s.ctrl != nil {
+				s.ctrl.SetGizmoTool("move")
+			}
+			s.statusHint = "Tool: Move (G)"
+		},
+		"ctx_tool_rotate": func(stk.Event) {
+			s.closePopups()
+			s.activeTool = "rotate"
+			if s.ctrl != nil {
+				s.ctrl.SetGizmoTool("rotate")
+			}
+			s.statusHint = "Tool: Rotate (R)"
+		},
+		"ctx_tool_scale": func(stk.Event) {
+			s.closePopups()
+			s.activeTool = "scale"
+			if s.ctrl != nil {
+				s.ctrl.SetGizmoTool("scale")
+			}
+			s.statusHint = "Tool: Scale (S)"
+		},
 		"ctx_add_part": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddNeutralWingPrimitive()
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Wing / Part"
+			}
+		},
+		"ctx_add_fuselage": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.AddFuselagePrimitive()
+				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				s.statusHint = "Added Fuselage"
+			}
+		},
+		"ctx_add_canard": func(stk.Event) {
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.AddWingPrimitive("canard", "Canard", 2.4, 0.75, 0.40, 0.25, 0, true, math3d.Vec3{})
 				s.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
@@ -523,39 +562,82 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 		"ctx_add_hw": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			s.showHardwareModal = true
 		},
 		"ctx_duplicate": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			if s.ctrl != nil && s.ctrl.DuplicateSelectedComponent() {
 				s.statusHint = "Duplicated selected component"
 			}
 		},
+		"ctx_mirror_y": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil && s.ctrl.MirrorSelected("Y") {
+				s.statusHint = "Mirrored across Y"
+			}
+		},
+		"ctx_toggle_sym": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil && s.ctrl.ToggleMirrorSelected() {
+				s.statusHint = "Toggled live symmetry"
+			}
+		},
+		"ctx_isolate": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil && (s.ctrl.SelectedComp > 0 || s.ctrl.SelectedHardwareID != "") {
+				s.ctrl.IsolateFeature(s.ctrl.SelectedComp, s.ctrl.SelectedHardwareID, s.ctrl.SelectedComponentLabel())
+				s.statusHint = "Isolated selected part"
+			}
+		},
+		"ctx_hide": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				if keyStr, lbl, ok := s.ctrl.FeatureKeyForSelection(); ok {
+					s.ctrl.ToggleFeatureHidden(keyStr, lbl)
+					s.statusHint = "Hid " + lbl
+				}
+			}
+		},
+		"ctx_unhide_all": func(stk.Event) {
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.ResetFeatureVisibility()
+				s.statusHint = "Unhid all parts"
+			}
+		},
 		"ctx_delete": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			if s.ctrl != nil && s.ctrl.DeleteSelectedIfUnlocked() {
 				s.statusHint = "Deleted selected component"
 			}
 		},
 		"ctx_xray": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			if s.ctrl != nil {
 				s.ctrl.ToggleShadingMode(swrast.ShadingXRay)
 				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Toggled X-Ray"
 			}
 		},
 		"ctx_wire": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			if s.ctrl != nil {
-				s.shadingIdx = 2
-				s.ctrl.ViewportShading = gpuvk.ShadingWireframe
-				s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
+				if s.ctrl.ViewportShading == gpuvk.ShadingWireframe {
+					s.shadingIdx = 0
+					s.ctrl.ViewportShading = gpuvk.ShadingCADWithEdges
+					s.ctrl.SetShadingState(swrast.ShadingMatte, false, s.ctrl.Colormap)
+				} else {
+					s.shadingIdx = 2
+					s.ctrl.ViewportShading = gpuvk.ShadingWireframe
+					s.ctrl.SetShadingState(swrast.ShadingWireframeHLR, false, s.ctrl.Colormap)
+				}
 				s.ctrl.MarkDirty(uiapp.DirtyCamera)
+				s.statusHint = "Toggled Wireframe"
 			}
 		},
 		"ctx_quad": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
 			if s.ctrl != nil {
 				if s.ctrl.Viewport.LayoutMode == uiapp.ViewModeQuadCAD {
 					s.viewLayoutIdx = 0
@@ -564,11 +646,16 @@ func (s *Shell) buildActions() stk.Actions {
 					s.viewLayoutIdx = 1
 					s.ctrl.SetViewportLayoutMode(uiapp.ViewModeQuadCAD)
 				}
+				s.statusHint = "Toggled Quad View"
 			}
 		},
 		"ctx_reset_cam": func(stk.Event) {
-			s.showCtxMenu = false
+			s.closePopups()
+			if s.ctrl != nil {
+				s.ctrl.Camera = camera.DefaultIso()
+			}
 			s.fitCamera()
+			s.statusHint = "Camera reset"
 		},
 
 		"close_modals": func(stk.Event) {
@@ -576,6 +663,7 @@ func (s *Shell) buildActions() stk.Actions {
 			s.showQuitModal = false
 			s.showCmdPalette = false
 			s.showCtxMenu = false
+			s.activeTopMenu = ""
 		},
 		"quit_discard": func(stk.Event) {
 			s.showQuitModal = false
@@ -590,6 +678,8 @@ func (s *Shell) buildActions() stk.Actions {
 			}
 		},
 	}
+	s.registerInspectorAndScreenActions(a)
+	return a
 }
 
 func (s *Shell) fitCamera() {

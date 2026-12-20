@@ -2,13 +2,19 @@
 hwCategoryIdx: 0
 cmdQuery:
 showCtxMenu: false
+ctxMenuOnPart: false
 ctxMenuX: 0
 ctxMenuY: 0
+showMenuFile: false
+showMenuEdit: false
+showMenuView: false
+showMenuAircraft: false
+showMenuTools: false
 ---
 
 --- ui
 <zstack>
-  <modal open="showHardwareModal" title="Hardware & Systems Catalog" width="520" gap="10" onclose="close_modals">
+  <modal open="showHardwareModal" title="Hardware &amp; Systems Catalog" width="520" gap="10" onclose="close_modals">
     <segmented bind="hwCategoryIdx" on:change="hw_category_change" items="Avionics, Propulsion, Power, Payload, Gear" />
     <divider />
     <text>Add certified open-data OEM hardware items directly into the internal airframe packaging bay.</text>
@@ -51,7 +57,7 @@ ctxMenuY: 0
     <hstack justify="end" gap="8">
       <button ghost on:click="close_modals">Cancel</button>
       <button ghost on:click="quit_discard">Discard</button>
-      <button primary on:click="quit_save">Save & Quit</button>
+      <button primary on:click="quit_save">Save &amp; Quit</button>
     </hstack>
   </modal>
 
@@ -71,12 +77,83 @@ ctxMenuY: 0
     </hstack>
   </modal>
 
-  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="220" onclose="close_ctx_menu">
-    <button class="treeRow" fullwidth on:click="ctx_fit">Focus / Fit Aircraft (F)</button>
-    <button class="treeRow" fullwidth on:click="ctx_add_part">Add Wing / Part</button>
-    <button class="treeRow" fullwidth on:click="ctx_add_hw">Add Hardware...</button>
+  <popover open="showMenuFile" x="10" y="52" width="240" onclose="close_top_menu">
+    <button class="treeRow" fullwidth on:click="file_new_blank">New Blank Aircraft</button>
+    <button class="treeRow" fullwidth on:click="open_project_hub">Open Project Hub...</button>
+    <button class="treeRow" fullwidth on:click="file_save">Save Project (.aperture)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="export_step">Export STEP (.step)</button>
+    <button class="treeRow" fullwidth on:click="export_iges">Export IGES (.iges)</button>
+    <button class="treeRow" fullwidth on:click="export_blueprint">Export ASME Y14.5 Blueprint</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="file_quit">Quit Aperture</button>
+  </popover>
+
+  <popover open="showMenuEdit" x="58" y="52" width="220" onclose="close_top_menu">
+    <button class="treeRow" fullwidth on:click="edit_undo">Undo (Ctrl+Z)</button>
+    <button class="treeRow" fullwidth on:click="edit_redo">Redo (Ctrl+Y)</button>
     <divider />
     <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate Selected</button>
+    <button class="treeRow" fullwidth on:click="ctx_delete">Delete Selected (Del)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="edit_select_all">Select All Parts</button>
+    <button class="treeRow" fullwidth on:click="edit_deselect">Deselect All (Esc)</button>
+  </popover>
+
+  <popover open="showMenuView" x="106" y="52" width="230" onclose="close_top_menu">
+    <button class="treeRow" fullwidth on:click="ctx_fit">Fit Aircraft (F)</button>
+    <button class="treeRow" fullwidth on:click="ctx_reset_cam">Reset Camera</button>
+    <button class="treeRow" fullwidth on:click="ctx_quad">Single 3D / Quad View (Q)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="view_front">Front View (1)</button>
+    <button class="treeRow" fullwidth on:click="view_side">Side View (2)</button>
+    <button class="treeRow" fullwidth on:click="view_top">Top View (3)</button>
+    <button class="treeRow" fullwidth on:click="view_iso">Isometric View (7)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="ctx_wire">Toggle Wireframe (W)</button>
+    <button class="treeRow" fullwidth on:click="ctx_xray">Toggle X-Ray (X)</button>
+    <button class="treeRow" fullwidth on:click="cmd_toggle_cgnp">Toggle CG / NP Markers</button>
+    <button class="treeRow" fullwidth on:click="toggle_gizmo">Toggle Transform Gizmo</button>
+    <button class="treeRow" fullwidth on:click="cmd_toggle_theme">Switch Dark / Light Theme</button>
+  </popover>
+
+  <popover open="showMenuAircraft" x="158" y="52" width="250" onclose="close_top_menu">
+    <button class="treeRow" fullwidth on:click="preset_c172">Cessna 172 (GA Trainer)</button>
+    <button class="treeRow" fullwidth on:click="preset_b747">Boeing 747 (Transonic Widebody)</button>
+    <button class="treeRow" fullwidth on:click="preset_hale">HALE UAV (High-Altitude Endurance)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="file_new_blank">New Custom Blank Canvas</button>
+  </popover>
+
+  <popover open="showMenuTools" x="230" y="52" width="230" onclose="close_top_menu">
+    <button class="treeRow" fullwidth on:click="tools_add_wing">+ Add Wing</button>
+    <button class="treeRow" fullwidth on:click="tools_add_fuselage">+ Add Fuselage</button>
+    <button class="treeRow" fullwidth on:click="tools_add_htail">+ Add Horizontal Tail</button>
+    <button class="treeRow" fullwidth on:click="tools_add_vtail">+ Add Vertical Tail</button>
+    <button class="treeRow" fullwidth on:click="tools_add_canard">+ Add Canard</button>
+    <button class="treeRow" fullwidth on:click="tools_add_nacelle">+ Add Nacelle / Pod</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="ctx_add_hw">+ Hardware Catalog...</button>
+    <button class="treeRow" fullwidth on:click="align_parts">Auto-Align &amp; Fit View</button>
+  </popover>
+
+  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="235" onclose="close_ctx_menu">
+    <button class="treeRow" fullwidth on:click="ctx_focus">Focus / Fit Selected (F)</button>
+    <button class="treeRow" fullwidth on:click="ctx_tool_move">Move Tool (G)</button>
+    <button class="treeRow" fullwidth on:click="ctx_tool_rotate">Rotate Tool (R)</button>
+    <button class="treeRow" fullwidth on:click="ctx_tool_scale">Scale Tool (S)</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="ctx_add_part">+ Add Wing / Part</button>
+    <button class="treeRow" fullwidth on:click="ctx_add_fuselage">+ Add Fuselage</button>
+    <button class="treeRow" fullwidth on:click="ctx_add_canard">+ Add Canard</button>
+    <button class="treeRow" fullwidth on:click="ctx_add_hw">+ Add Hardware...</button>
+    <divider />
+    <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate Selected</button>
+    <button class="treeRow" fullwidth on:click="ctx_mirror_y">Mirror Y (L &lt;-&gt; R)</button>
+    <button class="treeRow" fullwidth on:click="ctx_toggle_sym">Toggle Live Symmetry</button>
+    <button class="treeRow" fullwidth on:click="ctx_isolate">Isolate Part</button>
+    <button class="treeRow" fullwidth on:click="ctx_hide">Hide Part</button>
+    <button class="treeRow" fullwidth on:click="ctx_unhide_all">Unhide All Parts</button>
     <button class="treeRow" fullwidth on:click="ctx_delete">Delete Selected (Del)</button>
     <divider />
     <button class="treeRow" fullwidth on:click="ctx_xray">Toggle X-Ray (X)</button>

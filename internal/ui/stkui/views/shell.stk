@@ -10,12 +10,17 @@ isProjectHub: false
 showExplorer: false
 showInspector: true
 aeroActive: false
+menuFileActive: false
+menuEditActive: false
+menuViewActive: false
+menuAircraftActive: false
+menuToolsActive: false
 showBottomConsole: false
 showHardwareModal: false
 showQuitModal: false
 showCmdPalette: false
 themeLabel: Light
-aircraftName: F-16C Viper
+aircraftName: Cessna 172
 fpsLabel: 240 FPS
 gpuLabel: Vulkan 4x MSAA
 unitsLabel: SI
@@ -26,15 +31,14 @@ statusHint: Ready
 <zstack>
   <viewport id="main" />
 
-  <overlay anchor="top-left" inset-x="12" inset-y="8">
+  <overlay anchor="top-left" inset-x="10" inset-y="8">
     <glass class="topPill">
-      <hstack gap="4" align="center">
-        <button ghost on:click="menu_file">File</button>
-        <button ghost on:click="menu_edit">Edit</button>
-        <button ghost on:click="menu_view">View</button>
-        <button ghost on:click="menu_aircraft">Aircraft</button>
-        <button ghost on:click="menu_tools">Tools</button>
-        <badge accent>{{aircraftName}}</badge>
+      <hstack gap="2" align="center">
+        <button ghost active="menuFileActive" on:click="menu_file">File</button>
+        <button ghost active="menuEditActive" on:click="menu_edit">Edit</button>
+        <button ghost active="menuViewActive" on:click="menu_view">View</button>
+        <button ghost active="menuAircraftActive" on:click="menu_aircraft">Aircraft</button>
+        <button ghost active="menuToolsActive" on:click="menu_tools">Tools</button>
       </hstack>
     </glass>
   </overlay>
@@ -45,11 +49,11 @@ statusHint: Ready
     </glass>
   </overlay>
 
-  <overlay anchor="top-right" inset-x="12" inset-y="8">
+  <overlay anchor="top-right" inset-x="10" inset-y="8">
     <glass class="topPill">
-      <hstack gap="4" align="center">
+      <hstack gap="2" align="center">
         <button ghost active="aeroActive" on:click="toggle_aero">Aero</button>
-        <button ghost on:click="open_cmd_palette">Ctrl+K</button>
+        <button ghost on:click="open_cmd_palette">Cmd</button>
         <button ghost active="showExplorer" on:click="toggle_explorer">Explorer</button>
         <button ghost active="showInspector" on:click="toggle_inspector">Inspector</button>
         <button ghost on:click="toggle_theme">{{themeLabel}}</button>
@@ -71,9 +75,10 @@ statusHint: Ready
 
   <overlay anchor="bottom-left" inset-x="0" inset-y="0">
     <glass class="statusBar">
-      <hstack gap="14" justify="between" align="center">
+      <hstack gap="12" justify="between" align="center">
         <hstack gap="10" align="center">
-          <badge accent>{{fpsLabel}}</badge>
+          <badge accent>{{aircraftName}}</badge>
+          <badge>{{fpsLabel}}</badge>
           <text mono>{{gpuLabel}}</text>
           <text>{{statusHint}}</text>
         </hstack>

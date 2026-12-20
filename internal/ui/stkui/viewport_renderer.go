@@ -12,8 +12,10 @@ import (
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/camera"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/pick"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/render/swrast"
 )
 
@@ -50,6 +52,15 @@ type viewportEngine struct {
 
 	dragging       bool
 	panning        bool
+	marqueeActive  bool
+	marqueeStartX  float32
+	marqueeStartY  float32
+	marqueeEndX    float32
+	marqueeEndY    float32
+	gizmoAxis      int
+	gizmoMode      string
+	gizmoOrigin    math3d.Vec3
+	gizmoAccum     float64
 	lastX          float32
 	lastY          float32
 	lastScrollTime time.Time
@@ -58,12 +69,13 @@ type viewportEngine struct {
 	fpsWindowCount int
 	displayFPS     float64
 	renderMsEMA    float64
-	onRightClick   func(x, y float32)
-	onPartPicked   func(compID uint32)
+	onRightClick   func(x, y float32, onPart bool)
+	onPartPicked   func(compID uint32, multi bool)
+	onGizmoCommit  func(mode string, axis int, delta float64)
 }
 
 func newViewportEngine(ctrl *uiapp.Controller) *viewportEngine {
-	return &viewportEngine{ctrl: ctrl}
+	return &viewportEngine{ctrl: ctrl, gizmoAxis: -1}
 }
 
 func (e *viewportEngine) Close() {
@@ -96,46 +108,165 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		return
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
+	var commitMode string
+	var commitAxis int = -1
+	var commitDelta float64
+	var cbRightClick func(x, y float32, onPart bool)
+	var rightClickX, rightClickY float32
+	var rightClickOnPart bool
+	var cbPartPicked func(compID uint32, multi bool)
+	var pickedID uint32
+	var pickedMulti bool
 
 	switch ev.Kind {
 	case stk.PointerPrimaryClick:
 		compID := e.pickAtLocked(int(ev.X), int(ev.Y))
+		if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+			compID = 0
+		}
+		shiftHeld := ev.Modifiers.Contain(stk.ModShift)
 		if compID > 0 {
-			e.ctrl.SelectedComp = compID
-			e.ctrl.SelectedHardwareID = ""
-			e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
-			if e.onPartPicked != nil {
-				e.onPartPicked(compID)
+			hwID := e.ctrl.ResolveHardwareIDByCompID(compID)
+			if shiftHeld {
+				if hwID != "" {
+					e.ctrl.ToggleSelection(0, hwID, true)
+				} else {
+					e.ctrl.ToggleSelection(compID, "", true)
+				}
+			} else {
+				if hwID != "" {
+					e.ctrl.SetMultiSelection(nil, []string{hwID}, false, true)
+				} else {
+					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
+				}
 			}
+			e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
+			cbPartPicked = e.onPartPicked
+			pickedID = compID
+			pickedMulti = shiftHeld
+			if a != nil {
+				a.Invalidate()
+			}
+		} else if !shiftHeld {
+			e.ctrl.SetMultiSelection(nil, nil, false, true)
+			e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera)
+			cbPartPicked = e.onPartPicked
+			pickedID = 0
 			if a != nil {
 				a.Invalidate()
 			}
 		}
+
 	case stk.PointerSecondaryClick:
-		if e.onRightClick != nil {
-			e.onRightClick(ev.X, ev.Y)
+		compID := e.pickAtLocked(int(ev.X), int(ev.Y))
+		if _, isGizmo := pick.IsGizmoComp(compID); isGizmo {
+			compID = 0
 		}
+		if compID > 0 {
+			hwID := e.ctrl.ResolveHardwareIDByCompID(compID)
+			if !e.ctrl.IsComponentSelected(compID) && (hwID == "" || !e.ctrl.IsHardwareSelected(hwID)) {
+				if hwID != "" {
+					e.ctrl.SetMultiSelection(nil, []string{hwID}, false, true)
+				} else {
+					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
+				}
+			}
+			rightClickOnPart = true
+		}
+		cbRightClick = e.onRightClick
+		rightClickX = ev.X
+		rightClickY = ev.Y
 		if a != nil {
 			a.Invalidate()
 		}
+
 	case stk.PointerPress:
 		e.lastX = ev.X
 		e.lastY = ev.Y
-		if ev.Action == stk.CADPan || ev.Buttons.Contain(stk.ButtonTertiary) || (ev.Buttons.Contain(stk.ButtonPrimary) && ev.Modifiers.Contain(stk.ModShift)) {
+		e.gizmoAxis = -1
+		e.gizmoAccum = 0
+		e.marqueeActive = false
+
+		isPrimary := ev.Buttons.Contain(stk.ButtonPrimary)
+		isSecondary := ev.Buttons.Contain(stk.ButtonSecondary)
+		isMiddle := ev.Buttons.Contain(stk.ButtonTertiary)
+		ctrlHeld := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
+		shiftHeld := ev.Modifiers.Contain(stk.ModShift)
+
+		// 1. Check 3D Transform Gizmo handle hit first when a part is selected.
+		if isPrimary && !shiftHeld && !ctrlHeld && e.ctrl.GizmoOverlayVisible() && e.ctrl.SelectionCount() > 0 {
+			if axis, origin, ok := e.hitTestGizmoLocked(ev.X, ev.Y, ev.PhysW, ev.PhysH); ok {
+				e.gizmoAxis = axis
+				e.gizmoOrigin = origin
+				e.gizmoMode = e.ctrl.ActiveTool
+				if e.gizmoMode != "rotate" && e.gizmoMode != "scale" {
+					e.gizmoMode = "move"
+				}
+				e.ctrl.SetActiveGizmoAxis(axis)
+				e.dragging = false
+				e.panning = false
+				break
+			}
+		}
+
+		// 2. Ctrl+Primary drag => Marquee box multi-select.
+		if isPrimary && ctrlHeld {
+			e.marqueeActive = true
+			e.marqueeStartX = ev.X
+			e.marqueeStartY = ev.Y
+			e.marqueeEndX = ev.X
+			e.marqueeEndY = ev.Y
+			e.dragging = false
+			e.panning = false
+			break
+		}
+
+		// 3. Middle-drag, Right-drag, or Shift+Primary drag (CADPan) => Pan camera.
+		if ev.Action == stk.CADPan || isMiddle || isSecondary || (isPrimary && shiftHeld) {
 			e.panning = true
 			e.dragging = false
-		} else if ev.Action == stk.CADOrbit || ev.Buttons.Contain(stk.ButtonPrimary) {
+		} else if ev.Action == stk.CADOrbit || isPrimary {
 			e.dragging = true
 			e.panning = false
 		}
+
 	case stk.PointerDrag:
 		dx := float64(ev.X - e.lastX)
 		dy := float64(ev.Y - e.lastY)
 		e.lastX = ev.X
 		e.lastY = ev.Y
 		if ev.PhysW > 0 && ev.PhysH > 0 {
-			if ev.Action == stk.CADPan || e.panning {
+			if e.gizmoAxis >= 0 {
+				delta := e.projectGizmoDragDeltaLocked(e.gizmoOrigin, e.gizmoAxis, dx, dy, ev.PhysW, ev.PhysH)
+				if e.gizmoMode == "rotate" {
+					e.gizmoAccum += (dx - dy) * 0.45
+				} else if e.gizmoMode == "scale" {
+					e.gizmoAccum += delta * 0.25
+				} else {
+					e.gizmoAccum += delta
+					var vec math3d.Vec3
+					switch e.gizmoAxis {
+					case 0:
+						vec.X = e.gizmoAccum
+					case 1:
+						vec.Y = e.gizmoAccum
+					case 2:
+						vec.Z = e.gizmoAccum
+					}
+					comps, hws := e.ctrl.SelectedSnapshots()
+					e.ctrl.TranslatePreviewMultiInPlace(comps, hws, vec)
+					e.ctrl.MarkDirty(uiapp.DirtySceneGeom | uiapp.DirtyCamera)
+				}
+				if a != nil {
+					a.Invalidate()
+				}
+			} else if e.marqueeActive {
+				e.marqueeEndX = ev.X
+				e.marqueeEndY = ev.Y
+				if a != nil {
+					a.Invalidate()
+				}
+			} else if ev.Action == stk.CADPan || e.panning {
 				e.ctrl.Camera.Pan(dx/float64(ev.PhysW), dy/float64(ev.PhysH))
 				e.ctrl.MarkDirty(uiapp.DirtyCamera)
 				if a != nil {
@@ -149,13 +280,189 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 				}
 			}
 		}
+
 	case stk.PointerRelease, stk.PointerCancel:
+		if e.gizmoAxis >= 0 {
+			commitMode = e.gizmoMode
+			commitAxis = e.gizmoAxis
+			commitDelta = e.gizmoAccum
+			e.gizmoAxis = -1
+			e.gizmoAccum = 0
+			e.ctrl.SetActiveGizmoAxis(-1)
+		}
+		if e.marqueeActive {
+			e.marqueeActive = false
+			if math.Hypot(float64(e.marqueeEndX-e.marqueeStartX), float64(e.marqueeEndY-e.marqueeStartY)) > 6.0 {
+				e.applyMarqueeSelectionLocked(e.marqueeStartX, e.marqueeStartY, e.marqueeEndX, e.marqueeEndY)
+				cbPartPicked = e.onPartPicked
+				pickedMulti = true
+			}
+		}
 		e.dragging = false
 		e.panning = false
 		if a != nil {
 			a.Invalidate()
 		}
 	}
+	cbGizmoCommit := e.onGizmoCommit
+	e.mu.Unlock()
+
+	if commitAxis >= 0 && math.Abs(commitDelta) > 1e-6 && cbGizmoCommit != nil {
+		cbGizmoCommit(commitMode, commitAxis, commitDelta)
+	}
+	if cbPartPicked != nil {
+		cbPartPicked(pickedID, pickedMulti)
+	}
+	if cbRightClick != nil {
+		cbRightClick(rightClickX, rightClickY, rightClickOnPart)
+	}
+}
+
+func (e *viewportEngine) projectWorldLocked(pt math3d.Vec3, physW, physH int) (float64, float64, bool) {
+	if physW < 2 || physH < 2 {
+		return 0, 0, false
+	}
+	aspect := float64(physW) / float64(physH)
+	vp := e.ctrl.Camera.ViewProj(aspect)
+	x := float64(vp[0])*pt.X + float64(vp[4])*pt.Y + float64(vp[8])*pt.Z + float64(vp[12])
+	y := float64(vp[1])*pt.X + float64(vp[5])*pt.Y + float64(vp[9])*pt.Z + float64(vp[13])
+	w := float64(vp[3])*pt.X + float64(vp[7])*pt.Y + float64(vp[11])*pt.Z + float64(vp[15])
+	if w <= 1e-6 {
+		return 0, 0, false
+	}
+	sx := (x/w*0.5 + 0.5) * float64(physW)
+	sy := (0.5 - y/w*0.5) * float64(physH)
+	return sx, sy, true
+}
+
+func (e *viewportEngine) hitTestGizmoLocked(px, py float32, physW, physH int) (int, math3d.Vec3, bool) {
+	sc := e.ctrl.Scene()
+	var origin math3d.Vec3
+	axisLen := math.Max(0.75, math.Min(2.6, e.ctrl.Camera.Distance*0.13))
+	hasOrigin := false
+	if sc != nil && sc.Gizmo != nil && sc.Gizmo.Visible {
+		origin = sc.Gizmo.Origin
+		if sc.Gizmo.Scale > 0 {
+			axisLen = sc.Gizmo.Scale
+		}
+		hasOrigin = true
+	} else if cur := e.ctrl.ActiveModelSnapshot(); cur != nil {
+		var meshBuf *scene.MeshBuffer
+		if sc != nil {
+			meshBuf = sc.Primary
+		}
+		if cen, ok := e.ctrl.SelectionCentroid(cur, e.ctrl.ActiveHardwareSnapshot(), meshBuf); ok {
+			origin = cen
+			hasOrigin = true
+		}
+	}
+	if !hasOrigin {
+		return -1, math3d.Vec3{}, false
+	}
+
+	// Fast-path: check GPU/swrast pick buffer for reserved gizmo axis IDs.
+	if cid := e.pickAtLocked(int(px), int(py)); cid > 0 {
+		if axis, isGizmo := pick.IsGizmoComp(cid); isGizmo && axis >= 0 && axis <= 2 {
+			return axis, origin, true
+		}
+	}
+
+	// Fallback: 2D screen-space segment distance to projected X/Y/Z gizmo arrows.
+	ox, oy, okO := e.projectWorldLocked(origin, physW, physH)
+	if !okO {
+		return -1, math3d.Vec3{}, false
+	}
+	dirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+	bestAxis := -1
+	bestDist := 18.0
+	for axis, d := range dirs {
+		ex, ey, okE := e.projectWorldLocked(origin.Add(d.Scale(axisLen)), physW, physH)
+		if !okE {
+			continue
+		}
+		dist := pointToSegDist2D(float64(px), float64(py), ox, oy, ex, ey)
+		if dist < bestDist {
+			bestDist = dist
+			bestAxis = axis
+		}
+	}
+	if bestAxis >= 0 {
+		return bestAxis, origin, true
+	}
+	return -1, math3d.Vec3{}, false
+}
+
+func (e *viewportEngine) projectGizmoDragDeltaLocked(origin math3d.Vec3, axis int, dx, dy float64, physW, physH int) float64 {
+	dirs := [3]math3d.Vec3{{X: 1}, {Y: 1}, {Z: 1}}
+	dir := dirs[axis%3]
+	ox, oy, okO := e.projectWorldLocked(origin, physW, physH)
+	ex, ey, okE := e.projectWorldLocked(origin.Add(dir), physW, physH)
+	if okO && okE {
+		ax := ex - ox
+		ay := ey - oy
+		lenSq := ax*ax + ay*ay
+		if lenSq > 4.0 {
+			return (dx*ax + dy*ay) / lenSq
+		}
+	}
+	wpp := e.ctrl.Camera.WorldPerPixel(physH, e.ctrl.Camera.Distance)
+	return (dx - dy) * wpp
+}
+
+func (e *viewportEngine) applyMarqueeSelectionLocked(x0, y0, x1, y1 float32) {
+	minX := int(math.Min(float64(x0), float64(x1)))
+	maxX := int(math.Max(float64(x0), float64(x1)))
+	minY := int(math.Min(float64(y0), float64(y1)))
+	maxY := int(math.Max(float64(y0), float64(y1)))
+	if maxX-minX < 4 || maxY-minY < 4 {
+		return
+	}
+	const steps = 12
+	seenComp := make(map[uint32]struct{})
+	seenHW := make(map[string]struct{})
+	var comps []uint32
+	var hws []string
+	for iy := 0; iy <= steps; iy++ {
+		py := minY + (maxY-minY)*iy/steps
+		for ix := 0; ix <= steps; ix++ {
+			px := minX + (maxX-minX)*ix/steps
+			cid := e.pickAtLocked(px, py)
+			if cid == 0 {
+				continue
+			}
+			if _, isGizmo := pick.IsGizmoComp(cid); isGizmo {
+				continue
+			}
+			if hwID := e.ctrl.ResolveHardwareIDByCompID(cid); hwID != "" {
+				if _, ok := seenHW[hwID]; !ok {
+					seenHW[hwID] = struct{}{}
+					hws = append(hws, hwID)
+				}
+			} else if _, ok := seenComp[cid]; !ok {
+				seenComp[cid] = struct{}{}
+				comps = append(comps, cid)
+			}
+		}
+	}
+	if len(comps) > 0 || len(hws) > 0 {
+		e.ctrl.SetMultiSelection(comps, hws, true, true)
+		e.ctrl.MarkDirty(uiapp.DirtyLayout | uiapp.DirtyCamera | uiapp.DirtySceneGeom)
+	}
+}
+
+func pointToSegDist2D(px, py, ax, ay, bx, by float64) float64 {
+	dx, dy := bx-ax, by-ay
+	lenSq := dx*dx + dy*dy
+	if lenSq < 1e-9 {
+		return math.Hypot(px-ax, py-ay)
+	}
+	t := ((px-ax)*dx + (py-ay)*dy) / lenSq
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(px-(ax+t*dx), py-(ay+t*dy))
 }
 
 func (e *viewportEngine) pickAtLocked(x, y int) uint32 {

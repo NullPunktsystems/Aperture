@@ -23,6 +23,7 @@ exportStatusLabel: ASME Y14.5 Technical Data Package
         <divider vertical height="18" />
         <button primary on:click="export_blueprint">Generate 3-View PDF</button>
         <button ghost on:click="export_step">Export STEP</button>
+        <button ghost on:click="export_iges">Export IGES</button>
         <button ghost on:click="export_tdp">Export TDP</button>
       </hstack>
     </glass>
