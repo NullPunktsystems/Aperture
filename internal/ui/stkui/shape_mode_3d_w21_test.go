@@ -169,6 +169,21 @@ func TestFuselageShapeMode3D_DoubleClick_PerimeterAndCapDrag_Undo(t *testing.T) 
 	if ctrl.SelectedFuselageIndex() != 0 {
 		t.Fatalf("expected fuselage 0 to stay selected, got %d", ctrl.SelectedFuselageIndex())
 	}
+
+	// Regression (#9): clicking a part immediately after a shape-handle drag must still pick it.
+	ctrl.SetMultiSelection(nil, nil, false, true)
+	sh.vp.render(physW, physH, true)
+	sh.vp.onPointer(nil, stk.PointerEvent{
+		Kind:    stk.PointerPrimaryClick,
+		Buttons: stk.ButtonPrimary,
+		X:       fx,
+		Y:       fy,
+		PhysW:   physW,
+		PhysH:   physH,
+	})
+	if ctrl.SelectedFuselageIndex() != 0 {
+		t.Fatalf("expected click immediately after shape-handle drag to pick fuselage 0, got %d", ctrl.SelectedFuselageIndex())
+	}
 }
 
 func TestWingShapeMode3D_DoubleClick_Split_DragHandles_AndControls_Undo(t *testing.T) {
@@ -363,6 +378,35 @@ func TestWingShapeMode3D_VerticalFin90Deg_ZeroNaNInf(t *testing.T) {
 	dragViewportHandle(sh.vp, tx, ty, tx, ty-35, physW, physH)
 	lex, ley := findShapeHandleScreenPos(t, sh.vp, shapeHandleWingLE, 1, "", physW, physH)
 	dragViewportHandle(sh.vp, lex, ley, lex+25, ley-20, physW, physH)
+
+	// Pure LE sweep drag along local X (zero Z delta) must preserve 90° vertical-fin dihedral.
+	sh.vp.mu.Lock()
+	vstab := ctrl.Store.Snapshot().Geometry.Wings[0]
+	vstab.Sections[0].Dihedral = math.Pi * 0.5
+	vstab.Sections[1].Dihedral = math.Pi * 0.5
+	lePts, _, _, _, _ := wingAnchorsSTK(vstab)
+	ox, oy, okO := sh.vp.projectWorldLocked(lePts[1], physW, physH)
+	ex, ey, okE := sh.vp.projectWorldLocked(lePts[1].Add(math3d.Vec3{X: 0.4}), physW, physH)
+	if !okO || !okE {
+		sh.vp.mu.Unlock()
+		t.Fatal("failed to project vertical fin LE sweep vector")
+	}
+	sweepDrag := shapeHandleDragState{
+		active:     true,
+		kind:       shapeHandleWingLE,
+		compIdx:    0,
+		sectionIdx: 1,
+		origin:     lePts[1],
+		startX:     float32(ox),
+		startY:     float32(oy),
+		origWing:   cloneWingSpecSTK(vstab),
+	}
+	swept := sh.vp.computeWingFromDragLocked(&sweepDrag, float32(ex), float32(ey), physW, physH)
+	sh.vp.mu.Unlock()
+	if math.Abs(swept.Sections[1].Dihedral-math.Pi*0.5) > 1e-5 {
+		t.Fatalf("expected pure 90° vertical fin LE sweep drag to preserve pi/2 dihedral, got %.6f rad (%.2f deg)",
+			swept.Sections[1].Dihedral, swept.Sections[1].Dihedral*180.0/math.Pi)
+	}
 
 	for i, sec := range ctrl.Store.Snapshot().Geometry.Wings[0].Sections {
 		for _, v := range []float64{sec.SpanY, sec.Chord, sec.SweepRad, sec.Dihedral} {

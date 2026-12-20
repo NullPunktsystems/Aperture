@@ -319,6 +319,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		e.gizmoAxis = -1
 		e.gizmoAccum = 0
 		e.shapeDrag = shapeHandleDragState{}
+		e.shapeClickConsumed = false
 		e.marqueeActive = false
 
 		isPrimary := ev.Buttons.Contain(stk.ButtonPrimary)
@@ -455,11 +456,16 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 	case stk.PointerRelease, stk.PointerCancel:
 		cancelled := ev.Kind == stk.PointerCancel
 		if e.shapeDrag.active {
+			if e.shapeDrag.moved || cancelled {
+				e.shapeClickConsumed = false
+			}
 			if !cancelled {
 				commitShape = e.shapeDrag
 			}
 			e.shapeDrag = shapeHandleDragState{}
 			e.ctrl.ClearPreview()
+		} else if cancelled {
+			e.shapeClickConsumed = false
 		}
 		if e.gizmoAxis >= 0 {
 			if !cancelled {

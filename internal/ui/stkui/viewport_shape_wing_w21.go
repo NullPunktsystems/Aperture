@@ -445,7 +445,12 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 
 			baseY := origDS * cosD
 			baseZ := origDS * sinD
-			newDih := clampF64(math.Atan2(baseZ+dZ, math.Max(0.05, baseY)), -math.Pi*0.49, math.Pi*0.50)
+			nextY := math.Max(0.0, baseY)
+			nextZ := baseZ + dZ
+			newDih := origDih
+			if math.Hypot(nextY, nextZ) > 1e-6 {
+				newDih = clampF64(math.Atan2(nextZ, nextY), -math.Pi*0.49, math.Pi*0.50)
+			}
 			next.Sections[sIdx].Dihedral = newDih
 			if len(next.Sections) == 2 && sIdx == 1 {
 				if math.Abs(st.origWing.Sections[0].Dihedral-st.origWing.Sections[1].Dihedral) < 1e-6 ||
