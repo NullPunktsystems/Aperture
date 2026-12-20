@@ -25,6 +25,12 @@ func main() {
 	// Strictly route all logs to stderr so stdio JSON-RPC stdout is never polluted.
 	log.SetOutput(os.Stderr)
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 
 	var (
 		useStdio  = flag.Bool("stdio", true, "Serve MCP over newline-delimited stdio")
@@ -56,7 +62,7 @@ func main() {
 			var err error
 			sock, err = mcp.DiscoverIDESocket()
 			if err != nil {
-				log.Fatalf("aperture-mcp: %v", err)
+				return fmt.Errorf("aperture-mcp: %w", err)
 			}
 		}
 		resolvedIDESock = sock
@@ -66,7 +72,7 @@ func main() {
 		hb := livebackend.New()
 		if *project != "" {
 			if _, err := hb.OpenProject(ctx, *project); err != nil {
-				log.Fatalf("aperture-mcp: open project %s: %v", *project, err)
+				return fmt.Errorf("aperture-mcp: open project %s: %w", *project, err)
 			}
 			log.Printf("aperture-mcp: opened project %s", *project)
 		}
@@ -83,7 +89,7 @@ func main() {
 		Budget:    budget,
 		HumanMode: *humanMode,
 	})
-	defer srv.Shutdown()
+	defer srv.Shutdown() //syubil:ignore SYUBIL031 reason="mcp.Server.Shutdown has no error return"
 
 	uiPlaySock := *uiIPC
 	if uiPlaySock == "" && *attachIDE && *humanMode {
@@ -91,7 +97,7 @@ func main() {
 	}
 	if uiPlaySock != "" {
 		if err := srv.RegisterUIPlayTools(uiplay.NewIPCDriver(uiPlaySock)); err != nil {
-			log.Fatalf("aperture-mcp: register uiplay tools: %v", err)
+			return fmt.Errorf("aperture-mcp: register uiplay tools: %w", err)
 		}
 		log.Printf("aperture-mcp: registered 9 uiplay GUI tools via IPC %s", uiPlaySock)
 	}
@@ -106,7 +112,7 @@ func main() {
 		})
 		_ = mgr.Discover()
 		if err := srv.RegisterPluginTools(mgr); err != nil {
-			log.Fatalf("aperture-mcp: register plugin tools: %v", err)
+			return fmt.Errorf("aperture-mcp: register plugin tools: %w", err)
 		}
 		log.Printf("aperture-mcp: registered 7 user plugin MCP tools (%d discovered)", len(mgr.List()))
 	}
@@ -125,20 +131,22 @@ func main() {
 			<-ctx.Done()
 			shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = httpSrv.Shutdown(shCtx)
+			if err := httpSrv.Shutdown(shCtx); err != nil {
+				log.Printf("aperture-mcp: http shutdown: %v", err)
+			}
 		}()
 		log.Printf("aperture-mcp: listening on http://%s/mcp (mode=%s)", *httpAddr, backend.Mode())
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("aperture-mcp: http server error: %v", err)
+			return fmt.Errorf("aperture-mcp: http server error: %w", err)
 		}
-		return
+		return nil
 	}
 
 	if *useStdio {
 		tr := mcp.NewStdioTransport(os.Stdin, os.Stdout)
 		if err := tr.Serve(ctx, srv); err != nil && err != context.Canceled {
-			fmt.Fprintf(os.Stderr, "aperture-mcp: stdio error: %v\n", err)
-			os.Exit(1)
+			return fmt.Errorf("aperture-mcp: stdio error: %w", err)
 		}
 	}
+	return nil
 }

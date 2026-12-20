@@ -321,7 +321,7 @@ func (p *IDEPropertyGridPanel) layoutSchemaPropertyGrid(gtx layout.Context, th *
 		hwSnap = p.ctrl.CloneLiveHardware()
 	}
 	kind, fIdx, wIdx := ResolveInspectorTarget(m, p.ctrl.SelectedComp, p.ctrl.SelectedHardwareID, hwSnap)
-	if kind == "hardware" {
+	if kind == "hardware" && hwSnap != nil {
 		if it := hwSnap.Find(p.ctrl.SelectedHardwareID); it != nil {
 			return p.layoutHardwarePropertyGrid(gtx, th, *it)
 		}
