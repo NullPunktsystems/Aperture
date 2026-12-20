@@ -205,8 +205,9 @@ func (c *Controller) CommitEditInteractive(cmd model.Command) error {
 	})
 	c.physicsGen.Add(1)
 	c.mu.Unlock()
+	c.updateFastHardwareCoupling(cur)
 	c.RebuildScene()
-	c.MarkDirty(DirtyLayout | DirtySceneGeom)
+	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCharts)
 	c.ScheduleBackgroundRefresh(150 * time.Millisecond)
 	return nil
 }
@@ -744,9 +745,26 @@ func (c *Controller) SetHardwareSymmetric(id string, sym bool) bool {
 // updateFastHardwareCoupling recomputes lightweight packaging audit, built-up mass/CG,
 // and coupled hardware deltas without running synchronous UI-thread VLM/RCS or RebuildScene.
 func (c *Controller) updateFastHardwareCoupling(cur *model.AircraftModel) {
+	c.updateFastHardwareCouplingWith(cur, nil, true)
+}
+
+// updateFastMassDeltas recomputes built-up mass/CG and coupled T/W deltas synchronously
+// during live drag previews without mutating LiveHWPack (preserving the HardwareParts cache).
+func (c *Controller) updateFastMassDeltas(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout) {
+	c.updateFastHardwareCouplingWith(cur, hwOverride, false)
+}
+
+func (c *Controller) updateFastHardwareCouplingWith(cur *model.AircraftModel, hwOverride *hardware.HardwareLayout, includePackaging bool) {
+	if c == nil || cur == nil {
+		return
+	}
 	c.mu.RLock()
 	var hwSnap *hardware.HardwareLayout
-	if c.LiveHardware != nil {
+	if hwOverride != nil {
+		hwSnap = hwOverride.Clone()
+	} else if c.previewHardware != nil {
+		hwSnap = c.previewHardware.Clone()
+	} else if c.LiveHardware != nil {
 		hwSnap = c.LiveHardware.Clone()
 	}
 	mach := c.AeroMach
@@ -759,12 +777,17 @@ func (c *Controller) updateFastHardwareCoupling(cur *model.AircraftModel) {
 		mach = 0.65
 	}
 
-	packRep := hardware.AuditPackaging(cur, hwSnap)
+	var packRep hardware.PackagingReport
+	if includePackaging {
+		packRep = hardware.AuditPackaging(cur, hwSnap)
+	}
 	massRep := hardware.ComputeBuiltUpMass(cur, hwSnap, matID)
 	deltas := hardware.ComputeCoupledDeltas(cur, hwSnap, mach)
 
 	c.mu.Lock()
-	c.LiveHWPack = packRep
+	if includePackaging {
+		c.LiveHWPack = packRep
+	}
 	c.LiveHWMass = massRep
 	c.LiveHWDeltas = deltas
 	c.physicsGen.Add(1)
