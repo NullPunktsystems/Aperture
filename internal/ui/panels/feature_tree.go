@@ -533,8 +533,6 @@ func formatMassBadge(kg float64) string {
 
 func roleTag(role, fallback string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "canopy", "cockpit":
-		return "CAN"
 	case "intake":
 		return "DCT"
 	case "canard":
@@ -556,8 +554,6 @@ func friendlyAirframeName(name, role, fallback string) string {
 		return s
 	}
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case "canopy":
-		return "Canopy"
 	case "intake":
 		return "Twin S-Ducts"
 	case "canard":

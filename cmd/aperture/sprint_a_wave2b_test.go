@@ -279,19 +279,20 @@ func TestUnsavedChangesConfirmModalGuards(t *testing.T) {
 		t.Fatalf("expected canceling ConfirmModal to preserve dirty state and active model")
 	}
 
-	// 2. Preset switch opens confirmation modal; confirming proceeds.
-	s.dispatchCommand("load_c172")
+	// 2. New blank canvas opens confirmation modal when dirty; confirming proceeds.
+	s.dispatchCommand("new_blank")
 	if s.pendingConfirm == nil {
-		t.Fatalf("expected ConfirmModal open on dirty preset switch")
+		t.Fatalf("expected ConfirmModal open on dirty new_blank")
 	}
 	proceed := s.pendingConfirm.proceed
 	s.pendingConfirm = nil
 	proceed()
-	if s.ctrl.ActiveRefID != "ref1_c172" {
-		t.Fatalf("expected confirming load_c172 to load ref1_c172, got %q", s.ctrl.ActiveRefID)
+	s.ctrl.WaitAsyncWorkers()
+	if s.ctrl.ActiveRefID != "blank" {
+		t.Fatalf("expected confirming new_blank to load blank, got %q", s.ctrl.ActiveRefID)
 	}
 	if s.ctrl.Dirty() {
-		t.Fatalf("expected loading preset to reset Dirty() == false")
+		t.Fatalf("expected creating blank aircraft to reset Dirty() == false")
 	}
 
 	// 3. open_project opens confirmation modal when dirty and does not invoke picker until confirmed.

@@ -509,12 +509,12 @@ func TestBuilderUIOverhaulProofCrops(t *testing.T) {
 		}
 	}, true)
 
-	// 6. Hollow Open Half-Shell Cockpit + Loop 2D Editor
+	// 6. Blank Fuselage + Loop 2D Editor
 	renderIDE("06_hollow_cockpit.png", "crop_hollow_cockpit.png", image.Rect(560, 320, 1160, 760), func(ctrl *uiapp.Controller, reg map[dock.PanelID]dock.Panel) {
 		if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
 			t.Fatalf("LoadReferenceAircraft(blank): %v", err)
 		}
-		ctrl.AddCanopyPrimitive()
+		ctrl.AddFuselagePrimitive()
 		ctrl.SetLoopEditorOpen(true)
 		ctrl.Camera.Snap(camera.PresetIso)
 		if sc := ctrl.Scene(); sc != nil && sc.Primary != nil {

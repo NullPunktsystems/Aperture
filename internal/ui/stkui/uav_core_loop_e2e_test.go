@@ -215,7 +215,9 @@ func TestWave21UAVCoreLoopEndToEnd(t *testing.T) {
 	}
 
 	// Load Ref1C172 -> verify Free-Eval STEP & DXF export succeeds with non-empty files and ok toast.
-	sh.actions["preset_c172"](stk.Event{Action: "preset_c172"})
+	if err := ctrl.LoadReferenceAircraft("c172"); err != nil {
+		t.Fatalf("LoadReferenceAircraft(c172): %v", err)
+	}
 	sh.syncState()
 
 	stepPath := filepath.Join(tmpDir, "ref_c172_e2e.step")

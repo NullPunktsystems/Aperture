@@ -59,7 +59,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref2_b747",
@@ -95,7 +95,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref4_hale",
@@ -127,6 +127,6 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   }
 ]

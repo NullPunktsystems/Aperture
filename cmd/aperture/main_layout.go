@@ -199,11 +199,6 @@ func (s *ideShell) buildWorkbenchHeaderActions(wbs *workbench.WorkbenchShell, wi
 	if winWidthDp >= 1640 {
 		searchLbl = "Search (Ctrl+K)"
 	}
-	maxRunes := 18
-	if winWidthDp < 1440 {
-		maxRunes = 12
-	}
-	presetLbl := workbench.TruncateMenuLabel(s.ctrl.ActiveAircraftShortName(), maxRunes) + " ▾"
 	themeLbl := "Light"
 	if !s.th.Dark {
 		themeLbl = "Dark"
@@ -212,7 +207,6 @@ func (s *ideShell) buildWorkbenchHeaderActions(wbs *workbench.WorkbenchShell, wi
 	items := []workbench.HeaderActionItem{
 		{Key: "tb_intent_bar", Label: "Aero", Priority: 2, MinWidthDp: 1320, Active: s.ctrl.IsIntentBarOpen(), OnClick: func() { s.ToggleIntentBar() }},
 		{Key: "tb_cmd_palette", Label: searchLbl, Priority: 2, MinWidthDp: 1320, Active: s.ctrl.IsCmdPaletteOpen(), OnClick: s.cmdPalette.Open},
-		{Key: "tb_aircraft_picker", Label: presetLbl, Priority: 1, MinWidthDp: 960, Active: s.aircraftPickerOpen, OnClick: func() { s.dispatchCommand("open_aircraft_picker") }},
 		{Key: "dock_exp", Label: "Explorer", ShortLabel: "Exp", CompactWidthDp: 1280, Priority: 0, Active: s.ctrl.ShowLeftDock, OnClick: func() { s.dispatchCommand("toggle_left_dock") }},
 		{Key: "dock_loop", Label: "Loop 2D", ShortLabel: "Loop", CompactWidthDp: 1280, Priority: 1, Active: s.ctrl.ShowLoopEditor, OnClick: func() { s.dispatchCommand("toggle_loop_editor") }},
 		{Key: "dock_dfm", Label: "Console", ShortLabel: "Log", CompactWidthDp: 1280, Priority: 1, Active: drawerExp, OnClick: func() { s.dispatchCommand("toggle_bottom_dock") }},

@@ -576,7 +576,6 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 	components.SetSliderNorm(&p.slElev, c.ElevatorDeg, -25, 25)
 	components.SetSliderNorm(&p.slRud, c.RudderDeg, -30, 30)
 	components.SetSliderNorm(&p.slBay, c.BayDoorDeg, 0, 95)
-	components.SetSliderNorm(&p.slCanopy, c.CanopyDeg, 0, 48)
 	components.SetSliderNorm(&p.slTVC, c.TVCPitchDeg, -20, 20)
 
 	// Live aerodynamic & RCS impact deltas computed by pkg/kinematics
@@ -683,14 +682,6 @@ func (p *PropertyInspectorPanel) movingTabRows(gtx layout.Context, th *theme.The
 						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Payload Bay", fmt.Sprintf("%.0f deg", c.BayDoorDeg), &p.slBay, c.BayDoorDeg, 0, 95)
 						if ev.Changed || ev.DragEnd {
 							c.BayDoorDeg = ev.Value
-							c.RebuildScene()
-						}
-						return dims
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						dims, ev := components.FlyoutSliderRowCoalesced(gtx, th, "Canopy", fmt.Sprintf("%.0f deg", c.CanopyDeg), &p.slCanopy, c.CanopyDeg, 0, 48)
-						if ev.Changed || ev.DragEnd {
-							c.CanopyDeg = ev.Value
 							c.RebuildScene()
 						}
 						return dims

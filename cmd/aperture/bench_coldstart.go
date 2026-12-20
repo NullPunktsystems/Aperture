@@ -60,6 +60,7 @@ func runBenchFirstFrame(opts launchOpts, procStart time.Time) error {
 			AsyncEvoInit:     true,
 			CustomGPUName:    opts.gpuName,
 			CustomGPUVRAMGB:  opts.gpuVRAMGB,
+			StartBlank:       openPath == "" && isDefaultStartupRef(refLower),
 		})
 		if err != nil {
 			ctrlErr = fmt.Errorf("bench-first-frame: controller init: %w", err)

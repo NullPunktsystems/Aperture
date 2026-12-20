@@ -536,14 +536,6 @@ func (s *Shell) registerInspectorAndScreenActions(a stk.Actions) {
 	}
 
 	// Project Hub screen
-	a["hub_load_c172"] = func(stk.Event) { s.loadRefAircraft("c172") }
-	a["hub_load_f16"] = func(stk.Event) { s.loadRefAircraft("f16") }
-	a["hub_load_b747"] = func(stk.Event) { s.loadRefAircraft("b747") }
-	a["hub_load_hale"] = func(stk.Event) { s.loadRefAircraft("hale") }
-	a["hub_load_5thgen"] = func(stk.Event) { s.loadRefAircraft("5thgen") }
-	a["hub_load_arrow"] = func(stk.Event) { s.loadRefAircraft("arrow-x1") }
-	a["hub_load_bwb"] = func(stk.Event) { s.loadRefAircraft("b747") }
-	a["hub_load_uav"] = func(stk.Event) { s.loadRefAircraft("hale") }
 	a["hub_resume"] = func(stk.Event) {
 		s.showProjectHub = false
 		if s.ctrl != nil {

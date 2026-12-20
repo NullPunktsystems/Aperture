@@ -172,6 +172,8 @@ func Run(cfg RunConfig) error {
 	}
 
 	var liveApp *stk.App
+	refTrim := strings.ToLower(strings.TrimSpace(cfg.RefAircraft))
+	startBlank := strings.TrimSpace(cfg.OpenPath) == "" && (refTrim == "" || refTrim == "blank" || refTrim == "new_blank")
 	ctrl, err := uiapp.NewControllerWithOptions(func() {
 		if liveApp != nil {
 			liveApp.Invalidate()
@@ -180,6 +182,7 @@ func Run(cfg RunConfig) error {
 		AsyncEvoInit:    true,
 		CustomGPUName:   cfg.GPUName,
 		CustomGPUVRAMGB: cfg.GPUVRAMGB,
+		StartBlank:      startBlank,
 	})
 	if err != nil {
 		return fmt.Errorf("stkui: controller init: %w", err)
@@ -189,8 +192,8 @@ func Run(cfg RunConfig) error {
 	ctrl.ShowLeftDock = false
 	ctrl.ShowRightDock = true
 	ctrl.ShowBottomDock = false
-	if cfg.RefAircraft != "" && !strings.EqualFold(strings.TrimSpace(cfg.RefAircraft), "f16") {
-		_ = ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(cfg.RefAircraft)))
+	if !startBlank && strings.TrimSpace(cfg.OpenPath) == "" && refTrim != "" {
+		_ = ctrl.LoadReferenceAircraft(refTrim)
 	}
 	if cfg.OpenPath != "" {
 		_ = ctrl.OpenLocalProject(cfg.OpenPath, "")
@@ -588,12 +591,10 @@ func (s *Shell) syncState() {
 	st["showMenuFile"] = s.activeTopMenu == "file"
 	st["showMenuEdit"] = s.activeTopMenu == "edit"
 	st["showMenuView"] = s.activeTopMenu == "view"
-	st["showMenuAircraft"] = s.activeTopMenu == "aircraft"
 	st["showMenuTools"] = s.activeTopMenu == "tools"
 	st["menuFileActive"] = s.activeTopMenu == "file"
 	st["menuEditActive"] = s.activeTopMenu == "edit"
 	st["menuViewActive"] = s.activeTopMenu == "view"
-	st["menuAircraftActive"] = s.activeTopMenu == "aircraft"
 	st["menuToolsActive"] = s.activeTopMenu == "tools"
 	st["swatchWhiteActive"] = s.activeSwatch == "white"
 	st["swatchGreyActive"] = s.activeSwatch == "grey"

@@ -168,8 +168,14 @@ func TestWave21UnsavedChangesModalGatesNewOpenLoadRefAndQuit(t *testing.T) {
 		},
 	)
 
+	dirtySpan := float32(180)
 	makeDirty := func() {
-		sh.actions["prop_set_span"](stk.Event{Action: "prop_set_span", Value: float32(180)})
+		if len(ctrl.Store.Snapshot().Geometry.Wings) == 0 {
+			sh.actions["tools_add_wing"](stk.Event{Action: "tools_add_wing"})
+		} else {
+			dirtySpan += 10
+			sh.actions["prop_set_span"](stk.Event{Action: "prop_set_span", Value: dirtySpan})
+		}
 		if !ctrl.Dirty() {
 			t.Fatal("expected controller Dirty() == true")
 		}
@@ -215,12 +221,12 @@ func TestWave21UnsavedChangesModalGatesNewOpenLoadRefAndQuit(t *testing.T) {
 		t.Fatalf("expected ProjectPath=%q after open, got %q", savedPath, ctrl.ProjectPath)
 	}
 
-	// 3. Gate Load Reference (`preset_b747`) -> Save & Continue saves first then loads B747.
+	// 3. Gate New Blank (`file_new_blank`) -> Save & Continue saves first then resets to blank.
 	ctrl.ProjectPath = ""
 	makeDirty()
-	sh.actions["preset_b747"](stk.Event{Action: "preset_b747"})
+	sh.actions["file_new_blank"](stk.Event{Action: "file_new_blank"})
 	if !sh.isUnsavedModalOpen() {
-		t.Fatal("expected preset_b747 when dirty to open unsaved-changes modal")
+		t.Fatal("expected file_new_blank when dirty to open unsaved-changes modal")
 	}
 	sh.actions["confirm_unsaved_save"](stk.Event{Action: "confirm_unsaved_save"})
 	if saveCalls != 1 {
@@ -229,8 +235,8 @@ func TestWave21UnsavedChangesModalGatesNewOpenLoadRefAndQuit(t *testing.T) {
 	if _, err := os.Stat(saveTarget); err != nil {
 		t.Fatalf("expected saved file %s: %v", saveTarget, err)
 	}
-	if !strings.Contains(strings.ToLower(ctrl.ActiveAircraftShortName()), "747") {
-		t.Fatalf("expected B747 loaded after Save & Continue, got %q", ctrl.ActiveAircraftShortName())
+	if ctrl.ActiveRefID != "blank" {
+		t.Fatalf("expected blank loaded after Save & Continue, got %q", ctrl.ActiveRefID)
 	}
 
 	// 4. Gate Quit (`file_quit`) -> Save & Quit persists and sets forceQuit.

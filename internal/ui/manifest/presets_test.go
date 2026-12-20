@@ -19,12 +19,8 @@ func TestPresetsAndLiveriesManifests(t *testing.T) {
 		t.Fatalf("expected at least %d presets, got %d", minPresets, len(presets))
 	}
 	startPresets := manifest.StartScreenPresets()
-	minStart := 3
-	if hasResearch {
-		minStart = 6
-	}
-	if len(startPresets) < minStart {
-		t.Fatalf("expected at least %d start-screen presets, got %d", minStart, len(startPresets))
+	if len(startPresets) != 0 {
+		t.Fatalf("expected 0 start-screen aircraft presets, got %d", len(startPresets))
 	}
 
 	aliasCases := map[string]string{

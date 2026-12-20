@@ -69,7 +69,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "5thgen",
@@ -103,7 +103,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref3_f16",
@@ -137,7 +137,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref1_c172",
@@ -157,7 +157,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref2_b747",
@@ -191,7 +191,7 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   },
   {
     "id": "ref4_hale",
@@ -221,6 +221,6 @@
     },
     "is_built_in": true,
     "is_blank": false,
-    "show_on_start_screen": true
+    "show_on_start_screen": false
   }
 ]
