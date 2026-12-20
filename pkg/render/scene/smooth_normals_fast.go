@@ -2,7 +2,7 @@ package scene
 
 import gjscene "github.com/NullPunktsystems/Gongjang-core/pkg/render/scene"
 
-const defaultSmoothCreaseAngleDeg = 28.0
+const defaultSmoothCreaseAngleDeg = 42.0
 
 func recalcSmoothNormalsFast(m *MeshBuffer, creaseAngleDeg float64) {
 	gjscene.RecalcSmoothNormalsFast(m, creaseAngleDeg)

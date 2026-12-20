@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/NullPunktsystems/Aperture/pkg/model"
+	"github.com/NullPunktsystems/Gongjang-core/pkg/render/gpuvk"
 )
 
 func TestFuselageWithPoleFanHasSmoothNormals(t *testing.T) {
@@ -66,5 +67,40 @@ func TestFuselageWithPoleFanHasSmoothNormals(t *testing.T) {
 	if flatRatio > 0.15 {
 		t.Fatalf("curved fuselage with pole fan is flat-shaded: %d/%d (%.1f%%) corners match face normal",
 			sameAsFlat, total, flatRatio*100)
+	}
+}
+
+func TestFlaredEllipticalFuselageRoundCapNoPartialCrease(t *testing.T) {
+	t.Parallel()
+	// Reproduce W20-05: 2-station elliptical fuselage flared ~35 deg on ±Y flanks
+	// and ~10 deg on ±Z top/bottom meeting a Round rear cap. Must emit ZERO broken
+	// partial crease edges at the station junction X=1.0.
+	m := &model.AircraftModel{
+		Geometry: model.GeometryTree{
+			Fuselages: []model.FuselageSpec{
+				{
+					ID:           "flared_nose",
+					FrontCapType: model.FuselageCapOpen,
+					RearCapType:  model.FuselageCapRound,
+					RearCapLenM:  1.4,
+					Sections: []model.FuselageSection{
+						{StationX: 0.0, Width: 2.6, Height: 1.56, Shape: "ellipse"},
+						{StationX: 1.0, Width: 1.2, Height: 1.20, Shape: "ellipse"},
+					},
+				},
+			},
+		},
+	}
+	mb := BuildAircraftPreviewMesh(m)
+	assertValidSmoothNormals(t, mb, "flared_elliptical_round_cap")
+
+	edges := gpuvk.ExtractMeshCADHardEdges(mb, gpuvk.DefaultCADCreaseAngleDeg)
+	for _, e := range edges {
+		if !e.IsCrease {
+			continue
+		}
+		if math.Abs(float64(e.A[0])-1.0) < 0.02 && math.Abs(float64(e.B[0])-1.0) < 0.02 {
+			t.Fatalf("unexpected partial crease edge at flared elliptical station X=1.0: A=%v B=%v", e.A, e.B)
+		}
 	}
 }
