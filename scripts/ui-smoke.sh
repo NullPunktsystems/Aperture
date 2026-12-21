@@ -24,7 +24,7 @@ cd "${ROOT_DIR}"
 export APERTURE_FORCE_SWRAST=1
 export APERTURE_UI_SMOKE_DIR="${OUT_DIR}"
 
-if command -v go >/dev/null 2>&1; then
+if [[ -n "${IN_NIX_SHELL:-}" ]] && command -v go >/dev/null 2>&1; then
   go test -v -count=1 -run '^TestSmokePlaytestFiveFlows$' ./internal/ui/stkui
 else
   nix develop --command go test -v -count=1 -run '^TestSmokePlaytestFiveFlows$' ./internal/ui/stkui
