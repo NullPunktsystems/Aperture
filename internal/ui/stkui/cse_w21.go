@@ -43,9 +43,12 @@ type cseShapeSidecar struct {
 	dragVert       int
 	dragFusIdx     int
 	dragStaIdx     int
-	dragOrigFus    model.FuselageSpec
-	dragUpdatedFus model.FuselageSpec
-	dragHasUpdated bool
+	dragOrigFus          model.FuselageSpec
+	dragUpdatedFus       model.FuselageSpec
+	dragHasUpdated       bool
+	superSharpnessActive bool
+	sharpnessFusIdx      int
+	sharpnessStaIdx      int
 }
 
 var (
@@ -159,6 +162,9 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		s.closePopups()
+		if s.vp != nil {
+			s.vp.CancelGizmoDrag()
+		}
 		s.ctrl.SetFuselageShapeMode(false)
 		s.ctrl.SetWingShapeMode(false)
 		s.ctrl.SetLoopEditorOpen(true)
@@ -235,6 +241,12 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			}
 			sec.ContourYZ = pts
 		}); ok {
+			st := s.cseState()
+			st.mu.Lock()
+			st.superSharpnessActive = true
+			st.sharpnessFusIdx = fIdx
+			st.sharpnessStaIdx = sIdx
+			st.mu.Unlock()
 			s.statusHint = fmt.Sprintf("Super-ellipse sharpness = %.2f", expVal)
 			s.syncCSEAndShapeState()
 		}
@@ -434,6 +446,10 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			if fIdx < 0 || sIdx < 0 {
 				return
 			}
+			st := s.cseState()
+			st.mu.Lock()
+			st.superSharpnessActive = false
+			st.mu.Unlock()
 			if s.ctrl.ApplyFuselageStationPreset(fIdx, sIdx, preset) {
 				s.statusHint = fmt.Sprintf("Station %d preset: %s", sIdx+1, label)
 				s.syncCSEAndShapeState()
@@ -566,6 +582,9 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		s.closePopups()
+		if s.vp != nil {
+			s.vp.CancelGizmoDrag()
+		}
 		if s.ctrl.ShowLoopEditor {
 			s.ctrl.SetLoopEditorOpen(false)
 		}
@@ -588,6 +607,9 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 			return
 		}
 		s.closePopups()
+		if s.vp != nil {
+			s.vp.CancelGizmoDrag()
+		}
 		if s.ctrl.ShowLoopEditor {
 			s.ctrl.SetLoopEditorOpen(false)
 		}
@@ -655,7 +677,10 @@ func (s *Shell) syncCSEAndShapeState() {
 	st.mu.Lock()
 	symY := st.mirrorY
 	symZ := st.mirrorZ
+	sharpOverride := st.superSharpnessActive && st.sharpnessFusIdx == fIdx && st.sharpnessStaIdx == sIdx
 	st.mu.Unlock()
+	isSquarePreset := false
+	isSuperPreset := false
 
 	if fus != nil && sIdx >= 0 && sIdx < len(fus.Sections) {
 		staCount = len(fus.Sections)
@@ -683,6 +708,16 @@ func (s *Shell) syncCSEAndShapeState() {
 		if preset == "" {
 			preset = "ellipse"
 		}
+		switch preset {
+		case "square":
+			isSquarePreset = true
+		case "superellipse":
+			if !sharpOverride && math.Abs(sec.ExpTop-6.0) < 1e-3 && math.Abs(sec.ExpBot-6.0) < 1e-3 {
+				isSquarePreset = true
+			} else {
+				isSuperPreset = true
+			}
+		}
 
 		nVert := len(sec.ContourYZ)
 		if nVert < 3 {
@@ -709,6 +744,7 @@ func (s *Shell) syncCSEAndShapeState() {
 	if s.proj != nil {
 		if dst := s.proj.State(); dst != nil {
 			dst["showCSE"] = showCSE
+			dst["showExplorer"] = s.ctrl.ShowLeftDock && !showCSE
 			dst["fuselageShapeMode"] = fusShape
 			dst["wingShapeMode"] = wingShape
 			dst["cseStationIdx"] = max(0, sIdx)
@@ -728,8 +764,9 @@ func (s *Shell) syncCSEAndShapeState() {
 			dst["cseSharpnessLabel"] = sharpLabel
 			dst["csePresetEllipse"] = preset == "ellipse"
 			dst["csePresetChine"] = preset == "chine"
-			dst["csePresetSuper"] = preset == "superellipse"
-			dst["csePresetSquare"] = preset == "square"
+			dst["csePresetSuper"] = isSuperPreset
+			dst["csePresetSquare"] = isSquarePreset
+			dst["cseShowSharpness"] = isSuperPreset
 		}
 	}
 	if s.app != nil {
@@ -783,6 +820,7 @@ func (s *Shell) handleCSEEscapeStep() bool {
 	if s.vp != nil {
 		s.vp.cancelShapeHandleDrag()
 	}
+	s.ctrl.ClearPreview()
 	s.setCSEStatusHint("2D Cross-Section Editor closed")
 	s.syncCSEAndShapeState()
 	return true
@@ -807,6 +845,7 @@ func (s *Shell) handleShapeModeEscapeStep() bool {
 		if s.vp != nil {
 			s.vp.cancelShapeHandleDrag()
 		}
+		s.ctrl.ClearPreview()
 		s.setCSEStatusHint("Exited 3D Shape Mode")
 		s.syncCSEAndShapeState()
 	}
@@ -820,6 +859,9 @@ func (s *Shell) enterShapeModeForSelected() bool {
 		return false
 	}
 	if s.ctrl.SelectedFuselageIndex() >= 0 {
+		if s.vp != nil {
+			s.vp.CancelGizmoDrag()
+		}
 		if s.ctrl.ShowLoopEditor {
 			s.ctrl.SetLoopEditorOpen(false)
 		}
@@ -830,6 +872,9 @@ func (s *Shell) enterShapeModeForSelected() bool {
 		return true
 	}
 	if s.ctrl.SelectedWingIndex() >= 0 {
+		if s.vp != nil {
+			s.vp.CancelGizmoDrag()
+		}
 		if s.ctrl.ShowLoopEditor {
 			s.ctrl.SetLoopEditorOpen(false)
 		}

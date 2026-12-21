@@ -1,6 +1,7 @@
 package stkui
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"math"
@@ -314,21 +315,40 @@ func (e *viewportEngine) beginFuselageShapeDragLocked(h shapeHandle3D, px, py fl
 	}
 	var origCapType string
 	var origCapLen float64
+	var initReadout string
 	switch h.kind {
 	case shapeHandleFusStationX, shapeHandleFusWidth, shapeHandleFusHeightTop, shapeHandleFusHeightBot:
 		if h.sectionIdx < 0 || h.sectionIdx >= len(orig.Sections) {
 			return false
 		}
 		e.ctrl.SetActiveStation(h.sectionIdx)
+		sec := orig.Sections[h.sectionIdx]
+		w, hh := uiapp.FuselageSectionEffectiveDims(sec)
+		switch h.kind {
+		case shapeHandleFusWidth:
+			initReadout = fmt.Sprintf("W %.3fm", w)
+		case shapeHandleFusHeightTop:
+			initReadout = fmt.Sprintf("Top %.3fm", hh)
+		case shapeHandleFusHeightBot:
+			initReadout = fmt.Sprintf("Bot %.3fm", hh)
+		case shapeHandleFusStationX:
+			initReadout = fmt.Sprintf("X %.3fm", sec.StationX)
+		}
 	case shapeHandleFusCapFront:
 		origCapType = orig.EffectiveFrontCapType()
 		if model.FuselageCapHasLength(origCapType) {
 			origCapLen = orig.EffectiveFrontCapLenM()
+			initReadout = fmt.Sprintf("Front %.3fm", origCapLen)
+		} else {
+			initReadout = "Front Flat"
 		}
 	case shapeHandleFusCapRear:
 		origCapType = orig.EffectiveRearCapType()
 		if model.FuselageCapHasLength(origCapType) {
 			origCapLen = orig.EffectiveRearCapLenM()
+			initReadout = fmt.Sprintf("Rear %.3fm", origCapLen)
+		} else {
+			initReadout = "Rear Flat"
 		}
 	default:
 		return false
@@ -348,6 +368,7 @@ func (e *viewportEngine) beginFuselageShapeDragLocked(h shapeHandle3D, px, py fl
 		origCapLen:  origCapLen,
 		curCapType:  origCapType,
 		curCapLen:   origCapLen,
+		readout:     initReadout,
 	}
 	return true
 }
@@ -374,21 +395,37 @@ func (e *viewportEngine) updateFuselageShapeDragLocked(px, py float32, physW, ph
 		dZ := e.projectAxisDeltaLocked(st.origin, axisZ, dxPx, dyPx, physW, physH)
 		st.deltaX, st.deltaZ = dX, dZ
 		next, ok = uiapp.MoveFuselageStationSpec(st.origFus, st.sectionIdx, dX, dZ)
+		if ok && st.sectionIdx < len(next.Sections) {
+			st.readout = fmt.Sprintf("X %.3fm", next.Sections[st.sectionIdx].StationX)
+		} else if st.sectionIdx < len(st.origFus.Sections) {
+			st.readout = fmt.Sprintf("X %.3fm", st.origFus.Sections[st.sectionIdx].StationX)
+		}
 	case shapeHandleFusWidth:
 		dY := e.projectAxisDeltaLocked(st.origin, axisY, dxPx, dyPx, physW, physH)
 		origW, origH := uiapp.FuselageSectionEffectiveDims(st.origFus.Sections[st.sectionIdx])
 		targetW := math.Max(uiapp.MinFuselageStationDimM, origW+2.0*dY)
 		st.curVal = targetW
 		st.curAux = origH
+		st.readout = fmt.Sprintf("W %.3fm", targetW)
 		next, ok = uiapp.ResizeFuselageStationSpec(st.origFus, st.sectionIdx, targetW, origH)
 	case shapeHandleFusHeightTop:
 		dZ := e.projectAxisDeltaLocked(st.origin, axisZ, dxPx, dyPx, physW, physH)
 		st.deltaZ = dZ
 		next, ok = uiapp.ResizeFuselageStationTopSpec(st.origFus, st.sectionIdx, dZ)
+		if ok && st.sectionIdx < len(next.Sections) {
+			st.readout = fmt.Sprintf("Top %.3fm", next.Sections[st.sectionIdx].Height)
+		} else if st.sectionIdx < len(st.origFus.Sections) {
+			st.readout = fmt.Sprintf("Top %.3fm", math.Max(uiapp.MinFuselageStationDimM, st.origFus.Sections[st.sectionIdx].Height))
+		}
 	case shapeHandleFusHeightBot:
 		dZ := e.projectAxisDeltaLocked(st.origin, axisZ, dxPx, dyPx, physW, physH)
 		st.deltaZ = dZ
 		next, ok = uiapp.ResizeFuselageStationBottomSpec(st.origFus, st.sectionIdx, dZ)
+		if ok && st.sectionIdx < len(next.Sections) {
+			st.readout = fmt.Sprintf("Bot %.3fm", next.Sections[st.sectionIdx].Height)
+		} else if st.sectionIdx < len(st.origFus.Sections) {
+			st.readout = fmt.Sprintf("Bot %.3fm", math.Max(uiapp.MinFuselageStationDimM, st.origFus.Sections[st.sectionIdx].Height))
+		}
 	case shapeHandleFusCapFront, shapeHandleFusCapRear:
 		isRear := st.kind == shapeHandleFusCapRear
 		dX := e.projectAxisDeltaLocked(st.origin, axisX, dxPx, dyPx, physW, physH)
@@ -399,6 +436,15 @@ func (e *viewportEngine) updateFuselageShapeDragLocked(px, py float32, physW, ph
 		capType, capLen := fuselageCapDragTargetSTK(st.origCapType, st.origCapLen, lenDelta)
 		st.curCapType = capType
 		st.curCapLen = capLen
+		prefix := "Front"
+		if isRear {
+			prefix = "Rear"
+		}
+		if model.FuselageCapHasLength(capType) {
+			st.readout = fmt.Sprintf("%s %.3fm", prefix, capLen)
+		} else {
+			st.readout = prefix + " Flat"
+		}
 		next, ok = uiapp.SetFuselageEndCapSpec(st.origFus, isRear, capType, capLen)
 	default:
 		return
@@ -556,7 +602,9 @@ func (e *viewportEngine) drawFuselageShapeOverlayLocked(img *image.RGBA, physW, 
 		}
 	}
 
-	// 4. Interactive handles.
+	// 4. Interactive handles & crisp CAD handle tags / live drag readout.
+	tagBg := color.RGBA{R: 22, G: 24, B: 26, A: 238}
+	tagFg := color.RGBA{R: 242, G: 244, B: 247, A: 255}
 	handles := e.collectFuselageShapeHandlesLocked(physW, physH)
 	for _, h := range handles {
 		sx, sy, okP := e.projectWorldLocked(h.worldPos, physW, physH)
@@ -566,28 +614,58 @@ func (e *viewportEngine) drawFuselageShapeOverlayLocked(img *image.RGBA, physW, 
 		isDrag := e.shapeDrag.active && e.shapeDrag.kind == h.kind && e.shapeDrag.sectionIdx == h.sectionIdx
 		isHov := e.hoverShape.kind == h.kind && e.hoverShape.sectionIdx == h.sectionIdx
 		fill := h.col
-		r := 6.2
+		r := 6.6
 		if isDrag {
 			fill = activeRing
-			r = 8.4
+			r = 8.8
 		} else if isHov {
 			fill = amberCol
-			r = 7.6
+			r = 7.8
 		}
 		switch h.kind {
 		case shapeHandleFusSplit, shapeHandleFusCapFront, shapeHandleFusCapRear:
+			if isDrag || isHov {
+				drawGizmoFilledCircle(img, sx, sy, r+3.0, brightRim)
+			}
 			drawGizmoFilledCircle(img, sx, sy, r+2.0, shadow)
 			drawGizmoFilledCircle(img, sx, sy, r, fill)
 			drawPlusRGBA(img, sx, sy, 3.4, brightRim)
+			if isDrag && e.shapeDrag.readout != "" {
+				drawOverlayTag(img, int(sx)+12, int(sy)-16, e.shapeDrag.readout, tagBg, activeRing, tagFg)
+			} else if h.kind == shapeHandleFusCapFront {
+				drawOverlayTag(img, int(sx)+10, int(sy)-6, "F", tagBg, fill, tagFg)
+			} else if h.kind == shapeHandleFusCapRear {
+				drawOverlayTag(img, int(sx)+10, int(sy)-6, "R", tagBg, fill, tagFg)
+			}
 		case shapeHandleFusWidth, shapeHandleFusHeightTop, shapeHandleFusHeightBot:
+			if isDrag || isHov {
+				drawDiamondRGBA(img, sx, sy, r+3.2, brightRim)
+			}
 			drawDiamondRGBA(img, sx, sy, r+2.0, shadow)
 			drawDiamondRGBA(img, sx, sy, r, fill)
+			if isDrag && e.shapeDrag.readout != "" {
+				drawOverlayTag(img, int(sx)+12, int(sy)-16, e.shapeDrag.readout, tagBg, activeRing, tagFg)
+			} else {
+				tag := "+Y"
+				tx, ty := int(sx)+12, int(sy)-6
+				if h.kind == shapeHandleFusHeightTop {
+					tag = "+Z"
+					tx, ty = int(sx)+10, int(sy)-16
+				} else if h.kind == shapeHandleFusHeightBot {
+					tag = "-Z"
+					tx, ty = int(sx)+10, int(sy)+6
+				}
+				drawOverlayTag(img, tx, ty, tag, tagBg, fill, tagFg)
+			}
 		default:
 			if h.sectionIdx == activeSta || isDrag || isHov {
 				drawGizmoFilledCircle(img, sx, sy, r+2.6, brightRim)
 			}
 			drawGizmoFilledCircle(img, sx, sy, r+1.6, shadow)
 			drawGizmoFilledCircle(img, sx, sy, r, fill)
+			if isDrag && e.shapeDrag.readout != "" {
+				drawOverlayTag(img, int(sx)+12, int(sy)-16, e.shapeDrag.readout, tagBg, activeRing, tagFg)
+			}
 		}
 	}
 
