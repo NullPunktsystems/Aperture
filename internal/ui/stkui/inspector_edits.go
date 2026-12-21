@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
@@ -202,6 +203,142 @@ func (s *Shell) setActiveFuselageLengthM(lengthM float64) bool {
 		}
 		return true
 	})
+}
+
+const capLenCoalesceWindow = 750 * time.Millisecond
+
+func defaultInspectorCapLenM(f model.FuselageSpec, isRear bool) float64 {
+	if len(f.Sections) == 0 {
+		return 0.05
+	}
+	endSec := f.Sections[0]
+	if isRear {
+		endSec = f.Sections[len(f.Sections)-1]
+	}
+	r := model.FuselageSectionMaxRadius(endSec)
+	if math.IsNaN(r) || math.IsInf(r, 0) || r <= 1e-4 {
+		return 0.05
+	}
+	return math.Max(0.02, 0.5*r)
+}
+
+func (s *Shell) resetCapLenCoalesce() {
+	if s == nil {
+		return
+	}
+	ist := s.inspectorState()
+	ist.mu.Lock()
+	ist.capCoalesceRev = ""
+	ist.capCoalesceUndoDepth = 0
+	ist.mu.Unlock()
+}
+
+func (s *Shell) setActiveFuselageCapType(isRear bool, capType string) bool {
+	if s == nil || s.ctrl == nil || s.ctrl.Store == nil {
+		return false
+	}
+	snap := s.ctrl.Store.Snapshot()
+	fIdx := s.activeFuselageIndex(snap)
+	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		return false
+	}
+	f := snap.Geometry.Fuselages[fIdx]
+	normType := model.NormalizeFuselageCapType(capType)
+	if normType == "" {
+		return false
+	}
+	curLen := f.FrontCapLenM
+	if isRear {
+		curLen = f.RearCapLenM
+	}
+	nextLen := curLen
+	if model.FuselageCapHasLength(normType) && (math.IsNaN(nextLen) || math.IsInf(nextLen, 0) || nextLen <= 0) {
+		nextLen = defaultInspectorCapLenM(f, isRear)
+	}
+	s.resetCapLenCoalesce()
+	return s.ctrl.SetFuselageEndCap(fIdx, isRear, normType, nextLen)
+}
+
+func (s *Shell) setActiveFuselageCapLength(isRear bool, valM float64, coalesce bool) bool {
+	if s == nil || s.ctrl == nil || s.ctrl.Store == nil {
+		return false
+	}
+	if math.IsNaN(valM) || math.IsInf(valM, 0) {
+		return false
+	}
+	snap := s.ctrl.Store.Snapshot()
+	fIdx := s.activeFuselageIndex(snap)
+	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
+		return false
+	}
+	f := snap.Geometry.Fuselages[fIdx]
+	capType := f.EffectiveFrontCapType()
+	curLen := f.FrontCapLenM
+	if isRear {
+		capType = f.EffectiveRearCapType()
+		curLen = f.RearCapLenM
+	}
+	if !model.FuselageCapHasLength(capType) {
+		return false
+	}
+	clampedVal := valM
+	if clampedVal < 0 {
+		clampedVal = 0
+	} else if clampedVal > 0 {
+		if clampedVal < 0.02 {
+			clampedVal = 0.02
+		} else if clampedVal > 20.0 {
+			clampedVal = 20.0
+		}
+	}
+	if math.Abs(clampedVal-curLen) < 1e-6 {
+		return false
+	}
+
+	now := time.Now()
+	ist := s.inspectorState()
+	canCoalesce := false
+	if coalesce {
+		ist.mu.Lock()
+		canCoalesce = ist.capCoalesceRev != "" &&
+			ist.capCoalesceRev == snap.Revision &&
+			ist.capCoalesceFIdx == fIdx &&
+			ist.capCoalesceIsRear == isRear &&
+			ist.capCoalesceUndoDepth == s.ctrl.UndoDepth() &&
+			now.Sub(ist.capCoalesceAt) <= capLenCoalesceWindow
+		ist.mu.Unlock()
+	}
+
+	if canCoalesce {
+		if err := s.ctrl.UndoAny(); err != nil {
+			s.resetCapLenCoalesce()
+			return false
+		}
+		if !s.ctrl.SetFuselageEndCap(fIdx, isRear, capType, clampedVal) {
+			s.resetCapLenCoalesce()
+			return true
+		}
+	} else {
+		if !s.ctrl.SetFuselageCapLength(fIdx, isRear, clampedVal) {
+			return false
+		}
+	}
+
+	if coalesce {
+		afterSnap := s.ctrl.Store.Snapshot()
+		ist.mu.Lock()
+		if afterSnap != nil {
+			ist.capCoalesceRev = afterSnap.Revision
+		}
+		ist.capCoalesceAt = now
+		ist.capCoalesceUndoDepth = s.ctrl.UndoDepth()
+		ist.capCoalesceFIdx = fIdx
+		ist.capCoalesceIsRear = isRear
+		ist.mu.Unlock()
+	} else {
+		s.resetCapLenCoalesce()
+	}
+	return true
 }
 
 func (s *Shell) activeNacelleIndex(m *model.AircraftModel) int {
@@ -545,18 +682,16 @@ func (s *Shell) commitNumericField(field, raw string) bool {
 		return s.setActiveFuselageLengthM(v)
 	case "fus_front_cap_len":
 		v, err := parseLengthToSI(raw, s.unitSys)
-		if err != nil || s.ctrl == nil {
+		if err != nil {
 			return false
 		}
-		fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
-		return s.ctrl.SetFuselageCapLength(fIdx, false, v)
+		return s.setActiveFuselageCapLength(false, v, false)
 	case "fus_rear_cap_len":
 		v, err := parseLengthToSI(raw, s.unitSys)
-		if err != nil || s.ctrl == nil {
+		if err != nil {
 			return false
 		}
-		fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
-		return s.ctrl.SetFuselageCapLength(fIdx, true, v)
+		return s.setActiveFuselageCapLength(true, v, false)
 	case "nac_length":
 		v, err := parseLengthToSI(raw, s.unitSys)
 		if err != nil {

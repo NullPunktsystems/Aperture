@@ -57,6 +57,8 @@ fusLengthNorm: 300
 fusStationCount: 5 stations
 fusFrontCapIdx: 3
 fusRearCapIdx: 2
+showFrontCapLen: true
+showRearCapLen: true
 fusFrontCapLenLabel: 0.400 m
 fusRearCapLenLabel: 0.400 m
 fusFrontCapLenNorm: 250
@@ -228,6 +230,11 @@ showExtendedTools: true
             <vstack gap="8" if="isSelFuselage">
               <accordion title="Fuselage Loft &amp; End Caps" open="true">
                 <vstack gap="6">
+                  <hstack gap="6">
+                    <button primary on:click="fus_toggle_shape_mode">Edit Shape (3D)</button>
+                    <button ghost on:click="fus_open_cse">Edit Cross-Section (2D)</button>
+                  </hstack>
+
                   <hstack justify="between" align="center">
                     <text>Length</text>
                     <button ghost on:click="edit_fus_length">{{fusLengthLabel}}</button>
@@ -239,26 +246,25 @@ showExtendedTools: true
                     <text mono>{{fusStationCount}} · {{fusSkinLabel}}</text>
                   </hstack>
 
-                  <text>**Front End Cap**</text>
+                  <text>**Front Cap**</text>
                   <segmented bind="fusFrontCapIdx" on:change="fus_set_front_cap" items="Open, Flat, Point, Round, Ogive" />
-                  <hstack justify="between" align="center">
-                    <text>Front Cap Length</text>
-                    <text mono>{{fusFrontCapLenLabel}}</text>
-                  </hstack>
-                  <slider bind="fusFrontCapLenNorm" min="0" max="1000" on:change="fus_set_front_cap_len" />
+                  <vstack gap="4" if="showFrontCapLen">
+                    <hstack justify="between" align="center">
+                      <text>Cap Length</text>
+                      <text mono>{{fusFrontCapLenLabel}}</text>
+                    </hstack>
+                    <slider bind="fusFrontCapLenNorm" min="0" max="1000" on:change="fus_set_front_cap_len" />
+                  </vstack>
 
-                  <text>**Rear End Cap**</text>
+                  <text>**Rear Cap**</text>
                   <segmented bind="fusRearCapIdx" on:change="fus_set_rear_cap" items="Open, Flat, Point, Round, Ogive" />
-                  <hstack justify="between" align="center">
-                    <text>Rear Cap Length</text>
-                    <text mono>{{fusRearCapLenLabel}}</text>
-                  </hstack>
-                  <slider bind="fusRearCapLenNorm" min="0" max="1000" on:change="fus_set_rear_cap_len" />
-
-                  <hstack gap="6">
-                    <button primary on:click="fus_open_cse">2D CSE Editor</button>
-                    <button ghost on:click="fus_toggle_shape_mode">3D Shape Mode</button>
-                  </hstack>
+                  <vstack gap="4" if="showRearCapLen">
+                    <hstack justify="between" align="center">
+                      <text>Cap Length</text>
+                      <text mono>{{fusRearCapLenLabel}}</text>
+                    </hstack>
+                    <slider bind="fusRearCapLenNorm" min="0" max="1000" on:change="fus_set_rear_cap_len" />
+                  </vstack>
                 </vstack>
               </accordion>
             </vstack>
