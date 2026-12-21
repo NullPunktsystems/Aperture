@@ -707,6 +707,7 @@ func (s *Shell) buildActions() stk.Actions {
 	s.registerInspectorAndScreenActions(a)
 	s.registerCSEAndShapeActions(a)
 	s.registerDialogAndIOActions(a)
+	s.registerCoreLoopFocusActions(a)
 	return a
 }
 

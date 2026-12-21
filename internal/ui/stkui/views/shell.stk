@@ -7,6 +7,10 @@ isFlight: false
 isOptimize: false
 isRelease: false
 isProjectHub: false
+coreLoopFocus: false
+showStudioSwitcher: true
+showExtendedTools: true
+coreLoopFocusLabel: Core-Loop Focus Mode
 showExplorer: false
 showInspector: true
 showCSE: false
@@ -44,7 +48,7 @@ statusHint: Ready
     </glass>
   </overlay>
 
-  <overlay anchor="top-center" inset-y="8">
+  <overlay anchor="top-center" inset-y="8" if="showStudioSwitcher">
     <glass class="topPill">
       <segmented bind="workspaceIdx" on:change="switch_workspace" items="Design, Studio, Simulate, Flight, Optimize, Release" />
     </glass>
@@ -85,7 +89,7 @@ statusHint: Ready
         </hstack>
         <hstack gap="8" align="center">
           <button ghost on:click="cycle_units">{{unitsLabel}}</button>
-          <button ghost on:click="open_project_hub">Hub</button>
+          <button ghost if="showStudioSwitcher" on:click="open_project_hub">Hub</button>
         </hstack>
       </hstack>
     </glass>

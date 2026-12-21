@@ -9,8 +9,8 @@ github.com/MoeForge/moego v0.1.0-alpha.6 h1:2LS6DA8BJCEyulGDmWO9JtoMJgogiLLI2jGL
 github.com/MoeForge/moego v0.1.0-alpha.6/go.mod h1:SBNiQjCpWC3IEBMKFBOwOyhhQ3jywMrISqCwJTdr4aA=
 github.com/NullPunktsystems/Gongjang-core v1.34.2-0.20261220131324-54b78ed3fac5 h1:EifHitNvxEb6snguaCnwWbam6lyqkZVpH7YTtwlsj8I=
 github.com/NullPunktsystems/Gongjang-core v1.34.2-0.20261220131324-54b78ed3fac5/go.mod h1:pEY20Pf0UVeud1329E0smhq2PBqmQl38KArcT8RNpk4=
-github.com/NullPunktsystems/santokki v0.0.0-20261220025803-81c48d3a8cc8 h1:oht+pJj3yJjQf25CXmLHfuYo7FmVUqBKGCil0fJs+WA=
-github.com/NullPunktsystems/santokki v0.0.0-20261220025803-81c48d3a8cc8/go.mod h1:Y9d7/0pQmqlhrMbAkycKC4xpyfTL91/r6kXrMcZ9tps=
+github.com/NullPunktsystems/santokki v0.0.0-20261221143634-b1364ff6239f h1:e2xspqozZxsyhmdUdDGVsuPA7WmHf+u4WXh0YDOe834=
+github.com/NullPunktsystems/santokki v0.0.0-20261221143634-b1364ff6239f/go.mod h1:Y9d7/0pQmqlhrMbAkycKC4xpyfTL91/r6kXrMcZ9tps=
 github.com/bytedance/gopkg v0.1.3 h1:TPBSwH8RsouGCBcMBktLt1AymVo2TVsBVCY4b6TnZ/M=
 github.com/bytedance/gopkg v0.1.3/go.mod h1:576VvJ+eJgyCzdjS+c4+77QF3p7ubbtiKARP3TxducM=
 github.com/bytedance/sonic v1.16.0 h1:puri8XAtl1iWvIEPbrzEn1lJ+wFF4ra1GN+lt1Y97go=

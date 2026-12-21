@@ -97,6 +97,7 @@ type Shell struct {
 	hwCategoryIdx     int
 	activeTool        string
 	showProjectHub       bool
+	coreLoopFocus        bool
 	showHardwareModal    bool
 	showQuitModal        bool
 	showSaveAsModal      bool
@@ -633,7 +634,7 @@ func (s *Shell) syncState() {
 	if s.ctrl == nil {
 		return
 	}
-	st["showExplorer"] = s.ctrl.ShowLeftDock
+	st["showExplorer"] = s.ctrl.ShowLeftDock && !s.ctrl.ShowLoopEditor
 	st["showInspector"] = s.ctrl.ShowRightDock
 	st["showCGNP"] = s.ctrl.CGNPOverlayVisible()
 	st["showGizmo"] = s.ctrl.GizmoOverlayVisible()
@@ -861,6 +862,7 @@ func (s *Shell) syncState() {
 	}
 	s.syncInspectorAndTreeState()
 	s.syncCSEAndShapeState()
+	s.syncCoreLoopFocusState(st)
 }
 
 func (s *Shell) wireViewportCallbacks() {

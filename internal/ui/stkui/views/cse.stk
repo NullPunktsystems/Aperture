@@ -19,7 +19,7 @@ wingShapeMode: false
 ---
 
 --- ui
-<overlay anchor="center-left" inset-x="12" inset-y="62">
+<overlay anchor="center-left" inset-x="64" inset-y="62">
   <glass class="dockPanel" width="320">
     <vstack gap="8">
       <hstack justify="between" align="center">
@@ -29,14 +29,12 @@ wingShapeMode: false
 
       <card>
         <vstack gap="4">
-          <hstack justify="between" align="center">
-            <text bold>{{cseStationLabel}}</text>
-            <hstack gap="4">
-              <button ghost on:click="cse_station_prev">Prev</button>
-              <button ghost on:click="cse_station_next">Next</button>
-            </hstack>
-          </hstack>
+          <text bold>{{cseStationLabel}}</text>
           <text mono>{{cseBoundsLabel}}</text>
+          <hstack gap="6">
+            <button ghost on:click="cse_station_prev">Prev</button>
+            <button ghost on:click="cse_station_next">Next</button>
+          </hstack>
         </vstack>
       </card>
 
