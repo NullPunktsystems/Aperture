@@ -114,6 +114,7 @@ cgXM: 2.35 m
 npXM: 2.52 m
 fuelFractionPct: 75
 controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
+showExtendedTools: true
 ---
 
 --- ui
@@ -124,9 +125,9 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
         <h3 bold>Inspector</h3>
         <iconbtn icon="close" size="14" on:click="toggle_inspector" />
       </hstack>
-      <segmented bind="inspectorTab" on:change="switch_inspector_tab" items="Props, Airfoil, Paint, Moving, Phys" />
+      <segmented if="showExtendedTools" bind="inspectorTab" on:change="switch_inspector_tab" items="Props, Airfoil, Paint, Moving, Phys" />
       <divider />
-      <scroll height="520">
+      <scroll height="420">
         <vstack gap="8">
           <card>
             <vstack gap="4">
@@ -204,7 +205,7 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
                 </vstack>
               </accordion>
 
-              <accordion title="Control Surfaces &amp; Responses" open="true">
+              <accordion title="Control Surfaces &amp; Responses" open="false">
                 <vstack gap="6">
                   <text>**Surfaces:** {{wingControlListLabel}}</text>
                   <hstack gap="4">
@@ -321,7 +322,7 @@ controlSurfacesLabel: Ailerons, Elevators, Rudder, Flaps
               </accordion>
             </vstack>
 
-            <accordion title="Position (CAD Origin)" open="true">
+            <accordion title="Position (CAD Origin)" open="false">
               <vstack gap="6">
                 <hstack justify="between" align="center">
                   <text>Position X</text>

@@ -7,6 +7,7 @@ selLocked: false
 treeRenameActive: false
 treeRenameDraft:
 hasMassItems: false
+showExtendedTools: true
 ---
 
 --- ui
@@ -40,14 +41,14 @@ hasMassItems: false
         </vstack>
       </card>
 
-      <scroll height="390">
+      <scroll height="260">
         <vstack gap="4">
           <accordion title="Airframe &amp; Propulsion" open="true">
             <vstack gap="2" for="part in partList">
               <button class="treeRow" fullwidth on:click="select_part">{{part}}</button>
             </vstack>
           </accordion>
-          <accordion title="Hardware Packaging" open="true">
+          <accordion title="Hardware Packaging" open="true" if="showExtendedTools">
             <vstack gap="2" for="hw in hardwareList">
               <button class="treeRow" fullwidth on:click="select_hw">{{hw}}</button>
             </vstack>
@@ -66,7 +67,7 @@ hasMassItems: false
         <button ghost on:click="tree_add_nacelle">+ Nac</button>
         <button ghost on:click="tree_add_propeller">+ Prop</button>
       </hstack>
-      <hstack gap="6">
+      <hstack gap="6" if="showExtendedTools">
         <button primary on:click="tree_add_mass_item">+ Mass Item</button>
         <button ghost on:click="open_hardware_modal">+ Hardware</button>
       </hstack>

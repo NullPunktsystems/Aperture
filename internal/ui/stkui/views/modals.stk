@@ -9,6 +9,7 @@ showMenuFile: false
 showMenuEdit: false
 showMenuView: false
 showMenuTools: false
+coreLoopFocusLabel: Core-Loop Focus Mode
 showUnsavedModal: false
 unsavedTitle: Unsaved Changes
 unsavedMessage: Save changes before continuing?
@@ -158,6 +159,7 @@ toastMessage:
     <button class="treeRow" fullwidth on:click="ctx_xray">Toggle X-Ray (X)</button>
     <button class="treeRow" fullwidth on:click="cmd_toggle_cgnp">Toggle CG / NP Markers</button>
     <button class="treeRow" fullwidth on:click="toggle_gizmo">Toggle Transform Gizmo</button>
+    <button class="treeRow" fullwidth on:click="toggleCoreLoopFocus">{{coreLoopFocusLabel}}</button>
     <button class="treeRow" fullwidth on:click="cmd_toggle_theme">Switch Dark / Light Theme</button>
   </popover>
 

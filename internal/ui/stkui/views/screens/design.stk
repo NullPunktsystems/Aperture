@@ -10,6 +10,8 @@ toolMeasureActive: false
 toolSectionActive: false
 shadingIdx: 0
 xrayActive: false
+coreLoopFocus: false
+showExtendedTools: true
 ---
 
 --- ui
@@ -44,9 +46,11 @@ xrayActive: false
   <overlay anchor="bottom-left" inset-x="12" inset-y="44">
     <glass class="topPill">
       <hstack gap="4" align="center">
-        <button primary on:click="add_part">+ Part</button>
-        <button ghost on:click="open_hardware_modal">+ Hardware</button>
-        <button ghost on:click="align_parts">Align</button>
+        <button primary if="showExtendedTools" on:click="add_part">+ Part</button>
+        <button ghost if="showExtendedTools" on:click="open_hardware_modal">+ Hardware</button>
+        <button ghost if="showExtendedTools" on:click="align_parts">Align</button>
+        <button primary if="coreLoopFocus" on:click="tree_add_fuselage">+ Fuselage</button>
+        <button ghost if="coreLoopFocus" on:click="tree_add_wing">+ Wing</button>
       </hstack>
     </glass>
   </overlay>
