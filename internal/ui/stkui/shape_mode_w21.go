@@ -76,6 +76,7 @@ type shapeHandleDragState struct {
 	deltaZ      float64
 	curVal      float64
 	curAux      float64
+	readout     string
 
 	// Wing & control-surface drag state
 	origWing  model.WingSpec
@@ -86,6 +87,18 @@ type shapeHandleDragState struct {
 	curEtaIn  float64
 	curEtaOut float64
 	ctrlValid bool
+}
+
+func (e *viewportEngine) ShapeDragReadout() string {
+	if e == nil {
+		return ""
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.shapeDrag.active {
+		return ""
+	}
+	return e.shapeDrag.readout
 }
 
 func (e *viewportEngine) cancelShapeHandleDrag() bool {

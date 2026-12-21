@@ -33,9 +33,11 @@ type vpCacheKey struct {
 	wingShape       bool
 	activeStation   int
 	activeWingSta   int
-	selCtrlID       string
-	hoverShape      shapeHandleHover
-	activeTool      string
+	selCtrlID        string
+	hoverShape       shapeHandleHover
+	shapeDragActive  bool
+	shapeDragReadout string
+	activeTool       string
 	gizmoAxis       int
 	selCount        int
 	marqueeActive   bool
@@ -219,6 +221,10 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 				nWing := len(snap.Geometry.Wings)
 				sel := int(compID)
 				if sel >= 1 && sel <= nFus {
+					e.gizmoAxis = -1
+					e.gizmoMode = ""
+					e.gizmoAccum = 0
+					e.ctrl.SetActiveGizmoAxis(-1)
 					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
 					if e.ctrl.ShowLoopEditor {
 						e.ctrl.SetLoopEditorOpen(false)
@@ -229,6 +235,10 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 					cbDoubleClick = e.onDoubleClick
 					dblClickID = compID
 				} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
+					e.gizmoAxis = -1
+					e.gizmoMode = ""
+					e.gizmoAccum = 0
+					e.ctrl.SetActiveGizmoAxis(-1)
 					e.ctrl.SetMultiSelection([]uint32{compID}, nil, false, true)
 					if e.ctrl.ShowLoopEditor {
 						e.ctrl.SetLoopEditorOpen(false)
@@ -749,9 +759,11 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		wingShape:       e.ctrl.WingHandlesVisible(),
 		activeStation:   e.ctrl.ActiveStation,
 		activeWingSta:   e.ctrl.ActiveWingStation,
-		selCtrlID:       e.ctrl.SelectedControlIDSnapshot(),
-		hoverShape:      e.hoverShape,
-		activeTool:      e.ctrl.ActiveTool,
+		selCtrlID:        e.ctrl.SelectedControlIDSnapshot(),
+		hoverShape:       e.hoverShape,
+		shapeDragActive:  e.shapeDrag.active,
+		shapeDragReadout: e.shapeDrag.readout,
+		activeTool:       e.ctrl.ActiveTool,
 		gizmoAxis:       gizmoAxisVal,
 		selCount:        e.ctrl.SelectionCount(),
 		marqueeActive:   e.marqueeActive,
