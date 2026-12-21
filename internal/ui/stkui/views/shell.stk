@@ -17,7 +17,6 @@ showCSE: false
 menuFileActive: false
 menuEditActive: false
 menuViewActive: false
-menuAircraftActive: false
 menuToolsActive: false
 showHardwareModal: false
 showQuitModal: false
@@ -25,10 +24,12 @@ showSaveAsModal: false
 saveAsPath:
 showCmdPalette: false
 themeLabel: Light
-aircraftName: Cessna 172
+aircraftName: Blank Canvas
 fpsLabel: 240 FPS
 gpuLabel: Vulkan 4x MSAA
 unitsLabel: SI
+camProjLabel: PERSP
+camViewLabel: ISO
 statusHint: Ready
 ---
 
@@ -42,7 +43,6 @@ statusHint: Ready
         <button ghost active="menuFileActive" on:click="menu_file">File</button>
         <button ghost active="menuEditActive" on:click="menu_edit">Edit</button>
         <button ghost active="menuViewActive" on:click="menu_view">View</button>
-        <button ghost active="menuAircraftActive" on:click="menu_aircraft">Aircraft</button>
         <button ghost active="menuToolsActive" on:click="menu_tools">Tools</button>
       </hstack>
     </glass>
@@ -88,6 +88,9 @@ statusHint: Ready
           <text>{{statusHint}}</text>
         </hstack>
         <hstack gap="8" align="center">
+          <button ghost on:click="cam_toggle_proj">{{camProjLabel}}</button>
+          <badge>{{camViewLabel}}</badge>
+          <button ghost on:click="ctx_reset_cam">Reset</button>
           <button ghost on:click="cycle_units">{{unitsLabel}}</button>
           <button ghost if="showStudioSwitcher" on:click="open_project_hub">Hub</button>
         </hstack>

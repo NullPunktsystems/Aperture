@@ -90,9 +90,9 @@ func TestWorkstationChromeWidgetsAndOps(t *testing.T) {
 	if got := pal.ActionCount(); got < 40 {
 		t.Fatalf("CommandPalette ActionCount() = %d, want >= 40", got)
 	}
-	pal.SetQuery("arrow")
+	pal.SetQuery("new blank")
 	if hits := pal.FilteredActions(); len(hits) == 0 {
-		t.Fatalf("expected fuzzy search 'arrow' to match Arrow-X1 preset")
+		t.Fatalf("expected fuzzy search 'new blank' to match New Blank Aircraft")
 	}
 	pal.SetQuery("quick-start")
 	if hits := pal.FilteredActions(); len(hits) == 0 {

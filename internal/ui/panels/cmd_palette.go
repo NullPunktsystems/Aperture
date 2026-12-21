@@ -34,7 +34,7 @@ type CommandPalette struct {
 // NewCommandPalette creates a retained-state Ctrl+K Command Palette bound to ctrl and dispatch.
 func NewCommandPalette(ctrl *app.Controller, dispatch func(cmdID string)) *CommandPalette {
 	p := corepalette.New()
-	p.Placeholder = "Search commands, presets, workspaces, materials, and parts..."
+	p.Placeholder = "Search commands, workspaces, materials, and parts..."
 	return &CommandPalette{
 		ctrl:     ctrl,
 		dispatch: dispatch,

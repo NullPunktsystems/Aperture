@@ -148,12 +148,6 @@ func (s *ideShell) isCommandChecked(cmdID string) bool {
 		return s.ctrl.ShowRightDock
 	case "tool_measure":
 		return s.ctrl.Viewport.RulerActive || s.ctrl.ActiveTool == "measure"
-	case "load_b747":
-		return s.ctrl.ActiveRefID == "ref2_b747"
-	case "load_c172":
-		return s.ctrl.ActiveRefID == "ref1_c172"
-	case "load_hale":
-		return s.ctrl.ActiveRefID == "ref4_hale"
 	case "view_3d":
 		return s.activeLeafTabID() == "design"
 	case "view_studio":
@@ -296,31 +290,6 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and create a new blank aircraft?", "Discard & New", func() {
 			s.ctrl.NewProjectAsync("blank", func(error) { s.ctrl.ClearSyncedBoard() })
 			s.ctrl.LogConsole("FILE", "Created new blank aircraft")
-		})
-	case "load_nara_x1":
-		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Nara-X1?", "Discard & Load", func() {
-			_ = s.ctrl.LoadWorkstationPreset("nara-x1")
-			s.ctrl.LogConsole("FILE", "Loaded Nara-X1")
-		})
-	case "load_daphne_02":
-		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Daphne-02?", "Discard & Load", func() {
-			_ = s.ctrl.LoadWorkstationPreset("daphne-02")
-			s.ctrl.LogConsole("FILE", "Loaded Daphne-02")
-		})
-	case "load_b747":
-		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Boeing 747 Airliner?", "Discard & Load", func() {
-			s.ctrl.LoadPresetAsync("ref2_b747", nil)
-			s.ctrl.LogConsole("FILE", "Loaded Boeing 747 Airliner")
-		})
-	case "load_c172":
-		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load Cessna 172 Trainer?", "Discard & Load", func() {
-			s.ctrl.LoadPresetAsync("ref1_c172", nil)
-			s.ctrl.LogConsole("FILE", "Loaded Cessna 172 Trainer")
-		})
-	case "load_hale":
-		s.confirmIfDirty("Unsaved Changes", "Discard unsaved changes and load HALE UAV?", "Discard & Load", func() {
-			s.ctrl.LoadPresetAsync("ref4_hale", nil)
-			s.ctrl.LogConsole("FILE", "Loaded HALE UAV")
 		})
 	case "export_tdp":
 		s.startExportDialog("tdp")
@@ -498,8 +467,6 @@ func (s *ideShell) dispatchCommand(cmdID string) {
 		s.ctrl.AddNacellePrimitive()
 	case "add_propeller":
 		s.ctrl.AddPropellerPrimitive()
-	case "add_canopy":
-		s.ctrl.AddCanopyPrimitive()
 	case "view_3d":
 		s.setDocTabByID("3d")
 	case "view_studio":

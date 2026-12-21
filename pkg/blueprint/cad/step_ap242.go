@@ -293,8 +293,11 @@ func aircraftToCADAssemblyWithAppearance(m *model.AircraftModel, opts STEPPMIOpt
 			len(m.Geometry.Nacelles)*2+len(m.Geometry.Stores)*2+
 			len(m.Geometry.Intakes)+len(m.Geometry.SDucts)+len(m.Geometry.Nozzles))
 
-	// 1. Watertight fuselage / canopy / pod shells (plus annular open ducts & NURBS surfaces).
+	// 1. Watertight fuselage / pod shells (plus annular open ducts & NURBS surfaces).
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			continue
+		}
 		id := strings.TrimSpace(f.ID)
 		if id == "" {
 			id = fmt.Sprintf("fuselage_%d", i+1)
@@ -308,9 +311,6 @@ func aircraftToCADAssemblyWithAppearance(m *model.AircraftModel, opts STEPPMIOpt
 			continue
 		}
 		compKey := "fuselage"
-		if f.IsCanopy() {
-			compKey = "canopy"
-		}
 		frontOpen := f.EffectiveFrontCapType() == model.FuselageCapOpen
 		rearOpen := f.EffectiveRearCapType() == model.FuselageCapOpen
 		wallM := f.EffectiveWallThicknessMM() / 1000.0

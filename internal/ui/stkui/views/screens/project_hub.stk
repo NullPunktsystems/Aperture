@@ -1,6 +1,6 @@
 --- data
 hubVersion: Aperture STK v2
-hubSummary: Select a reference aircraft or resume your active workspace.
+hubSummary: Start a new blank aircraft, open a project, or resume your active workspace.
 ---
 
 --- ui
@@ -16,36 +16,20 @@ hubSummary: Select a reference aircraft or resume your active workspace.
           <badge accent>{{hubVersion}}</badge>
         </hstack>
         <divider />
-        <h3 bold>Reference Airframes</h3>
-        <hstack gap="8">
-          <glass class="subCard">
-            <vstack gap="4">
-              <h3 bold>Cessna 172</h3>
-              <text>High-wing GA trainer baseline</text>
-              <button primary on:click="hub_load_c172">Open C172</button>
-            </vstack>
-          </glass>
-          <glass class="subCard">
-            <vstack gap="4">
-              <h3 bold>Boeing 747</h3>
-              <text>4-engine transonic widebody</text>
-              <button ghost on:click="hub_load_b747">Open B747</button>
-            </vstack>
-          </glass>
-          <glass class="subCard">
-            <vstack gap="4">
-              <h3 bold>HALE UAV</h3>
-              <text>High-aspect endurance drone</text>
-              <button ghost on:click="hub_load_hale">Open HALE</button>
-            </vstack>
-          </glass>
-        </hstack>
+        <h3 bold>Workspaces</h3>
         <hstack gap="8">
           <glass class="subCard">
             <vstack gap="4">
               <h3 bold>Custom Blank Canvas</h3>
               <text>Parametric clean-sheet airframe</text>
-              <button ghost on:click="file_new_blank">New Blank</button>
+              <button primary on:click="file_new_blank">New Blank Aircraft</button>
+            </vstack>
+          </glass>
+          <glass class="subCard">
+            <vstack gap="4">
+              <h3 bold>Open Existing Project</h3>
+              <text>Load a saved .aperture project file</text>
+              <button ghost on:click="file_open">Open Project</button>
             </vstack>
           </glass>
         </hstack>

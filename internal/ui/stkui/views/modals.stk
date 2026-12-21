@@ -8,7 +8,6 @@ ctxMenuY: 0
 showMenuFile: false
 showMenuEdit: false
 showMenuView: false
-showMenuAircraft: false
 showMenuTools: false
 coreLoopFocusLabel: Core-Loop Focus Mode
 showUnsavedModal: false
@@ -164,15 +163,7 @@ toastMessage:
     <button class="treeRow" fullwidth on:click="cmd_toggle_theme">Switch Dark / Light Theme</button>
   </popover>
 
-  <popover open="showMenuAircraft" x="158" y="52" width="250" onclose="close_top_menu">
-    <button class="treeRow" fullwidth on:click="preset_c172">Cessna 172 (GA Trainer)</button>
-    <button class="treeRow" fullwidth on:click="preset_b747">Boeing 747 (Transonic Widebody)</button>
-    <button class="treeRow" fullwidth on:click="preset_hale">HALE UAV (High-Altitude Endurance)</button>
-    <divider />
-    <button class="treeRow" fullwidth on:click="file_new_blank">New Custom Blank Canvas</button>
-  </popover>
-
-  <popover open="showMenuTools" x="230" y="52" width="230" onclose="close_top_menu">
+  <popover open="showMenuTools" x="158" y="52" width="230" onclose="close_top_menu">
     <button class="treeRow" fullwidth on:click="tools_add_wing">+ Add Wing</button>
     <button class="treeRow" fullwidth on:click="tools_add_fuselage">+ Add Fuselage</button>
     <button class="treeRow" fullwidth on:click="tools_add_htail">+ Add Horizontal Tail</button>
@@ -184,21 +175,24 @@ toastMessage:
     <button class="treeRow" fullwidth on:click="align_parts">Auto-Align &amp; Fit View</button>
   </popover>
 
-  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="300" onclose="close_ctx_menu">
+  <popover open="showCtxMenu" x="{{ctxMenuX}}" y="{{ctxMenuY}}" width="336" onclose="close_ctx_menu">
     <hstack gap="4" align="start">
-      <vstack gap="1" width="138">
+      <vstack gap="1" width="172">
         <button class="treeRow" fullwidth on:click="ctx_focus">Focus (F)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_move">Move (G)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_rotate">Rotate (R)</button>
         <button class="treeRow" fullwidth on:click="ctx_tool_scale">Scale (S)</button>
+        <divider />
+        <button class="treeRow" fullwidth on:click="ctx_edit_shape">Edit Shape (Dbl-Click)</button>
+        <button class="treeRow" fullwidth on:click="cse_open">2D Cross-Section</button>
         <divider />
         <button class="treeRow" fullwidth on:click="ctx_duplicate">Duplicate</button>
         <button class="treeRow" fullwidth on:click="ctx_mirror_y">Mirror Y</button>
         <button class="treeRow" fullwidth on:click="ctx_toggle_sym">Symmetry</button>
         <button class="treeRow" fullwidth on:click="ctx_delete">Delete (Del)</button>
       </vstack>
-      <divider vertical height="220" />
-      <vstack gap="1" width="138">
+      <divider vertical height="280" />
+      <vstack gap="1" width="140">
         <button class="treeRow" fullwidth on:click="ctx_add_part">+ Wing</button>
         <button class="treeRow" fullwidth on:click="ctx_add_fuselage">+ Fuselage</button>
         <button class="treeRow" fullwidth on:click="ctx_add_canard">+ Canard</button>
@@ -212,9 +206,9 @@ toastMessage:
     </hstack>
     <divider />
     <hstack gap="4">
-      <button class="treeRow" width="90" on:click="ctx_unhide_all">Unhide All</button>
-      <button class="treeRow" width="90" on:click="ctx_quad">Quad (Q)</button>
-      <button class="treeRow" width="90" on:click="ctx_reset_cam">Reset Cam</button>
+      <button class="treeRow" width="104" on:click="ctx_unhide_all">Unhide All</button>
+      <button class="treeRow" width="104" on:click="ctx_quad">Quad (Q)</button>
+      <button class="treeRow" width="104" on:click="ctx_reset_cam">Reset Cam</button>
     </hstack>
   </popover>
 

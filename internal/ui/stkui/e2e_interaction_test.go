@@ -120,36 +120,12 @@ func TestE2ELeftClickAndShiftMultiSelect(t *testing.T) {
 	}
 }
 
-func TestE2ETopBarAircraftMenuSwitchesLiveAircraft(t *testing.T) {
-	ctrl, sh := newHeadlessTestShell(t)
-
-	// Start with Cessna 172, open Aircraft dropdown, switch to Boeing 747, then HALE UAV.
-	sh.actions["preset_c172"](stk.Event{Action: "preset_c172"})
-	sh.syncState()
-	c172Ref := ctrl.ActiveRefID
-
-	sh.actions["menu_aircraft"](stk.Event{Action: "menu_aircraft"})
-	sh.syncState()
-	if sh.activeTopMenu != "aircraft" {
-		t.Fatalf("expected activeTopMenu=aircraft, got %q", sh.activeTopMenu)
-	}
-
-	sh.actions["preset_b747"](stk.Event{Action: "preset_b747"})
-	sh.syncState()
-	if sh.activeTopMenu != "" {
-		t.Fatal("expected selecting aircraft preset to close Aircraft dropdown")
-	}
-	if ctrl.ActiveRefID == c172Ref {
-		t.Fatalf("expected preset_b747 to switch live aircraft from %q, still %q", c172Ref, ctrl.ActiveRefID)
-	}
-	if !strings.Contains(strings.ToLower(ctrl.ActiveAircraftShortName()), "747") {
-		t.Fatalf("expected Boeing 747 active aircraft name, got %q", ctrl.ActiveAircraftShortName())
-	}
-
-	sh.actions["preset_hale"](stk.Event{Action: "preset_hale"})
-	sh.syncState()
-	if !strings.Contains(strings.ToLower(ctrl.ActiveAircraftShortName()), "hale") {
-		t.Fatalf("expected HALE UAV active aircraft name, got %q", ctrl.ActiveAircraftShortName())
+func TestE2ETopBarHasNoAircraftPresetMenu(t *testing.T) {
+	_, sh := newHeadlessTestShell(t)
+	for _, forbidden := range []string{"menu_aircraft", "preset_c172", "preset_b747", "preset_hale", "preset_f16", "preset_5thgen", "preset_arrow", "hub_load_c172", "hub_load_b747", "hub_load_hale"} {
+		if _, ok := sh.actions[forbidden]; ok {
+			t.Fatalf("forbidden aircraft preset action %q still registered in stkui shell", forbidden)
+		}
 	}
 }
 
@@ -256,26 +232,25 @@ func TestE2E3DGizmoDragMovesPartAndUndoRestores(t *testing.T) {
 }
 
 func TestE2EPopoverRealPointerClickExecutesBeforeBackdropClose(t *testing.T) {
-	ctrl, sh := newHeadlessTestShell(t)
+	_, sh := newHeadlessTestShell(t)
 
-	// Open Aircraft top-bar popover via real state + frame, then click the 2nd item
-	// ("Boeing 747") via REAL Gio pointer press+release coordinates inside the popover!
-	sh.actions["preset_c172"](stk.Event{Action: "preset_c172"})
-	sh.actions["menu_aircraft"](stk.Event{Action: "menu_aircraft"})
+	// Open View top-bar popover via real state + frame, then click the 2nd item
+	// ("Side View (2)") via REAL Gio pointer press+release coordinates inside the popover!
+	sh.actions["menu_view"](stk.Event{Action: "menu_view"})
 	sh.syncState()
 	sh.App().StepFrame(1440, 900, 1.0)
-	if sh.activeTopMenu != "aircraft" {
-		t.Fatal("expected aircraft popover open")
+	if sh.activeTopMenu != "view" {
+		t.Fatal("expected view popover open")
 	}
 
-	// Popover is at x=158, y=52, width=250. Item 1 ("Cessna 172") ~ y=64..92, Item 2 ("Boeing 747") ~ y=96..124.
+	// View popover is at x=106, y=52, width=230. Item 1 ("Fit Aircraft (F)") ~ y=64..92, Item 2 ("Reset Camera") ~ y=96..124.
 	// Click inside Item 2 via real InjectPointer (NO direct sh.actions call!).
-	injectClick(sh, 240, 108, stk.ButtonPrimary, 0)
+	injectClick(sh, 180, 108, stk.ButtonPrimary, 0)
 	if sh.activeTopMenu != "" {
-		t.Fatalf("expected clicking inside Aircraft popover to execute action & close popover, still %q", sh.activeTopMenu)
+		t.Fatalf("expected clicking inside View popover to execute action & close popover, still %q", sh.activeTopMenu)
 	}
-	if !strings.Contains(strings.ToLower(ctrl.ActiveAircraftShortName()), "747") {
-		t.Fatalf("expected REAL pointer click inside Aircraft <popover> to switch aircraft to Boeing 747, got %q (ref=%q)", ctrl.ActiveAircraftShortName(), ctrl.ActiveRefID)
+	if sh.statusHint != "Camera reset" {
+		t.Fatalf("expected REAL pointer click inside View <popover> to trigger Reset Camera, got statusHint=%q", sh.statusHint)
 	}
 
 	// Now right-click viewport to open context menu at (400, 260), then click "Move Tool (G)" (2nd item) via REAL pointer!

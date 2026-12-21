@@ -56,7 +56,6 @@ type PropertyInspectorPanel struct {
 	slElev      widget.Float
 	slRud       widget.Float
 	slBay       widget.Float
-	slCanopy    widget.Float
 	slTVC       widget.Float
 
 	// Paint tab

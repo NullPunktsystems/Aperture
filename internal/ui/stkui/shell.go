@@ -173,6 +173,8 @@ func Run(cfg RunConfig) error {
 	}
 
 	var liveApp *stk.App
+	refTrim := strings.ToLower(strings.TrimSpace(cfg.RefAircraft))
+	startBlank := refTrim == "" || refTrim == "blank" || refTrim == "new_blank"
 	ctrl, err := uiapp.NewControllerWithOptions(func() {
 		if liveApp != nil {
 			liveApp.Invalidate()
@@ -181,6 +183,7 @@ func Run(cfg RunConfig) error {
 		AsyncEvoInit:    true,
 		CustomGPUName:   cfg.GPUName,
 		CustomGPUVRAMGB: cfg.GPUVRAMGB,
+		StartBlank:      startBlank,
 	})
 	if err != nil {
 		return fmt.Errorf("stkui: controller init: %w", err)
@@ -190,8 +193,8 @@ func Run(cfg RunConfig) error {
 	ctrl.ShowLeftDock = false
 	ctrl.ShowRightDock = true
 	ctrl.ShowBottomDock = false
-	if cfg.RefAircraft != "" && !strings.EqualFold(strings.TrimSpace(cfg.RefAircraft), "f16") {
-		_ = ctrl.LoadReferenceAircraft(strings.ToLower(strings.TrimSpace(cfg.RefAircraft)))
+	if !startBlank && strings.TrimSpace(cfg.OpenPath) == "" && refTrim != "" {
+		_ = ctrl.LoadReferenceAircraft(refTrim)
 	}
 	if cfg.OpenPath != "" {
 		_ = ctrl.OpenLocalProject(cfg.OpenPath, "")
@@ -289,14 +292,18 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 				a.Invalidate()
 			}
 		},
-		OnViewportRender: func(a *stk.App, _ string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
+		OnViewportRender: func(a *stk.App, id string, physW, physH int, pxPerDp float32) stk.ViewportFrame {
 			s.app = a
 			s.liveApp.Store(a)
+			if id == "cse" {
+				return s.renderCSECanvas(physW, physH)
+			}
 			if s.ctrl != nil {
 				// Keep 3D orbit pivot dead-center on the aircraft mesh centroid
 				// with zero artificial NDC horizontal/vertical offset.
 				s.ctrl.Camera.OffsetX = 0
 				s.ctrl.Camera.OffsetY = 0
+				s.sanitizeCameraState(physW, physH)
 				if s.ctrl.LiveFlyActive {
 					now := time.Now()
 					dt := 1.0 / 60.0
@@ -327,14 +334,19 @@ func (s *Shell) buildAppConfig(title string, widthDp, heightDp float32) stk.AppC
 			}
 			return frame
 		},
-		OnViewportPointer: func(a *stk.App, _ string, ev stk.PointerEvent) {
+		OnViewportPointer: func(a *stk.App, id string, ev stk.PointerEvent) {
+			if id == "cse" {
+				s.handleCSECanvasPointer(a, ev)
+				return
+			}
 			s.vp.onPointer(a, ev)
 		},
-		OnViewportScroll: func(a *stk.App, _ string, ev stk.ScrollEvent) {
+		OnViewportScroll: func(a *stk.App, id string, ev stk.ScrollEvent) {
+			if id == "cse" {
+				s.handleCSECanvasScroll(a, ev)
+				return
+			}
 			s.vp.onScroll(a, ev)
-		},
-		OnViewportKey: func(a *stk.App, _ string, ev stk.KeyEvent) {
-			s.handleKey(a, ev)
 		},
 		OnKey: func(a *stk.App, ev stk.KeyEvent) {
 			s.handleKey(a, ev)
@@ -589,12 +601,10 @@ func (s *Shell) syncState() {
 	st["showMenuFile"] = s.activeTopMenu == "file"
 	st["showMenuEdit"] = s.activeTopMenu == "edit"
 	st["showMenuView"] = s.activeTopMenu == "view"
-	st["showMenuAircraft"] = s.activeTopMenu == "aircraft"
 	st["showMenuTools"] = s.activeTopMenu == "tools"
 	st["menuFileActive"] = s.activeTopMenu == "file"
 	st["menuEditActive"] = s.activeTopMenu == "edit"
 	st["menuViewActive"] = s.activeTopMenu == "view"
-	st["menuAircraftActive"] = s.activeTopMenu == "aircraft"
 	st["menuToolsActive"] = s.activeTopMenu == "tools"
 	st["swatchWhiteActive"] = s.activeSwatch == "white"
 	st["swatchGreyActive"] = s.activeSwatch == "grey"
@@ -712,11 +722,14 @@ func (s *Shell) syncState() {
 	ac, hwLayout := s.ctrl.ActiveAircraftForPhysics()
 	if ac != nil {
 		partCount := len(ac.Geometry.Fuselages) + len(ac.Geometry.Wings) + len(ac.Geometry.Nacelles)
-		st["partCountLabel"] = fmt.Sprintf("%d components", partCount)
 		partNames := make([]string, 0, partCount)
 		partIDs := make([]uint32, 0, partCount)
 		var compID uint32 = 1
 		for i, f := range ac.Geometry.Fuselages {
+			if f.IsCanopy() {
+				compID++
+				continue
+			}
 			name := strings.TrimSpace(f.Name)
 			if name == "" {
 				name = fmt.Sprintf("Fuselage %d", i+1)
@@ -743,6 +756,7 @@ func (s *Shell) syncState() {
 			partIDs = append(partIDs, compID)
 			compID++
 		}
+		st["partCountLabel"] = fmt.Sprintf("%d components", len(partIDs))
 		s.partCompIDs = partIDs
 		st["partList"] = partNames
 
@@ -863,6 +877,7 @@ func (s *Shell) syncState() {
 	s.syncInspectorAndTreeState()
 	s.syncCSEAndShapeState()
 	s.syncCoreLoopFocusState(st)
+	s.syncCameraGuardState(st)
 }
 
 func (s *Shell) wireViewportCallbacks() {
@@ -897,6 +912,9 @@ func (s *Shell) wireViewportCallbacks() {
 			s.statusHint = fmt.Sprintf("Gizmo %s %s (%+.2f)", mode, axisName, delta)
 			s.syncState()
 		}
+	}
+	s.vp.onDoubleClick = func(_ uint32) {
+		s.syncState()
 	}
 }
 

@@ -4,7 +4,189 @@ import (
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 	"math"
+	"sort"
 )
+
+type spanInterval struct {
+	s0, s1 float64
+}
+
+// subtractSpanIntervals removes all claimed [c.s0, c.s1] ranges from [s0, s1]
+// so overlapping control surfaces on the same wing edge never emit coplanar skins.
+func subtractSpanIntervals(s0, s1 float64, claimed []spanInterval) []spanInterval {
+	if s1 <= s0 {
+		return nil
+	}
+	rem := make([]spanInterval, 1, len(claimed)+2)
+	rem[0] = spanInterval{s0: s0, s1: s1}
+	next := make([]spanInterval, 0, len(claimed)+2)
+	for _, c := range claimed {
+		if len(rem) == 0 {
+			break
+		}
+		next = next[:0]
+		for _, r := range rem {
+			if c.s1 <= r.s0 || c.s0 >= r.s1 {
+				next = append(next, r)
+				continue
+			}
+			if c.s0 > r.s0 {
+				next = append(next, spanInterval{s0: r.s0, s1: c.s0})
+			}
+			if c.s1 < r.s1 {
+				next = append(next, spanInterval{s0: c.s1, s1: r.s1})
+			}
+		}
+		rem, next = next, rem
+	}
+	return rem
+}
+
+// mergeExactStops merges base sampling stops with exact cutout boundary stops,
+// dropping base stops within baseMinGap of any exact stop so cutout edges are never lost.
+func mergeExactStops(base, exact []float64, baseMinGap, exactMinGap float64) []float64 {
+	cleanExact := sortedUniqueFracs(append([]float64(nil), exact...), exactMinGap)
+	merged := make([]float64, 0, len(base)+len(cleanExact))
+	for _, b := range base {
+		if b <= 1e-9 || b >= 1.0-1e-9 {
+			merged = append(merged, b)
+			continue
+		}
+		nearExact := false
+		for _, e := range cleanExact {
+			if math.Abs(b-e) < baseMinGap {
+				nearExact = true
+				break
+			}
+		}
+		if !nearExact {
+			merged = append(merged, b)
+		}
+	}
+	merged = append(merged, cleanExact...)
+	return sortedUniqueFracs(merged, exactMinGap)
+}
+
+func resolveDisjointSideSurfaces(
+	configuredSpecs []wingControlSurfaceSpec,
+	anchors []wingSectionAnchor,
+	totalSpan, sign float64,
+	defl ControlDeflections,
+) []resolvedControlSurface {
+	if totalSpan <= 0.03 || len(configuredSpecs) == 0 {
+		return nil
+	}
+	type candidate struct {
+		sp      wingControlSurfaceSpec
+		origIdx int
+	}
+	teCands := make([]candidate, 0, len(configuredSpecs))
+	leCands := make([]candidate, 0, len(configuredSpecs))
+	for idx, sp := range configuredSpecs {
+		if sp.side != 0 && ((sp.side < 0 && sign > 0) || (sp.side > 0 && sign < 0)) {
+			continue
+		}
+		sp.deflectDeg = resolveSurfaceDeflectionDeg(sp.kind, defl, sign)
+		sp.selected = defl.SelectedControlID != "" && sp.id == defl.SelectedControlID
+		c := candidate{sp: sp, origIdx: idx}
+		if sp.isLE {
+			leCands = append(leCands, c)
+		} else {
+			teCands = append(teCands, c)
+		}
+	}
+
+	resolveEdge := func(cands []candidate) []resolvedControlSurface {
+		if len(cands) == 0 {
+			return nil
+		}
+		// Give selected surface priority, then narrower dedicated spans (e.g. flap/aileron)
+		// before wider overlapping spans (e.g. full-span elevon), preserving declaration order on ties.
+		sort.SliceStable(cands, func(i, j int) bool {
+			if cands[i].sp.selected != cands[j].sp.selected {
+				return cands[i].sp.selected
+			}
+			spanI := cands[i].sp.sEnd - cands[i].sp.sStart
+			spanJ := cands[j].sp.sEnd - cands[j].sp.sStart
+			if math.Abs(spanI-spanJ) > 1e-6 {
+				return spanI < spanJ
+			}
+			return cands[i].origIdx < cands[j].origIdx
+		})
+
+		const minPieceSpan = 0.012
+		var claimed []spanInterval
+		var out []resolvedControlSurface
+
+		for _, cand := range cands {
+			sp := cand.sp
+			pieces := subtractSpanIntervals(sp.sStart, sp.sEnd, claimed)
+			for _, pc := range pieces {
+				pSpan := pc.s1 - pc.s0
+				if pSpan < minPieceSpan {
+					continue
+				}
+				claimed = append(claimed, pc)
+
+				sMid := 0.5 * (pc.s0 + pc.s1)
+				localChord := evalWingStationAtS(anchors, sMid).chord
+				meanChord := math.Max(0.05, localChord)
+				chordGapFrac := math.Max(0.006, math.Min(0.028, 0.025/meanChord))
+				if localChord > 1e-4 {
+					minPhysGapFrac := 0.0005 / localChord
+					if chordGapFrac < minPhysGapFrac {
+						chordGapFrac = math.Min(0.04, minPhysGapFrac)
+					}
+				}
+				sGapFrac := math.Max(0.002, math.Min(0.014, 0.018/totalSpan))
+				if maxSGap := 0.12 * pSpan; sGapFrac > maxSGap {
+					sGapFrac = maxSGap
+				}
+
+				pieceSpec := sp
+				pieceSpec.sStart = pc.s0
+				pieceSpec.sEnd = pc.s1
+				if pSpan >= 0.34 {
+					pieceSpec.hingeFracs = []float64{pc.s0 + 0.16*pSpan, pc.s0 + 0.50*pSpan, pc.s0 + 0.84*pSpan}
+				} else {
+					pieceSpec.hingeFracs = []float64{pc.s0 + 0.25*pSpan, pc.s0 + 0.75*pSpan}
+				}
+
+				rc := resolvedControlSurface{
+					wingControlSurfaceSpec: pieceSpec,
+					sMoveStart:             pc.s0 + sGapFrac,
+					sMoveEnd:               pc.s1 - sGapFrac,
+				}
+				if sp.isLE {
+					rc.uCove = math.Min(0.45, sp.uHinge+0.004)
+					rc.uMoveEdge = math.Max(0.04, rc.uCove-chordGapFrac)
+					if rc.uCove < rc.uMoveEdge+0.004 {
+						rc.uCove = rc.uMoveEdge + 0.004
+					}
+				} else {
+					rc.uMoveEdge = math.Min(0.95, sp.uHinge+0.004)
+					rc.uCove = math.Max(0.30, math.Min(0.92, rc.uMoveEdge-chordGapFrac))
+					if rc.uMoveEdge < rc.uCove+0.004 {
+						rc.uMoveEdge = math.Min(0.96, rc.uCove+0.004)
+					}
+				}
+				out = append(out, rc)
+			}
+		}
+
+		sort.Slice(out, func(i, j int) bool {
+			return out[i].sStart < out[j].sStart
+		})
+		return out
+	}
+
+	teResolved := resolveEdge(teCands)
+	leResolved := resolveEdge(leCands)
+	surfaces := make([]resolvedControlSurface, 0, len(teResolved)+len(leResolved))
+	surfaces = append(surfaces, teResolved...)
+	surfaces = append(surfaces, leResolved...)
+	return surfaces
+}
 
 func appendWingWithControlsCore(
 	mb *MeshBuffer,
@@ -29,47 +211,15 @@ func appendWingWithControlsCore(
 	for _, sign := range sides {
 		anchors, totalSpan := buildWingAnchors(w, dihedrals, sign)
 
-		// Resolve physically separated control surfaces ONLY for real configured ControlSurfaceSpec entries.
-		var surfaces []resolvedControlSurface
-		if totalSpan > 0.03 && len(configuredSpecs) > 0 {
-			specs := configuredSpecs
-			surfaces = make([]resolvedControlSurface, 0, len(specs))
-			for _, sp := range specs {
-				if sp.side != 0 && ((sp.side < 0 && sign > 0) || (sp.side > 0 && sign < 0)) {
-					continue
-				}
-				sMid := 0.5 * (sp.sStart + sp.sEnd)
-				meanChord := math.Max(0.25, evalWingStationAtS(anchors, sMid).chord)
-				chordGapFrac := math.Max(0.006, math.Min(0.028, 0.025/meanChord))
-				sGapFrac := math.Max(0.002, math.Min(0.014, 0.018/totalSpan))
-				if maxSGap := 0.12 * (sp.sEnd - sp.sStart); sGapFrac > maxSGap {
-					sGapFrac = maxSGap
-				}
-				sp.deflectDeg = resolveSurfaceDeflectionDeg(sp.kind, defl, sign)
-				sp.selected = defl.SelectedControlID != "" && sp.id == defl.SelectedControlID
-				rc := resolvedControlSurface{
-					wingControlSurfaceSpec: sp,
-					sMoveStart:             sp.sStart + sGapFrac,
-					sMoveEnd:               sp.sEnd - sGapFrac,
-				}
-				if sp.isLE {
-					rc.uCove = sp.uHinge + 0.004
-					rc.uMoveEdge = math.Max(0.06, rc.uCove-chordGapFrac)
-				} else {
-					rc.uMoveEdge = sp.uHinge + 0.004
-					rc.uCove = math.Min(0.92, rc.uMoveEdge-chordGapFrac)
-				}
-				surfaces = append(surfaces, rc)
-			}
-		}
+		// Resolve physically separated, strictly non-overlapping control surfaces for this side.
+		surfaces := resolveDisjointSideSurfaces(configuredSpecs, anchors, totalSpan, sign, defl)
 
-		// Build chord grid including exact cove termination stations so fixed wingbox cuts cleanly.
-		rawU := make([]float64, 0, len(wingChordBaseU)+len(surfaces))
-		rawU = append(rawU, wingChordBaseU...)
+		// Build chord grid preserving exact cove termination stations so fixed wingbox cuts cleanly.
+		exactU := make([]float64, 0, len(surfaces))
 		for _, cs := range surfaces {
-			rawU = append(rawU, cs.uCove)
+			exactU = append(exactU, cs.uCove)
 		}
-		us := sortedUniqueFracs(rawU, 0.001)
+		us := mergeExactStops(wingChordBaseU, exactU, 0.001, 1e-5)
 		nChord := len(us)
 
 		findUIdx := func(target float64) int {
@@ -85,17 +235,18 @@ func appendWingWithControlsCore(
 		}
 
 		// Build span stops merging section breakpoints, uniform subdivisions, and exact control cutout boundaries.
-		sStops := make([]float64, 0, wingSpanSubdivs*len(w.Sections)+len(surfaces)*2+4)
+		baseS := make([]float64, 0, wingSpanSubdivs*len(w.Sections)+4)
 		for i := 0; i < len(anchors)-1; i++ {
 			a0, a1 := anchors[i].sFrac, anchors[i+1].sFrac
 			for sub := 0; sub <= wingSpanSubdivs; sub++ {
-				sStops = append(sStops, a0+(a1-a0)*float64(sub)/float64(wingSpanSubdivs))
+				baseS = append(baseS, a0+(a1-a0)*float64(sub)/float64(wingSpanSubdivs))
 			}
 		}
+		exactS := make([]float64, 0, len(surfaces)*2)
 		for _, cs := range surfaces {
-			sStops = append(sStops, cs.sStart, cs.sEnd)
+			exactS = append(exactS, cs.sStart, cs.sEnd)
 		}
-		sStops = sortedUniqueFracs(sStops, 0.0005)
+		sStops := mergeExactStops(baseS, exactS, 0.0005, 1e-5)
 
 		// 1. Emit fixed wingbox skin with physical cutouts & sealed cove bulkhead walls.
 		// Reuse airfoil profile scratch slices across subdivisions within each bay.
@@ -203,18 +354,42 @@ func appendWingWithControlsCore(
 
 		// 2. Seal fixed-wingbox spanwise cutout ribs, emit independent closed 3D control surfaces,
 		//    and bridge each open hinge gap with 3D metallic clevis hinge brackets.
-		for _, cs := range surfaces {
+		for i, cs := range surfaces {
 			idx := findUIdx(cs.uCove)
+			adjInIdx, adjOutIdx := -1, -1
+			if i > 0 && surfaces[i-1].isLE == cs.isLE && math.Abs(surfaces[i-1].sEnd-cs.sStart) < 1e-3 {
+				adjInIdx = findUIdx(surfaces[i-1].uCove)
+			}
+			if i+1 < len(surfaces) && surfaces[i+1].isLE == cs.isLE && math.Abs(surfaces[i+1].sStart-cs.sEnd) < 1e-3 {
+				adjOutIdx = findUIdx(surfaces[i+1].uCove)
+			}
+
 			stStart := evalWingStationAtS(anchors, cs.sStart)
 			uS, lS := evalStationPoints(anchors, stStart, us)
 			stEnd := evalWingStationAtS(anchors, cs.sEnd)
 			uE, lE := evalStationPoints(anchors, stEnd, us)
 			if cs.isLE {
-				appendAirfoilCap(mb, uS[:idx+1], lS[:idx+1], true, sign, compID, panelID, PanelFlagHingeGroove)
-				appendAirfoilCap(mb, uE[:idx+1], lE[:idx+1], false, sign, compID, panelID, PanelFlagHingeGroove)
+				if adjInIdx < 0 {
+					appendAirfoilCap(mb, uS[:idx+1], lS[:idx+1], true, sign, compID, panelID, PanelFlagHingeGroove)
+				} else if idx > adjInIdx {
+					appendAirfoilCap(mb, uS[adjInIdx:idx+1], lS[adjInIdx:idx+1], true, sign, compID, panelID, PanelFlagHingeGroove)
+				}
+				if adjOutIdx < 0 {
+					appendAirfoilCap(mb, uE[:idx+1], lE[:idx+1], false, sign, compID, panelID, PanelFlagHingeGroove)
+				} else if idx > adjOutIdx {
+					appendAirfoilCap(mb, uE[adjOutIdx:idx+1], lE[adjOutIdx:idx+1], false, sign, compID, panelID, PanelFlagHingeGroove)
+				}
 			} else {
-				appendAirfoilCap(mb, uS[idx:], lS[idx:], true, sign, compID, panelID, PanelFlagHingeGroove)
-				appendAirfoilCap(mb, uE[idx:], lE[idx:], false, sign, compID, panelID, PanelFlagHingeGroove)
+				if adjInIdx < 0 {
+					appendAirfoilCap(mb, uS[idx:], lS[idx:], true, sign, compID, panelID, PanelFlagHingeGroove)
+				} else if idx < adjInIdx {
+					appendAirfoilCap(mb, uS[idx:adjInIdx+1], lS[idx:adjInIdx+1], true, sign, compID, panelID, PanelFlagHingeGroove)
+				}
+				if adjOutIdx < 0 {
+					appendAirfoilCap(mb, uE[idx:], lE[idx:], false, sign, compID, panelID, PanelFlagHingeGroove)
+				} else if idx < adjOutIdx {
+					appendAirfoilCap(mb, uE[idx:adjOutIdx+1], lE[idx:adjOutIdx+1], false, sign, compID, panelID, PanelFlagHingeGroove)
+				}
 			}
 
 			if emitSurface != nil {

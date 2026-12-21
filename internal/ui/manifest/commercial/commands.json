@@ -1,63 +1,7 @@
 [
   {
-    "id": "load_nara_x1",
-    "category": "PRESET",
-    "title": "Load Nara-X1",
-    "keywords": [
-      "nara",
-      "x1",
-      "clean",
-      "aircraft"
-    ]
-  },
-  {
-    "id": "load_daphne_02",
-    "category": "PRESET",
-    "title": "Load Daphne-02",
-    "keywords": [
-      "daphne",
-      "02",
-      "forward",
-      "swept",
-      "clean"
-    ]
-  },
-  {
-    "id": "load_b747",
-    "category": "PRESET",
-    "title": "Load Boeing 747 Airliner",
-    "keywords": [
-      "b747",
-      "airliner",
-      "commercial"
-    ]
-  },
-  {
-    "id": "load_c172",
-    "category": "PRESET",
-    "title": "Load Cessna 172 Trainer",
-    "keywords": [
-      "c172",
-      "cessna",
-      "trainer",
-      "ga"
-    ]
-  },
-  {
-    "id": "load_hale",
-    "category": "PRESET",
-    "title": "Load HALE UAV",
-    "keywords": [
-      "hale",
-      "uav",
-      "drone",
-      "high",
-      "altitude"
-    ]
-  },
-  {
     "id": "new_blank",
-    "category": "PRESET",
+    "category": "FILE",
     "title": "New Blank Aircraft",
     "shortcut": "Ctrl+N",
     "keywords": [
@@ -316,17 +260,6 @@
       "fuselage",
       "body",
       "loft"
-    ]
-  },
-  {
-    "id": "add_canopy",
-    "category": "GEOMETRY",
-    "title": "Add Canopy",
-    "keywords": [
-      "add",
-      "canopy",
-      "glass",
-      "cockpit"
     ]
   },
   {

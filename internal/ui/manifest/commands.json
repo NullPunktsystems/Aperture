@@ -1,13 +1,5 @@
 [
-  { "id": "load_arrow_x1", "category": "PRESET", "title": "Load The Arrow (Arrow-X1)", "keywords": ["arrow", "x1", "supersonic", "cranked", "delta", "stealth"] },
-  { "id": "load_nara_x1", "category": "PRESET", "title": "Load Nara-X1", "keywords": ["nara", "x1", "stealth", "fighter"] },
-  { "id": "load_daphne_02", "category": "PRESET", "title": "Load Daphne-02", "keywords": ["daphne", "02", "forward", "swept", "stealth"] },
-  { "id": "load_5thgen", "category": "PRESET", "title": "Load 5th-Gen Stealth Fighter", "keywords": ["f22", "f35", "stealth", "5thgen"] },
-  { "id": "load_f16", "category": "PRESET", "title": "Load F-16 Supersonic Fighter", "keywords": ["f16", "viper", "fighter"] },
-  { "id": "load_b747", "category": "PRESET", "title": "Load Boeing 747 Airliner", "keywords": ["b747", "airliner", "commercial"] },
-  { "id": "load_c172", "category": "PRESET", "title": "Load Cessna 172 Trainer", "keywords": ["c172", "cessna", "trainer", "ga"] },
-  { "id": "load_hale", "category": "PRESET", "title": "Load HALE UAV", "keywords": ["hale", "uav", "drone", "high", "altitude"] },
-  { "id": "new_blank", "category": "PRESET", "title": "New Blank Aircraft", "shortcut": "Ctrl+N", "keywords": ["new", "empty", "blank", "start"] },
+  { "id": "new_blank", "category": "FILE", "title": "New Blank Aircraft", "shortcut": "Ctrl+N", "keywords": ["new", "empty", "blank", "start"] },
 
   { "id": "view_3d", "category": "WORKSPACE", "title": "Switch to 3D CAD Viewport", "shortcut": "Ctrl+1", "keywords": ["3d", "cad", "model", "viewport"] },
   { "id": "view_studio", "category": "WORKSPACE", "title": "Workspace: Render Studio (PBR / Live RT)", "shortcut": "Ctrl+2", "keywords": ["studio", "render", "pbr", "raytrace", "pathtrace", "cycles", "livery"] },
@@ -33,7 +25,6 @@
   { "id": "add_delta_wing", "category": "GEOMETRY", "title": "Add Delta Wing", "keywords": ["add", "delta", "cranked", "wing"] },
   { "id": "add_canard", "category": "GEOMETRY", "title": "Add Forward Canards", "keywords": ["add", "canard", "foreplane"] },
   { "id": "add_fuselage", "category": "GEOMETRY", "title": "Add Fuselage Loft", "keywords": ["add", "fuselage", "body", "loft"] },
-  { "id": "add_canopy", "category": "GEOMETRY", "title": "Add Canopy", "keywords": ["add", "canopy", "glass", "cockpit"] },
   { "id": "add_pylon", "category": "GEOMETRY", "title": "Add Under-Wing Pylon", "keywords": ["add", "pylon", "store", "multi-body", "preset"] },
   { "id": "add_pod", "category": "GEOMETRY", "title": "Add External Sensor Pod", "keywords": ["add", "pod", "nacelle", "multi-body", "preset"] },
   { "id": "add_twin_boom", "category": "GEOMETRY", "title": "Add Twin-Boom Tail Assembly", "keywords": ["add", "twin-boom", "boom", "multi-body", "preset"] },

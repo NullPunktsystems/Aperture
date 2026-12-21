@@ -9,6 +9,9 @@ import (
 )
 
 func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
+	if len(vals) == 0 {
+		return nil
+	}
 	// Insertion sort (tiny slice <= 64 elements).
 	for i := 1; i < len(vals); i++ {
 		v := vals[i]
@@ -20,6 +23,7 @@ func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
 		vals[j+1] = v
 	}
 	out := make([]float64, 0, len(vals))
+	maxV := 0.0
 	for _, v := range vals {
 		if v < 0 {
 			v = 0
@@ -27,15 +31,16 @@ func sortedUniqueFracs(vals []float64, minGap float64) []float64 {
 		if v > 1 {
 			v = 1
 		}
+		maxV = v
 		if len(out) == 0 || v-out[len(out)-1] >= minGap {
 			out = append(out, v)
 		}
 	}
-	if len(out) > 0 && out[len(out)-1] < 1.0 {
-		if 1.0-out[len(out)-1] < minGap {
-			out[len(out)-1] = 1.0
+	if len(out) > 0 && out[len(out)-1] < maxV {
+		if maxV-out[len(out)-1] < minGap && len(out) > 1 {
+			out[len(out)-1] = maxV
 		} else {
-			out = append(out, 1.0)
+			out = append(out, maxV)
 		}
 	}
 	return out
@@ -686,11 +691,9 @@ func appendControlSurfaceBody(
 			uProbe := []float64{cs.uMoveEdge}
 			zuLE, zlLE := evalStationAirfoil(anchors, st, uProbe)
 			zcLE := 0.5 * (zuLE[0] + zlLE[0])
-			rLE := math.Max(0.004, 0.5*(zuLE[0]-zlLE[0]))
-			maxR := 0.25 * (1.0 - cs.uMoveEdge) * st.chord
-			if rLE > maxR {
-				rLE = math.Max(0.003, maxR)
-			}
+			halfThick := math.Max(0.0005, 0.5*(zuLE[0]-zlLE[0]))
+			maxR := math.Max(0.0005, 0.25*(1.0-cs.uMoveEdge)*st.chord)
+			rLE := math.Min(halfThick, maxR)
 			xCenter := st.xs + cs.uMoveEdge*st.chord + rLE
 			uSkinStart := cs.uMoveEdge + rLE/math.Max(st.chord, 1e-4)
 			if uSkinStart > 0.96 {
@@ -804,7 +807,7 @@ func appendFlapTrackFairing(
 		// Teardrop profile: blunt nose, smooth taper to sharp aft point.
 		prof := math.Sin(math.Pi*math.Pow(t, 0.72)) * (1.0 - 0.18*t)
 		if a == 0 || a == nAx {
-			prof = 0.04
+			prof = 0.12
 		}
 		rx := halfW * prof
 		rd := depth * prof
@@ -812,9 +815,9 @@ func appendFlapTrackFairing(
 		ring := make([]math3d.Vec3, nCirc)
 		for k := 0; k < nCirc; k++ {
 			th := 2.0 * math.Pi * float64(k) / float64(nCirc)
-			// Center tucked slightly into lower skin so fairing embeds cleanly without gaps.
+			// Sit cleanly proud of the lower airfoil skin along the chordwise taper so canoe surfaces never graze coplanar.
 			offS := rx * math.Cos(th)
-			offL := rd * (0.45 + 0.55*math.Sin(th))
+			offL := 0.004 + 0.008*chord*(1.0-t) + rd*(0.60+0.40*math.Sin(th))
 			ring[k] = math3d.Vec3{
 				X: xa,
 				Y: yRoot + sy*offS + ly*offL,
@@ -861,13 +864,13 @@ func appendActuatorBlisterFairing(
 		t := float64(a) / float64(nAx)
 		prof := math.Sin(math.Pi*math.Pow(t, 0.68)) * (1.0 - 0.14*t)
 		if a == 0 || a == nAx {
-			prof = 0.02
+			prof = 0.15
 		}
 		rx := halfW * prof
 		rd := height * prof
 		xa := xStart + t*fairLen
-		// Slight taper of local airfoil thickness along chord from u=0.63 to u=0.83.
-		baseOff := surfOffset * (1.0 - 0.42*t)
+		// Follow local airfoil thickness taper from u=0.63 (thicker than hinge) through u=0.73 to u=0.83.
+		baseOff := surfOffset*(1.28-0.56*t) + 0.002
 		ring := make([]math3d.Vec3, nDome+1)
 		for k := 0; k <= nDome; k++ {
 			th := math.Pi * float64(k) / float64(nDome)

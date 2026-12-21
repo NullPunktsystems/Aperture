@@ -124,52 +124,35 @@ func TestControllerGizmoToolAndSceneLoops(t *testing.T) {
 	}
 }
 
-func TestControllerBlankCanvasSpawnsAndCanopy(t *testing.T) {
-	ctrl, err := app.NewController(nil)
+func TestControllerBlankCanvasSpawns(t *testing.T) {
+	ctrl, err := app.NewControllerWithOptions(nil, app.ControllerOptions{StartBlank: true})
 	if err != nil {
-		t.Fatalf("NewController failed: %v", err)
+		t.Fatalf("NewControllerWithOptions(StartBlank) failed: %v", err)
 	}
 	defer ctrl.CancelBackgroundRefresh()
 
-	if err := ctrl.LoadReferenceAircraft("blank"); err != nil {
-		t.Fatalf("LoadReferenceAircraft(blank) failed: %v", err)
-	}
-	// Strip starter parts to test true 0-part blank canvas
-	for ctrl.Store.Snapshot() != nil && (len(ctrl.Store.Snapshot().Geometry.Fuselages) > 0 || len(ctrl.Store.Snapshot().Geometry.Wings) > 0) {
-		ctrl.SelectedComp = 1
-		if !ctrl.DeleteSelectedComponent() {
-			break
-		}
-	}
 	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != 0 || len(ctrl.Store.Snapshot().Geometry.Wings) != 0 {
 		t.Fatalf("expected 0-part blank canvas")
 	}
+	if ctrl.LiveHardware != nil && len(ctrl.LiveHardware.Items) != 0 {
+		t.Fatalf("expected 0 hardware items on blank canvas, got %d", len(ctrl.LiveHardware.Items))
+	}
 
-	// Canopy on 0-part blank canvas spawns at {0, 0, 0.45} as open half-shell
-	ctrl.AddCanopyPrimitive()
+	// Fuselage on 0-part blank canvas spawns at origin {0,0,0} with 0 canopies and 0 ghost hardware
+	ctrl.AddFuselagePrimitive()
 	snap := ctrl.Store.Snapshot()
 	if len(snap.Geometry.Fuselages) != 1 {
-		t.Fatalf("expected 1 canopy fuselage, got %d", len(snap.Geometry.Fuselages))
+		t.Fatalf("expected 1 fuselage, got %d", len(snap.Geometry.Fuselages))
 	}
-	can := snap.Geometry.Fuselages[0]
-	if can.Role != "canopy" || !can.OpenLoop || can.OpenArcStartDeg != 0 || can.OpenArcEndDeg != 180 || math.Abs(can.ShellThicknessM-0.035) > 1e-6 {
-		t.Fatalf("unexpected canopy spec: %+v", can)
-	}
-	if math.Abs(can.OriginCAD.X) > 1e-6 || math.Abs(can.OriginCAD.Y) > 1e-6 || math.Abs(can.OriginCAD.Z-0.45) > 1e-6 {
-		t.Fatalf("blank canvas canopy origin = %+v, want {0,0,0.45}", can.OriginCAD)
-	}
-	if err := ctrl.Undo(); err != nil {
-		t.Fatalf("Undo AddCanopyPrimitive failed: %v", err)
-	}
-	if len(ctrl.Store.Snapshot().Geometry.Fuselages) != 0 {
-		t.Fatalf("expected 0 fuselages after Undo canopy")
-	}
-
-	// Fuselage on 0-part blank canvas spawns at origin {0,0,0}
-	ctrl.AddFuselagePrimitive()
-	f0 := ctrl.Store.Snapshot().Geometry.Fuselages[0]
+	f0 := snap.Geometry.Fuselages[0]
 	if f0.OriginCAD != (math3d.Vec3{}) {
 		t.Fatalf("blank canvas fuselage origin = %+v, want origin", f0.OriginCAD)
+	}
+	if f0.IsCanopy() {
+		t.Fatalf("expected non-canopy fuselage, got role=%q", f0.Role)
+	}
+	if ctrl.LiveHardware != nil && len(ctrl.LiveHardware.Items) != 0 {
+		t.Fatalf("expected 0 ghost hardware items after AddFuselagePrimitive, got %d", len(ctrl.LiveHardware.Items))
 	}
 
 	// Wing attaches dynamically to primary fuselage and recomputes Ref geometry

@@ -188,6 +188,7 @@ func run(w *gioapp.Window, opts launchOpts) error {
 		AsyncEvoInit:     true,
 		CustomGPUName:    opts.gpuName,
 		CustomGPUVRAMGB:  opts.gpuVRAMGB,
+		StartBlank:       !hasAltRef,
 	})
 	if err != nil {
 		return err

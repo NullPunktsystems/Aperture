@@ -9,9 +9,9 @@ import (
 )
 
 func TestAppendFuselageHonorsOriginCADAndChine(t *testing.T) {
-	canopy := model.FuselageSpec{
-		ID:        "canopy",
-		Name:      "canopy",
+	pod := model.FuselageSpec{
+		ID:        "pod",
+		Name:      "pod",
 		OriginCAD: math3d.Vec3{X: 2.8, Y: 0.0, Z: 0.65},
 		Sections: []model.FuselageSection{
 			{StationX: 0.0, CenterZ: 0.0, Width: 0.2, Height: 0.1, Shape: "chine", ExpTop: 2.0, ExpBot: 2.0},
@@ -20,29 +20,29 @@ func TestAppendFuselageHonorsOriginCADAndChine(t *testing.T) {
 		},
 	}
 	m := &model.AircraftModel{
-		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{canopy}},
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{pod}},
 	}
 	mb := BuildAircraftPreviewMesh(m)
 	if mb.TriangleCount() == 0 {
-		t.Fatalf("expected non-empty canopy mesh")
+		t.Fatalf("expected non-empty fuselage mesh")
 	}
-	// Canopy must render at OriginCAD.X = 2.8..5.8, NOT at X = 0.
+	// Pod must render at OriginCAD.X = 2.8..5.8, NOT at X = 0.
 	if math.Abs(mb.BBox.Min.X-2.8) > 1e-4 || math.Abs(mb.BBox.Max.X-5.8) > 1e-4 {
-		t.Fatalf("canopy X bounds = [%.4f, %.4f], want [2.8, 5.8]", mb.BBox.Min.X, mb.BBox.Max.X)
+		t.Fatalf("pod X bounds = [%.4f, %.4f], want [2.8, 5.8]", mb.BBox.Min.X, mb.BBox.Max.X)
 	}
 	// Peak Z at station 1.5: OriginCAD.Z (0.65) + CenterZ (0.2) + Height/2 (0.3) = 1.15.
 	if math.Abs(mb.BBox.Max.Z-1.15) > 1e-4 {
-		t.Fatalf("canopy Max.Z = %.4f, want 1.15", mb.BBox.Max.Z)
+		t.Fatalf("pod Max.Z = %.4f, want 1.15", mb.BBox.Max.Z)
 	}
 	// Chine cross-section at mid station (Width=1.0, Height=0.6) must be pinched relative to an ellipse
 	// at intermediate angles (theta=pi/4: chine z = b*0.5 = 0.15 vs ellipse b*0.707 = 0.212).
-	ellipseCanopy := canopy
-	ellipseCanopy.Sections = append([]model.FuselageSection(nil), canopy.Sections...)
-	for i := range ellipseCanopy.Sections {
-		ellipseCanopy.Sections[i].Shape = "ellipse"
+	ellipsePod := pod
+	ellipsePod.Sections = append([]model.FuselageSection(nil), pod.Sections...)
+	for i := range ellipsePod.Sections {
+		ellipsePod.Sections[i].Shape = "ellipse"
 	}
 	mbEll := BuildAircraftPreviewMesh(&model.AircraftModel{
-		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{ellipseCanopy}},
+		Geometry: model.GeometryTree{Fuselages: []model.FuselageSpec{ellipsePod}},
 	})
 	var sumChineZDev, sumEllZDev float64
 	for i := 0; i+2 < len(mb.Positions); i += 3 {
@@ -346,9 +346,12 @@ func TestSeamlessMixedCockpitCoamingWithCanopy(t *testing.T) {
 	})
 	assertFiniteMeshAndNormals(t, mb, "mixed_cockpit_with_canopy")
 
-	// Inspect fuselage component (compID == 1) specifically.
+	// Inspect fuselage component (compID == 1) specifically and confirm legacy canopy (compID == 2) emits 0 tris.
 	var fwdCollarTris, aftCollarTris, flangeTris int
 	for tri := 0; tri < mb.TriangleCount(); tri++ {
+		if mb.ComponentID[tri] == 2 {
+			t.Fatalf("legacy canopy component emitted triangle %d, want 0 canopy triangles", tri)
+		}
 		if mb.ComponentID[tri] != 1 {
 			continue
 		}
@@ -822,7 +825,9 @@ func TestAirfoilInteriorProbesAndFuselageContourStationLoopTransform(t *testing.
 	}
 
 	fusOpen := fusClosed
-	fusOpen.Role = "canopy"
+	fusOpen.OpenLoop = true
+	fusOpen.OpenArcStartDeg = 0
+	fusOpen.OpenArcEndDeg = 180
 	openLoop := BuildFuselageStationLoop(fusOpen, 0, 16)
 	if len(openLoop) != 17 {
 		t.Fatalf("expected 17 open arc loop points, got %d", len(openLoop))
@@ -830,5 +835,11 @@ func TestAirfoilInteriorProbesAndFuselageContourStationLoopTransform(t *testing.
 	// With RotateDeg=90 and OffsetY=1.5, point 0 (0.0, 0.5) rotates to (-0.5, 0.0) + OffsetY(1.5) => Y < 1.05.
 	if openLoop[0].Y > 1.05 {
 		t.Fatalf("expected open ContourYZ arc point 0 to reflect RotateDeg=90 + OffsetY=1.5 (Y < 1.05), got %+v", openLoop[0])
+	}
+
+	fusCanopy := fusClosed
+	fusCanopy.Role = "canopy"
+	if got := BuildFuselageStationLoop(fusCanopy, 0, 16); got != nil {
+		t.Fatalf("expected nil station loop for legacy canopy fuselage, got %d points", len(got))
 	}
 }

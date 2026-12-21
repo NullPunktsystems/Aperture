@@ -5,11 +5,15 @@ cseStationLabel: Station 1 / 1
 cseStationXNorm: 500
 cseWidthNorm: 500
 cseHeightNorm: 500
+cseSharpnessNorm: 143
 cseStationXLabel: 0.000 m
 cseWidthLabel: 0.000 m
 cseHeightLabel: 0.000 m
+cseSharpnessLabel: 2.00
 cseBoundsLabel: X [-1.00..2.00 m] | Max 1.00 m
 cseVertexLabel: Vertex 1 / 16
+cseSymY: true
+cseSymZ: false
 csePresetEllipse: true
 csePresetChine: false
 csePresetSuper: false
@@ -27,75 +31,97 @@ wingShapeMode: false
         <iconbtn icon="close" size="14" on:click="cse_close" />
       </hstack>
 
-      <card>
-        <vstack gap="4">
-          <text bold>{{cseStationLabel}}</text>
-          <text mono>{{cseBoundsLabel}}</text>
-          <hstack gap="6">
-            <button ghost on:click="cse_station_prev">Prev</button>
-            <button ghost on:click="cse_station_next">Next</button>
-          </hstack>
+      <scroll height="390">
+        <vstack gap="8">
+          <card>
+            <vstack gap="4">
+              <text bold>{{cseStationLabel}}</text>
+              <text mono>{{cseBoundsLabel}}</text>
+              <hstack gap="6">
+                <button ghost on:click="cse_station_prev">Prev</button>
+                <button ghost on:click="cse_station_next">Next</button>
+              </hstack>
+            </vstack>
+          </card>
+
+          <card>
+            <viewport id="cse" width="276" height="200" />
+          </card>
+
+          <vstack gap="6">
+            <hstack justify="between" align="center">
+              <text>Station X</text>
+              <text mono>{{cseStationXLabel}}</text>
+            </hstack>
+            <slider bind="cseStationXNorm" min="0" max="1000" on:change="cse_slider_station_x" />
+
+            <hstack justify="between" align="center">
+              <text>Section Width</text>
+              <text mono>{{cseWidthLabel}}</text>
+            </hstack>
+            <slider bind="cseWidthNorm" min="0" max="1000" on:change="cse_slider_width" />
+
+            <hstack justify="between" align="center">
+              <text>Section Height</text>
+              <text mono>{{cseHeightLabel}}</text>
+            </hstack>
+            <slider bind="cseHeightNorm" min="0" max="1000" on:change="cse_slider_height" />
+
+            <hstack justify="between" align="center">
+              <text>Sharpness</text>
+              <text mono>{{cseSharpnessLabel}}</text>
+            </hstack>
+            <slider bind="cseSharpnessNorm" min="0" max="1000" on:change="cse_slider_sharpness" />
+          </vstack>
+
+          <divider />
+
+          <vstack gap="6">
+            <text bold>Shape Presets</text>
+            <hstack gap="4">
+              <button ghost active="csePresetEllipse" on:click="cse_preset_ellipse">Ellipse</button>
+              <button ghost active="csePresetChine" on:click="cse_preset_chine">Chine</button>
+              <button ghost active="csePresetSuper" on:click="cse_preset_super">Super</button>
+              <button ghost active="csePresetSquare" on:click="cse_preset_square">Square</button>
+            </hstack>
+          </vstack>
+
+          <divider />
+
+          <vstack gap="6">
+            <hstack justify="between" align="center">
+              <text bold>{{cseVertexLabel}}</text>
+              <hstack gap="4">
+                <button ghost on:click="cse_vertex_prev">Prev</button>
+                <button ghost on:click="cse_vertex_next">Next</button>
+              </hstack>
+            </hstack>
+            <hstack gap="4">
+              <button ghost active="cseSymY" on:click="cse_toggle_sym_y">SYM Y</button>
+              <button ghost active="cseSymZ" on:click="cse_toggle_sym_z">SYM Z</button>
+              <button ghost on:click="cse_vertex_mirror">Mirror Y</button>
+            </hstack>
+            <hstack gap="4">
+              <button ghost on:click="cse_vertex_insert">+ Vertex</button>
+              <button ghost on:click="cse_vertex_delete">- Vertex</button>
+            </hstack>
+          </vstack>
         </vstack>
-      </card>
+      </scroll>
 
       <divider />
 
-      <vstack gap="6">
-        <hstack justify="between" align="center">
-          <text>Station X</text>
-          <text mono>{{cseStationXLabel}}</text>
+      <vstack gap="4">
+        <hstack justify="between" align="center" gap="6">
+          <button ghost on:click="shape_insert_station">+ Sta</button>
+          <button ghost on:click="shape_delete_station">- Sta</button>
+          <button primary on:click="cse_extrude_station">Extrude</button>
         </hstack>
-        <slider bind="cseStationXNorm" min="0" max="1000" on:change="cse_slider_station_x" />
-
-        <hstack justify="between" align="center">
-          <text>Section Width</text>
-          <text mono>{{cseWidthLabel}}</text>
-        </hstack>
-        <slider bind="cseWidthNorm" min="0" max="1000" on:change="cse_slider_width" />
-
-        <hstack justify="between" align="center">
-          <text>Section Height</text>
-          <text mono>{{cseHeightLabel}}</text>
-        </hstack>
-        <slider bind="cseHeightNorm" min="0" max="1000" on:change="cse_slider_height" />
-      </vstack>
-
-      <divider />
-
-      <vstack gap="6">
-        <text bold>Shape Presets</text>
-        <hstack gap="4">
-          <button ghost active="csePresetEllipse" on:click="cse_preset_ellipse">Ellipse</button>
-          <button ghost active="csePresetChine" on:click="cse_preset_chine">Chine</button>
-          <button ghost active="csePresetSuper" on:click="cse_preset_super">Super</button>
-          <button ghost active="csePresetSquare" on:click="cse_preset_square">Square</button>
+        <hstack justify="between" align="center" gap="6">
+          <button ghost active="fuselageShapeMode" on:click="shape_toggle_fuselage">3D Shape</button>
+          <button ghost on:click="cse_close">Done</button>
         </hstack>
       </vstack>
-
-      <divider />
-
-      <vstack gap="6">
-        <hstack justify="between" align="center">
-          <text bold>{{cseVertexLabel}}</text>
-          <hstack gap="4">
-            <button ghost on:click="cse_vertex_prev">Prev</button>
-            <button ghost on:click="cse_vertex_next">Next</button>
-          </hstack>
-        </hstack>
-        <hstack gap="4">
-          <button ghost on:click="cse_vertex_insert">+ Vertex</button>
-          <button ghost on:click="cse_vertex_delete">- Vertex</button>
-          <button ghost on:click="cse_vertex_mirror">Mirror Y</button>
-        </hstack>
-      </vstack>
-
-      <divider />
-
-      <hstack justify="between" align="center" gap="6">
-        <button primary on:click="cse_extrude_station">Extrude</button>
-        <button ghost active="fuselageShapeMode" on:click="shape_toggle_fuselage">3D Shape</button>
-        <button ghost on:click="cse_close">Done</button>
-      </hstack>
     </vstack>
   </glass>
 </overlay>

@@ -112,6 +112,10 @@ func BuildFailingCompMap(m *model.AircraftModel, failingIDs []string) map[uint32
 	out := make(map[uint32]bool)
 	compID := uint32(1)
 	for i, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			compID++
+			continue
+		}
 		fid := strings.ToLower(strings.TrimSpace(f.ID))
 		fallback := fmt.Sprintf("fuselage_%d", i)
 		if _, ok := want[fid]; ok && fid != "" {
@@ -163,13 +167,15 @@ func BuildComponentNames(m *model.AircraftModel) map[uint32]string {
 	}
 	compID := uint32(1)
 	for _, f := range m.Geometry.Fuselages {
+		if f.IsCanopy() {
+			compID++
+			continue
+		}
 		name := f.ID
 		if name == "" {
 			name = "fuselage"
 		}
-		if f.IsCanopy() && !strings.Contains(strings.ToLower(name), "canopy") {
-			name = "canopy"
-		} else if strings.EqualFold(strings.TrimSpace(f.Role), "nacelle") &&
+		if strings.EqualFold(strings.TrimSpace(f.Role), "nacelle") &&
 			!strings.Contains(strings.ToLower(name), "fuselage") {
 			// Blended airframe nacelles inherit primary fuselage livery (e.g. matte Have Glass V RAM)
 			// rather than raw shiny Ti-6Al-4V aft-deck chrome across the entire side fairing.
@@ -791,7 +797,7 @@ func evaluateSectionArcPoint(s model.FuselageSection, frac, startRad, endRad flo
 // station index with a small outward offset so the station highlight ring renders
 // crisply over the fuselage skin without z-fighting.
 func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math3d.Vec3 {
-	if len(f.Sections) == 0 {
+	if len(f.Sections) == 0 || f.IsCanopy() {
 		return nil
 	}
 	if stationIdx < 0 {
@@ -805,9 +811,6 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 	s := f.Sections[stationIdx]
 	const outwardOffsetM = 0.014
 	open, startDeg, endDeg := f.EffectiveOpenArc(s)
-	if !open && f.IsCanopy() {
-		open, startDeg, endDeg = true, 0.0, 180.0
-	}
 	hasContour := len(s.ContourYZ) >= 3
 	var tbl contourArcTable
 	if hasContour {
@@ -878,7 +881,7 @@ func BuildFuselageStationLoop(f model.FuselageSpec, stationIdx, nSeg int) []math
 // BuildAllFuselageStationLoops builds 3D station polylines for every station of f
 // (including mirrored loops when f.Symmetric is active and offset from Y=0).
 func BuildAllFuselageStationLoops(f model.FuselageSpec, nSeg int) [][]math3d.Vec3 {
-	if len(f.Sections) == 0 {
+	if len(f.Sections) == 0 || f.IsCanopy() {
 		return nil
 	}
 	loops := make([][]math3d.Vec3, 0, len(f.Sections)*2)
