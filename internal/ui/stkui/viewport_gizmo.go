@@ -220,7 +220,7 @@ func (e *viewportEngine) resolveGizmoLocked(sc *scene.Scene) (math3d.Vec3, float
 }
 
 func (e *viewportEngine) drawGizmoOverlayLocked(img *image.RGBA, origin math3d.Vec3, axisLen float64, mode string, activeAxis, physW, physH int) {
-	if img == nil || physW < 8 || physH < 8 {
+	if img == nil || physW < 8 || physH < 8 || e.IsCSEShapeExclusiveActive() {
 		return
 	}
 	ox, oy, okO := e.projectWorldLocked(origin, physW, physH)

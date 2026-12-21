@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/NullPunktsystems/Aperture/pkg/geom/component"
 	"github.com/NullPunktsystems/Aperture/pkg/hardware"
@@ -74,6 +75,12 @@ type inspectorTreeState struct {
 	lastSelKey     string
 	boundsAnchored bool
 	bounds         inspectorAdaptiveBounds
+
+	capCoalesceAt        time.Time
+	capCoalesceRev       model.RevisionID
+	capCoalesceUndoDepth int
+	capCoalesceFIdx      int
+	capCoalesceIsRear    bool
 }
 
 var (
@@ -775,26 +782,34 @@ func (s *Shell) syncInspectorAndTreeState() {
 			fLen := fuselageLengthM(f)
 			scaleRefM = math.Max(fLen, 0.2)
 			bounds.FusLenM = ensureAnchoredRange(bounds.FusLenM, fLen, anchored, func() sliderRange { return adaptivePositiveRange(fLen, 0.02, 120.0) })
-			frontLen := f.FrontCapLenM
-			if frontLen <= 0 {
-				frontLen = math.Max(0.02, fLen*0.08)
+			frontCapType := f.EffectiveFrontCapType()
+			rearCapType := f.EffectiveRearCapType()
+			showFrontCapLen := model.FuselageCapHasLength(frontCapType)
+			showRearCapLen := model.FuselageCapHasLength(rearCapType)
+			effFrontLen := f.EffectiveFrontCapLenM()
+			effRearLen := f.EffectiveRearCapLenM()
+			frontRef := effFrontLen
+			if frontRef <= 0 {
+				frontRef = math.Max(0.02, fLen*0.08)
 			}
-			rearLen := f.RearCapLenM
-			if rearLen <= 0 {
-				rearLen = math.Max(0.02, fLen*0.08)
+			rearRef := effRearLen
+			if rearRef <= 0 {
+				rearRef = math.Max(0.02, fLen*0.08)
 			}
-			capRef := math.Max(frontLen, rearLen)
-			bounds.CapLenM = ensureAnchoredRange(bounds.CapLenM, capRef, anchored, func() sliderRange { return adaptivePositiveRange(capRef, 0.005, math.Max(fLen*0.5, 0.5)) })
+			capRef := math.Max(frontRef, rearRef)
+			bounds.CapLenM = ensureAnchoredRange(bounds.CapLenM, capRef, anchored, func() sliderRange { return adaptivePositiveRange(capRef, 0.02, math.Max(fLen*0.5, 0.5)) })
 
 			st["fusLengthLabel"] = formatLengthUnit(fLen, s.unitSys)
 			st["fusLengthNorm"] = normFromRange(fLen, bounds.FusLenM)
 			st["fusStationCount"] = fmt.Sprintf("%d stations", len(f.Sections))
-			st["fusFrontCapIdx"] = capTypeIndex(f.EffectiveFrontCapType())
-			st["fusRearCapIdx"] = capTypeIndex(f.EffectiveRearCapType())
-			st["fusFrontCapLenLabel"] = formatLengthUnit(f.FrontCapLenM, s.unitSys)
-			st["fusRearCapLenLabel"] = formatLengthUnit(f.RearCapLenM, s.unitSys)
-			st["fusFrontCapLenNorm"] = normFromRange(f.FrontCapLenM, bounds.CapLenM)
-			st["fusRearCapLenNorm"] = normFromRange(f.RearCapLenM, bounds.CapLenM)
+			st["fusFrontCapIdx"] = capTypeIndex(frontCapType)
+			st["fusRearCapIdx"] = capTypeIndex(rearCapType)
+			st["showFrontCapLen"] = showFrontCapLen
+			st["showRearCapLen"] = showRearCapLen
+			st["fusFrontCapLenLabel"] = formatLengthUnit(effFrontLen, s.unitSys)
+			st["fusRearCapLenLabel"] = formatLengthUnit(effRearLen, s.unitSys)
+			st["fusFrontCapLenNorm"] = normFromRange(effFrontLen, bounds.CapLenM)
+			st["fusRearCapLenNorm"] = normFromRange(effRearLen, bounds.CapLenM)
 			st["fusSkinLabel"] = fmt.Sprintf("%.1f mm", f.EffectiveWallThicknessMM())
 		}
 

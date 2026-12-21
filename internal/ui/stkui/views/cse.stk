@@ -18,6 +18,7 @@ csePresetEllipse: true
 csePresetChine: false
 csePresetSuper: false
 csePresetSquare: false
+cseShowSharpness: false
 fuselageShapeMode: false
 wingShapeMode: false
 ---
@@ -31,7 +32,14 @@ wingShapeMode: false
         <iconbtn icon="close" size="14" on:click="cse_close" />
       </hstack>
 
-      <scroll height="390">
+      <hstack gap="4">
+        <button ghost active="csePresetEllipse" on:click="cse_preset_ellipse">Ellipse</button>
+        <button ghost active="csePresetChine" on:click="cse_preset_chine">Chine</button>
+        <button ghost active="csePresetSuper" on:click="cse_preset_super">Super</button>
+        <button ghost active="csePresetSquare" on:click="cse_preset_square">Square</button>
+      </hstack>
+
+      <scroll height="352">
         <vstack gap="8">
           <card>
             <vstack gap="4">
@@ -67,23 +75,13 @@ wingShapeMode: false
             </hstack>
             <slider bind="cseHeightNorm" min="0" max="1000" on:change="cse_slider_height" />
 
-            <hstack justify="between" align="center">
-              <text>Sharpness</text>
-              <text mono>{{cseSharpnessLabel}}</text>
-            </hstack>
-            <slider bind="cseSharpnessNorm" min="0" max="1000" on:change="cse_slider_sharpness" />
-          </vstack>
-
-          <divider />
-
-          <vstack gap="6">
-            <text bold>Shape Presets</text>
-            <hstack gap="4">
-              <button ghost active="csePresetEllipse" on:click="cse_preset_ellipse">Ellipse</button>
-              <button ghost active="csePresetChine" on:click="cse_preset_chine">Chine</button>
-              <button ghost active="csePresetSuper" on:click="cse_preset_super">Super</button>
-              <button ghost active="csePresetSquare" on:click="cse_preset_square">Square</button>
-            </hstack>
+            <vstack gap="4" if="cseShowSharpness">
+              <hstack justify="between" align="center">
+                <text>Sharpness</text>
+                <text mono>{{cseSharpnessLabel}}</text>
+              </hstack>
+              <slider bind="cseSharpnessNorm" min="0" max="1000" on:change="cse_slider_sharpness" />
+            </vstack>
           </vstack>
 
           <divider />

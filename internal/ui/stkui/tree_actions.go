@@ -632,60 +632,44 @@ func (s *Shell) registerTreeAndInspectorActions(a stk.Actions) {
 		}
 	}
 	a["fus_set_front_cap"] = func(ev stk.Event) {
-		if s.ctrl == nil || s.ctrl.Store == nil {
-			return
-		}
-		fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
 		capType := capTypeFromIndex(ev.Index)
 		if str, ok := ev.Value.(string); ok && strings.TrimSpace(str) != "" {
 			capType = model.NormalizeFuselageCapType(str)
 		}
-		if s.ctrl.SetFuselageCapType(fIdx, false, capType) {
+		if s.setActiveFuselageCapType(false, capType) {
 			s.statusHint = "Front cap: " + capType
 			s.syncInspectorAndTreeState()
 		}
 	}
 	a["fus_set_rear_cap"] = func(ev stk.Event) {
-		if s.ctrl == nil || s.ctrl.Store == nil {
-			return
-		}
-		fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
 		capType := capTypeFromIndex(ev.Index)
 		if str, ok := ev.Value.(string); ok && strings.TrimSpace(str) != "" {
 			capType = model.NormalizeFuselageCapType(str)
 		}
-		if s.ctrl.SetFuselageCapType(fIdx, true, capType) {
+		if s.setActiveFuselageCapType(true, capType) {
 			s.statusHint = "Rear cap: " + capType
 			s.syncInspectorAndTreeState()
 		}
 	}
 	a["fus_set_front_cap_len"] = func(ev stk.Event) {
-		if s.ctrl == nil || s.ctrl.Store == nil {
-			return
-		}
 		ist := s.inspectorState()
 		ist.mu.Lock()
 		r := ist.bounds.CapLenM
 		ist.mu.Unlock()
 		if valM, ok := s.sliderOrDirectValue(ev, "fusFrontCapLenNorm", r, 0); ok {
-			fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
-			if s.ctrl.SetFuselageCapLength(fIdx, false, valM) {
+			if s.setActiveFuselageCapLength(false, valM, true) {
 				s.statusHint = "Front cap len " + formatLengthUnit(valM, s.unitSys)
 				s.syncInspectorAndTreeState()
 			}
 		}
 	}
 	a["fus_set_rear_cap_len"] = func(ev stk.Event) {
-		if s.ctrl == nil || s.ctrl.Store == nil {
-			return
-		}
 		ist := s.inspectorState()
 		ist.mu.Lock()
 		r := ist.bounds.CapLenM
 		ist.mu.Unlock()
 		if valM, ok := s.sliderOrDirectValue(ev, "fusRearCapLenNorm", r, 0); ok {
-			fIdx := s.activeFuselageIndex(s.ctrl.Store.Snapshot())
-			if s.ctrl.SetFuselageCapLength(fIdx, true, valM) {
+			if s.setActiveFuselageCapLength(true, valM, true) {
 				s.statusHint = "Rear cap len " + formatLengthUnit(valM, s.unitSys)
 				s.syncInspectorAndTreeState()
 			}
