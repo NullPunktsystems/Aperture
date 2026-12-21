@@ -238,6 +238,9 @@ func (s *Shell) setActiveFuselageCapType(isRear bool, capType string) bool {
 		return false
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	fIdx := s.activeFuselageIndex(snap)
 	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
 		return false
@@ -267,6 +270,9 @@ func (s *Shell) setActiveFuselageCapLength(isRear bool, valM float64, coalesce b
 		return false
 	}
 	snap := s.ctrl.Store.Snapshot()
+	if snap == nil {
+		return false
+	}
 	fIdx := s.activeFuselageIndex(snap)
 	if fIdx < 0 || fIdx >= len(snap.Geometry.Fuselages) {
 		return false
