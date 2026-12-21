@@ -156,11 +156,14 @@ func CheckLayoutInvariants(snap *stk.LayoutSnapshot) []LayoutViolation {
 			}
 		}
 
-		// 2. PARENT_CLIP (tolerance 1px for hairline borders)
-		if n.ParentIndex >= 0 && !n.ScrollableParent && !n.ParentRect.Empty() {
+		// 2. PARENT_CLIP (tolerance 1px for hairline borders).
+		// stk.layoutScroll scrolls vertically only, so ScrollableParent exempts
+		// vertical Y overflow while horizontal X overflow remains a hard defect.
+		if n.ParentIndex >= 0 && !n.ParentRect.Empty() {
 			pr := n.ParentRect
-			if n.Rect.Min.X < pr.Min.X-1 || n.Rect.Min.Y < pr.Min.Y-1 ||
-				n.Rect.Max.X > pr.Max.X+1 || n.Rect.Max.Y > pr.Max.Y+1 {
+			horizOverflow := n.Rect.Min.X < pr.Min.X-1 || n.Rect.Max.X > pr.Max.X+1
+			vertOverflow := !n.ScrollableParent && (n.Rect.Min.Y < pr.Min.Y-1 || n.Rect.Max.Y > pr.Max.Y+1)
+			if horizOverflow || vertOverflow {
 				parentPath := ""
 				if n.ParentIndex < len(snap.Nodes) {
 					parentPath = snap.Nodes[n.ParentIndex].Path
@@ -174,8 +177,12 @@ func CheckLayoutInvariants(snap *stk.LayoutSnapshot) []LayoutViolation {
 			out = append(out, truncViolation(n.Path, n.Text, n.MeasuredTextW, n.InnerW, n.Rect))
 		}
 
-		// 4. OFF_VIEWPORT
-		if !n.ScrollableParent && !n.Rect.In(viewport) {
+		// 4. OFF_VIEWPORT (vertical Y exempted only for vertically scrolled children)
+		if n.ScrollableParent {
+			if n.Rect.Min.X < 0 || n.Rect.Max.X > snap.Width {
+				out = append(out, offViewportViolation(n.Path, n.Rect, snap.Width, snap.Height))
+			}
+		} else if !n.Rect.In(viewport) {
 			out = append(out, offViewportViolation(n.Path, n.Rect, snap.Width, snap.Height))
 		}
 	}

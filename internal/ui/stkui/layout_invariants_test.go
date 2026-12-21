@@ -90,6 +90,46 @@ func TestCheckLayoutInvariantsSyntheticRules(t *testing.T) {
 			t.Errorf("expected synthetic check to report %s; got:\n%s", rule, formatViolations(vs))
 		}
 	}
+
+	// Verify vertically scrollable children still fail on horizontal parent/viewport
+	// overflow while allowing vertical Y overflow inside the scroll container.
+	scrollSnap := &stk.LayoutSnapshot{
+		Width:  400,
+		Height: 300,
+		Nodes: []stk.LayoutNodeSnapshot{
+			{
+				Tag: "scroll", Path: "root/scroll[0]",
+				Rect: image.Rect(100, 20, 380, 220), ParentIndex: -1,
+			},
+			// Pure vertical overflow: allowed because scroll is vertical.
+			{
+				Tag: "label", Path: "root/scroll[0]/label[VertOK]", Text: "OK",
+				Rect: image.Rect(110, 250, 200, 340), ParentIndex: 0, ParentRect: image.Rect(100, 20, 380, 220),
+				ScrollableParent: true, MeasuredTextW: 20, InnerW: 90,
+			},
+			// Horizontal overflow beyond both scroll parent (380) and viewport (400): must fail BOTH.
+			{
+				Tag: "label", Path: "root/scroll[0]/label[HorizClip]", Text: "Wide",
+				Rect: image.Rect(110, 40, 420, 60), ParentIndex: 0, ParentRect: image.Rect(100, 20, 380, 220),
+				ScrollableParent: true, MeasuredTextW: 30, InnerW: 310,
+			},
+		},
+	}
+	scrollVs := CheckLayoutInvariants(scrollSnap)
+	scrollSeen := map[string]bool{}
+	for _, v := range scrollVs {
+		if v.NodePath == "root/scroll[0]/label[VertOK]" {
+			t.Errorf("unexpected violation on pure vertical scroll child: %s", v.String())
+		}
+		if v.NodePath == "root/scroll[0]/label[HorizClip]" {
+			scrollSeen[v.Rule] = true
+		}
+	}
+	for _, rule := range []string{"PARENT_CLIP", "OFF_VIEWPORT"} {
+		if !scrollSeen[rule] {
+			t.Errorf("expected ScrollableParent horizontal overflow to trigger %s; got:\n%s", rule, formatViolations(scrollVs))
+		}
+	}
 }
 
 func TestLayoutInvariantsMatrix(t *testing.T) {
