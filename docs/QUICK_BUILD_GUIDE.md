@@ -10,10 +10,10 @@ Build a complete fixed-wing airframe from **Blank Canvas** using the STK-UI work
 
 ## 2. Shape Nose and Tail Caps
 
-1. Under **Front End Cap**, click **Round** (options: `Open | Flat | Point | Round | Ogive`).
-2. Under **Rear End Cap**, click **Point**.
+1. Under **Front Cap**, click **Round** (options: `Open | Flat | Point | Round | Ogive`).
+2. Under **Rear Cap**, click **Point**.
 3. Switching from `Open` or `Flat` initializes cap length to half the end station's max radius.
-4. Drag **Front Cap Length** and **Rear Cap Length** sliders to tune the nose and tailcone. Each slider drag commits as one `Ctrl+Z` undo step.
+4. Drag the **Cap Length** sliders under **Front Cap** and **Rear Cap** to tune the nose and tailcone. Each slider drag commits as one `Ctrl+Z` undo step.
    - Cap length sliders hide when `Open` or `Flat` is selected.
 
 ## 3. Sculpt Cross-Sections (2D CSE & 3D Shape Mode)
