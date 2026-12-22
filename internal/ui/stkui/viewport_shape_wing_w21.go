@@ -36,49 +36,6 @@ func wingLocalAxesSTK(rotDeg math3d.Vec3) (localX, localY, localZ math3d.Vec3) {
 		model.RotatePointAboutEulerDeg(math3d.Vec3{Z: 1}, zero, rotDeg).Normalized()
 }
 
-func effectiveWingDihedralsSTK(w model.WingSpec) []float64 {
-	dih := make([]float64, len(w.Sections))
-	allZero := true
-	for i, sec := range w.Sections {
-		dih[i] = sec.Dihedral
-		if math.Abs(sec.Dihedral) >= 1e-9 {
-			allZero = false
-		}
-	}
-	if allZero {
-		if w.Role == "vstab" || (w.Role == "vtail" && !w.Symmetric) {
-			for i := range dih {
-				dih[i] = math.Pi * 0.5
-			}
-			return dih
-		}
-		if w.Role == "vtail" && w.Symmetric {
-			for i := range dih {
-				dih[i] = math.Pi * 0.25
-			}
-			return dih
-		}
-	}
-	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
-		dih[0] = dih[1]
-	}
-	if len(dih) == 2 && math.Abs(dih[1]) < 1e-9 && math.Abs(dih[0]) >= 1e-9 {
-		dih[1] = dih[0]
-	}
-	return dih
-}
-
-func effectiveWingBaySweepSTK(w model.WingSpec, secIdx int) float64 {
-	if secIdx < 0 || secIdx >= len(w.Sections) {
-		return 0
-	}
-	sweep := w.Sections[secIdx].SweepRad
-	if len(w.Sections) == 2 && secIdx == 1 && math.Abs(sweep) < 1e-12 && math.Abs(w.Sections[0].SweepRad) >= 1e-12 {
-		return w.Sections[0].SweepRad
-	}
-	return sweep
-}
-
 // wingAnchorsSTK computes exact 3D LE/TE coordinates for every wing section using
 // math.Sincos(dihedral), clamped SweepRad, and RotationDeg — zero tan(pi/2) blowup
 // on 90° vertical fins.
@@ -87,7 +44,7 @@ func wingAnchorsSTK(w model.WingSpec) (lePts, tePts []math3d.Vec3, sFracs, dihed
 	if nSec < 2 {
 		return nil, nil, nil, nil, 0
 	}
-	dihedrals = effectiveWingDihedralsSTK(w)
+	dihedrals = uiapp.EffectiveWingDihedrals(w)
 	lePts = make([]math3d.Vec3, nSec)
 	tePts = make([]math3d.Vec3, nSec)
 	sFracs = make([]float64, nSec)
@@ -105,7 +62,7 @@ func wingAnchorsSTK(w model.WingSpec) (lePts, tePts []math3d.Vec3, sFracs, dihed
 		if i > 0 {
 			prev := w.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
-			sweep := clampF64(effectiveWingBaySweepSTK(w, i), -maxSweepRad, maxSweepRad)
+			sweep := clampF64(uiapp.EffectiveWingBaySweep(w, i), -maxSweepRad, maxSweepRad)
 			dx := ds*math.Tan(sweep) + sec.SweepFrac*(prev.Chord-sec.Chord)
 			sinD, cosD := math.Sincos(dihedrals[i])
 			xLE += dx
@@ -414,7 +371,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 			)
 		}
 	case shapeHandleWingTip:
-		dihedrals := effectiveWingDihedralsSTK(st.origWing)
+		dihedrals := uiapp.EffectiveWingDihedrals(st.origWing)
 		sinD, cosD := math.Sincos(dihedrals[sIdx])
 		spanDir := localY.Scale(cosD).Add(localZ.Scale(sinD))
 		dSpan := e.projectAxisDeltaLocked(st.origin, spanDir, dxPx, dyPx, physW, physH)
@@ -433,7 +390,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 		} else {
 			origPrev := st.origWing.Sections[sIdx-1]
 			origSec := st.origWing.Sections[sIdx]
-			origDihedrals := effectiveWingDihedralsSTK(st.origWing)
+			origDihedrals := uiapp.EffectiveWingDihedrals(st.origWing)
 			origDih := origDihedrals[sIdx]
 			origDS := math.Max(0.05, origSec.SpanY-origPrev.SpanY)
 
@@ -458,7 +415,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 			next.Sections[sIdx].SpanY = newSpan
 			newDS := math.Max(0.05, newSpan-origPrev.SpanY)
 
-			origSweep := effectiveWingBaySweepSTK(st.origWing, sIdx)
+			origSweep := uiapp.EffectiveWingBaySweep(st.origWing, sIdx)
 			baseX := origDS * math.Tan(clampF64(origSweep, -1.35, 1.45))
 			next.Sections[sIdx].SweepRad = clampF64(math.Atan2(baseX+dX, newDS), -1.35, 1.45)
 

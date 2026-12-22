@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 
+	uiapp "github.com/NullPunktsystems/Aperture/internal/ui/app"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
@@ -176,7 +177,7 @@ func (e *viewportEngine) computeWingAxisLockedDragLocked(st *shapeHandleDragStat
 		origPrev := st.origWing.Sections[sIdx-1]
 		origSec := st.origWing.Sections[sIdx]
 		origDS := math.Max(0.05, origSec.SpanY-origPrev.SpanY)
-		origSweep := effectiveWingBaySweepSTK(st.origWing, sIdx)
+		origSweep := uiapp.EffectiveWingBaySweep(st.origWing, sIdx)
 		baseX := origDS * math.Tan(clampF64(origSweep, -1.35, 1.45))
 		newSweep := clampF64(math.Atan2(baseX+d, origDS), -1.35, 1.45)
 		next.Sections[sIdx].SweepRad = newSweep
@@ -214,7 +215,7 @@ func (e *viewportEngine) computeWingAxisLockedDragLocked(st *shapeHandleDragStat
 		}
 		origPrev := st.origWing.Sections[sIdx-1]
 		origSec := st.origWing.Sections[sIdx]
-		origDihedrals := effectiveWingDihedralsSTK(st.origWing)
+		origDihedrals := uiapp.EffectiveWingDihedrals(st.origWing)
 		origDih := origDihedrals[sIdx]
 		origDS := math.Max(0.05, origSec.SpanY-origPrev.SpanY)
 		sinD, cosD := math.Sincos(origDih)
