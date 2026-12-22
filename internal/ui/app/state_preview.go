@@ -4,7 +4,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/NullPunktsystems/Aperture/pkg/hardware"
 	"github.com/NullPunktsystems/Aperture/pkg/model"
 	"github.com/NullPunktsystems/Aperture/pkg/render/scene"
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
@@ -131,116 +130,14 @@ func (c *Controller) TranslatePreviewComponentInPlace(compID uint32, hwID string
 	if c == nil || (compID == 0 && hwID == "") {
 		return false
 	}
-	c.mu.Lock()
-	base := c.previewBaseScene
-	if base == nil {
-		base = c.sceneSnap.Load()
-		if base == nil {
-			c.mu.Unlock()
-			return false
-		}
-		c.previewBaseScene = base
-	}
-	var hwCompIDs []uint32
-	hwSym := false
-	var hwSnap *hardware.HardwareLayout
-	if hwID != "" && c.LiveHardware != nil {
-		hwCompIDs = resolveAllCompIDsInHardwareLayout(c.LiveHardware, hwID)
-		if it := c.LiveHardware.Find(hwID); it != nil {
-			hwSym = it.Symmetric
-		}
-		hwSnap = c.LiveHardware.Clone()
-	}
-	cur := c.Store.Snapshot()
-	c.mu.Unlock()
-
-	sc := *base
-	dx, dy, dz := float32(delta.X), float32(delta.Y), float32(delta.Z)
-
-	if hwID != "" && len(base.HardwareParts) > 0 {
-		parts := make([]scene.MovingPartMesh, len(base.HardwareParts))
-		copy(parts, base.HardwareParts)
-		matched := false
-		primaryCID := uint32(0)
-		mirrorCID := uint32(0)
-		if len(hwCompIDs) > 0 {
-			primaryCID = hwCompIDs[0]
-		}
-		if len(hwCompIDs) > 1 {
-			mirrorCID = hwCompIDs[1]
-		}
-		for i := range parts {
-			mp := parts[i]
-			if mp.Mesh == nil {
-				continue
-			}
-			if mirrorCID != 0 && hasMeshCompID(mp.Mesh, mirrorCID) {
-				parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, -dy, dz)
-				matched = true
-				continue
-			}
-			isMatch := (primaryCID != 0 && hasMeshCompID(mp.Mesh, primaryCID)) ||
-				strings.Contains(mp.Role, hwID)
-			if !isMatch {
-				continue
-			}
-			partDY := dy
-			if hwSym && mirrorCID == 0 && mp.Mesh.BBox.Center().Y < -1e-4 {
-				partDY = -dy
-			}
-			parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, partDY, dz)
-			matched = true
-		}
-		if !matched {
-			return false
-		}
-		sc.HardwareParts = parts
-	} else if compID > 0 && base.Primary != nil {
-		sym := isAirframeCompSymmetric(cur, compID)
-		sc.Primary = translateMeshByCompID(base.Primary, compID, dx, dy, dz, sym)
+	var compIDs []uint32
+	var hwIDs []string
+	if hwID != "" {
+		hwIDs = []string{hwID}
 	} else {
-		return false
+		compIDs = []uint32{compID}
 	}
-
-	if base.Gizmo != nil {
-		g := *base.Gizmo
-		g.Origin = g.Origin.Add(delta)
-		sc.Gizmo = &g
-	}
-	if len(base.ActiveLoop) > 0 {
-		loop := make([]math3d.Vec3, len(base.ActiveLoop))
-		for i, pt := range base.ActiveLoop {
-			loop[i] = pt.Add(delta)
-		}
-		sc.ActiveLoop = loop
-	}
-	if len(base.StationLoops) > 0 {
-		loops := make([][]math3d.Vec3, len(base.StationLoops))
-		for i, sl := range base.StationLoops {
-			cp := make([]math3d.Vec3, len(sl))
-			for j, pt := range sl {
-				cp[j] = pt.Add(delta)
-			}
-			loops[i] = cp
-		}
-		sc.StationLoops = loops
-	}
-
-	c.sceneSnap.Store(&sc)
-	c.sceneVersion.Add(1)
-	c.geomVersion.Add(1)
-	if hwID != "" && hwSnap != nil {
-		if it := hwSnap.Find(hwID); it != nil {
-			it.PositionCAD = it.PositionCAD.Add(delta)
-		}
-		c.updateFastMassDeltas(cur, hwSnap)
-	} else if compID > 0 && cur != nil {
-		if previewM := cloneModelWithTranslatedComps(cur, []uint32{compID}, delta); previewM != nil {
-			c.updateFastMassDeltas(previewM, nil)
-		}
-	}
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera | DirtyCharts)
-	return true
+	return c.translatePreviewFast(compIDs, hwIDs, delta, true)
 }
 
 // TranslatePreviewMultiInPlace performs a sub-millisecond, race-free translation
@@ -250,6 +147,10 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 	if c == nil || (len(compIDs) == 0 && len(hwIDs) == 0) {
 		return false
 	}
+	return c.translatePreviewFast(compIDs, hwIDs, delta, false)
+}
+
+func (c *Controller) translatePreviewFast(compIDs []uint32, hwIDs []string, delta math3d.Vec3, translateLoops bool) bool {
 	c.mu.Lock()
 	base := c.previewBaseScene
 	if base == nil {
@@ -259,81 +160,50 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 			return false
 		}
 		c.previewBaseScene = base
+		c.previewDrag = nil
 	}
-	hwTargetCompIDs := make(map[uint32]bool, len(hwIDs)*2)
-	hwMirrorCompIDs := make(map[uint32]bool, len(hwIDs))
-	var hwSnap *hardware.HardwareLayout
-	if len(hwIDs) > 0 && c.LiveHardware != nil {
-		hwSnap = c.LiveHardware.Clone()
-		for _, id := range hwIDs {
-			cids := resolveAllCompIDsInHardwareLayout(c.LiveHardware, id)
-			for idx, cid := range cids {
-				hwTargetCompIDs[cid] = true
-				if idx > 0 {
-					hwMirrorCompIDs[cid] = true
-				}
-			}
+	dc := c.previewDrag
+	if dc != nil && dc.matches(base, compIDs, hwIDs) {
+		if dc.hasLastDelta && dc.lastDelta == delta {
+			c.mu.Unlock()
+			return true
 		}
+		c.mu.Unlock()
+	} else {
+		hwLayout := c.LiveHardware
+		cur := c.Store.Snapshot()
+		c.mu.Unlock()
+
+		dc = c.buildPreviewDragCache(base, cur, hwLayout, compIDs, hwIDs)
+		c.mu.Lock()
+		if c.previewBaseScene == base {
+			c.previewDrag = dc
+		}
+		c.mu.Unlock()
 	}
-	cur := c.Store.Snapshot()
-	c.mu.Unlock()
 
 	sc := *base
 	dx, dy, dz := float32(delta.X), float32(delta.Y), float32(delta.Z)
 	movedAny := false
 
-	if len(compIDs) > 0 && base.Primary != nil {
-		compSet := make(map[uint32]bool, len(compIDs))
-		symSet := make(map[uint32]bool, len(compIDs))
-		for _, cid := range compIDs {
-			if cid > 0 {
-				compSet[cid] = true
-				if isAirframeCompSymmetric(cur, cid) {
-					symSet[cid] = true
-				}
-			}
-		}
-		if len(compSet) > 0 {
-			sc.Primary = translateMeshByCompIDSet(base.Primary, compSet, symSet, dx, dy, dz)
-			movedAny = true
-		}
+	if dc.vertIdx != nil {
+		sc.Primary = dc.vertIdx.TranslateSnapshot(dx, dy, dz)
+		movedAny = true
 	}
 
-	if len(hwIDs) > 0 && len(base.HardwareParts) > 0 {
+	if len(dc.hwMatches) > 0 && len(base.HardwareParts) > 0 {
 		parts := make([]scene.MovingPartMesh, len(base.HardwareParts))
 		copy(parts, base.HardwareParts)
-		for i := range parts {
-			mp := parts[i]
+		for _, m := range dc.hwMatches {
+			mp := parts[m.partIdx]
 			if mp.Mesh == nil {
 				continue
 			}
-			isMatch := false
-			isMirror := false
-			for cid := range hwTargetCompIDs {
-				if hasMeshCompID(mp.Mesh, cid) {
-					isMatch = true
-					if hwMirrorCompIDs[cid] {
-						isMirror = true
-					}
-					break
-				}
-			}
-			if !isMatch {
-				for _, id := range hwIDs {
-					if id != "" && strings.Contains(mp.Role, id) {
-						isMatch = true
-						break
-					}
-				}
-			}
-			if !isMatch {
-				continue
-			}
 			partDY := dy
-			if isMirror {
+			if m.mirrorY {
 				partDY = -dy
 			}
-			parts[i].Mesh = translateMeshAllVerts(mp.Mesh, dx, partDY, dz)
+			parts[m.partIdx].Mesh = scene.TranslateMeshRigid(mp.Mesh, dx, partDY, dz)
 			movedAny = true
 		}
 		sc.HardwareParts = parts
@@ -342,31 +212,53 @@ func (c *Controller) TranslatePreviewMultiInPlace(compIDs []uint32, hwIDs []stri
 	if !movedAny {
 		return false
 	}
+
 	if base.Gizmo != nil {
 		g := *base.Gizmo
 		g.Origin = g.Origin.Add(delta)
 		sc.Gizmo = &g
 	}
+	if translateLoops {
+		if len(base.ActiveLoop) > 0 {
+			loop := make([]math3d.Vec3, len(base.ActiveLoop))
+			for i, pt := range base.ActiveLoop {
+				loop[i] = pt.Add(delta)
+			}
+			sc.ActiveLoop = loop
+		}
+		if len(base.StationLoops) > 0 {
+			totalPts := 0
+			for _, sl := range base.StationLoops {
+				totalPts += len(sl)
+			}
+			slab := make([]math3d.Vec3, totalPts)
+			loops := make([][]math3d.Vec3, len(base.StationLoops))
+			off := 0
+			for i, sl := range base.StationLoops {
+				n := len(sl)
+				cp := slab[off : off+n : off+n]
+				off += n
+				for j, pt := range sl {
+					cp[j] = pt.Add(delta)
+				}
+				loops[i] = cp
+			}
+			sc.StationLoops = loops
+		}
+	}
+
+	c.mu.Lock()
+	if c.previewDrag == dc {
+		dc.hasLastDelta = true
+		dc.lastDelta = delta
+	}
+	c.mu.Unlock()
+
 	c.sceneSnap.Store(&sc)
 	c.sceneVersion.Add(1)
 	c.geomVersion.Add(1)
-	if cur != nil {
-		previewM := cur
-		if len(compIDs) > 0 {
-			if pm := cloneModelWithTranslatedComps(cur, compIDs, delta); pm != nil {
-				previewM = pm
-			}
-		}
-		if len(hwIDs) > 0 && hwSnap != nil {
-			for _, id := range hwIDs {
-				if it := hwSnap.Find(id); it != nil {
-					it.PositionCAD = it.PositionCAD.Add(delta)
-				}
-			}
-		}
-		c.updateFastMassDeltas(previewM, hwSnap)
-	}
-	c.MarkDirty(DirtyLayout | DirtySceneGeom | DirtyCamera | DirtyCharts)
+	c.applyPreviewDragMassDelta(dc, delta)
+	c.MarkDirty(DirtySceneGeom | DirtyCamera)
 	return true
 }
 
@@ -571,46 +463,6 @@ func HardwareOrientedBounds(parts []scene.MovingPartMesh, primaryCompID uint32, 
 	return center, half, true
 }
 
-func translateMeshByCompIDSet(src *scene.MeshBuffer, compSet, symSet map[uint32]bool, dx, dy, dz float32) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	copy(pos, src.Positions)
-	nVerts := len(pos) / 3
-	moved := make([]bool, nVerts)
-	nTris := min(len(src.ComponentID), len(src.Indices)/3)
-	for t := 0; t < nTris; t++ {
-		cid := src.ComponentID[t]
-		if !compSet[cid] {
-			continue
-		}
-		triDY := dy
-		if symSet != nil && symSet[cid] && dy != 0 {
-			var sumY float32
-			for k := 0; k < 3; k++ {
-				vi := int(src.Indices[t*3+k])
-				if vi >= 0 && vi < nVerts {
-					sumY += src.Positions[vi*3+1]
-				}
-			}
-			if sumY < -1e-6 {
-				triDY = -dy
-			}
-		}
-		for k := 0; k < 3; k++ {
-			vi := int(src.Indices[t*3+k])
-			if vi >= 0 && vi < nVerts && !moved[vi] {
-				moved[vi] = true
-				pos[vi*3] += dx
-				pos[vi*3+1] += triDY
-				pos[vi*3+2] += dz
-			}
-		}
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
-}
-
 func hasMeshCompID(mb *scene.MeshBuffer, compID uint32) bool {
 	if mb == nil {
 		return false
@@ -621,56 +473,4 @@ func hasMeshCompID(mb *scene.MeshBuffer, compID uint32) bool {
 		}
 	}
 	return false
-}
-
-func translateMeshAllVerts(src *scene.MeshBuffer, dx, dy, dz float32) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	for i := 0; i+2 < len(src.Positions); i += 3 {
-		pos[i] = src.Positions[i] + dx
-		pos[i+1] = src.Positions[i+1] + dy
-		pos[i+2] = src.Positions[i+2] + dz
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
-}
-
-func translateMeshByCompID(src *scene.MeshBuffer, compID uint32, dx, dy, dz float32, symmetric bool) *scene.MeshBuffer {
-	cp := *src
-	pos := make([]float32, len(src.Positions))
-	copy(pos, src.Positions)
-	nVerts := len(pos) / 3
-	moved := make([]bool, nVerts)
-	nTris := min(len(src.ComponentID), len(src.Indices)/3)
-	for t := 0; t < nTris; t++ {
-		if src.ComponentID[t] != compID {
-			continue
-		}
-		triDY := dy
-		if symmetric && dy != 0 {
-			var sumY float32
-			for k := 0; k < 3; k++ {
-				vi := int(src.Indices[t*3+k])
-				if vi >= 0 && vi < nVerts {
-					sumY += src.Positions[vi*3+1]
-				}
-			}
-			if sumY < -1e-6 {
-				triDY = -dy
-			}
-		}
-		for k := 0; k < 3; k++ {
-			vi := int(src.Indices[t*3+k])
-			if vi >= 0 && vi < nVerts && !moved[vi] {
-				moved[vi] = true
-				pos[vi*3] += dx
-				pos[vi*3+1] += triDY
-				pos[vi*3+2] += dz
-			}
-		}
-	}
-	cp.Positions = pos
-	cp.ComputeBBox()
-	return &cp
 }

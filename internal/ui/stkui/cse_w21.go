@@ -38,14 +38,31 @@ type cseShapeSidecar struct {
 	lastViewScale  float64
 	lastPhysW      int
 	lastPhysH      int
-	dragActive     bool
-	dragMoved      bool
-	dragVert       int
-	dragFusIdx     int
-	dragStaIdx     int
+	dragActive           bool
+	dragMoved            bool
+	dragVert             int
+	dragVerts            []int
+	dragStartY           float64
+	dragStartZ           float64
+	dragFusIdx           int
+	dragStaIdx           int
 	dragOrigFus          model.FuselageSpec
 	dragUpdatedFus       model.FuselageSpec
 	dragHasUpdated       bool
+	selectedVerts        map[int]struct{}
+	marqueeActive        bool
+	marqueeMoved         bool
+	marqueeStartX        float32
+	marqueeStartY        float32
+	marqueeEndX          float32
+	marqueeEndY          float32
+	canvasBgImg          *image.RGBA
+	canvasBgKey          cseCanvasStaticKey
+	canvasBgValid        bool
+	canvasCacheKey       cseCanvasCacheKey
+	canvasCacheValid     bool
+	canvasRasterCount    uint64
+	curveBuf             [][2]float64
 	superSharpnessActive bool
 	sharpnessFusIdx      int
 	sharpnessStaIdx      int
@@ -165,9 +182,15 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		if s.vp != nil {
 			s.vp.CancelGizmoDrag()
 		}
-		s.ctrl.SetFuselageShapeMode(false)
-		s.ctrl.SetWingShapeMode(false)
-		s.ctrl.SetLoopEditorOpen(true)
+		if s.ctrl.FuselageHandlesVisible() {
+			s.ctrl.SetFuselageShapeMode(false)
+		}
+		if s.ctrl.WingHandlesVisible() {
+			s.ctrl.SetWingShapeMode(false)
+		}
+		if !s.ctrl.ShowLoopEditor {
+			s.ctrl.SetLoopEditorOpen(true)
+		}
 		s.statusHint = "2D Cross-Section Editor open"
 		s.syncCSEAndShapeState()
 	}
@@ -464,9 +487,11 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 	a["cse_vertex_prev"] = func(stk.Event) {
 		st := s.cseState()
 		st.mu.Lock()
-		if st.selectedVert > 0 {
-			st.selectedVert--
+		next := st.selectedVert
+		if next > 0 {
+			next--
 		}
+		st.setSingleSelectedVertLocked(next)
 		st.mu.Unlock()
 		s.syncCSEAndShapeState()
 	}
@@ -482,7 +507,7 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		}
 		st := s.cseState()
 		st.mu.Lock()
-		st.selectedVert = (st.selectedVert + 1) % nVert
+		st.setSingleSelectedVertLocked((st.selectedVert + 1) % nVert)
 		st.mu.Unlock()
 		s.syncCSEAndShapeState()
 	}
@@ -525,7 +550,7 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		st.mu.Unlock()
 		if newV, ok := s.ctrl.InsertFuselageContourVertex(fIdx, sIdx, afterIdx); ok {
 			st.mu.Lock()
-			st.selectedVert = newV
+			st.setSingleSelectedVertLocked(newV)
 			st.mu.Unlock()
 			s.statusHint = fmt.Sprintf("Inserted contour vertex %d", newV+1)
 			s.syncCSEAndShapeState()
@@ -546,9 +571,11 @@ func (s *Shell) registerCSEAndShapeActions(a stk.Actions) {
 		st.mu.Unlock()
 		if s.ctrl.DeleteFuselageContourVertex(fIdx, sIdx, vIdx) {
 			st.mu.Lock()
-			if st.selectedVert > 0 {
-				st.selectedVert--
+			next := st.selectedVert
+			if next > 0 {
+				next--
 			}
+			st.setSingleSelectedVertLocked(next)
 			st.mu.Unlock()
 			s.statusHint = "Deleted contour vertex"
 			s.syncCSEAndShapeState()
@@ -724,12 +751,13 @@ func (s *Shell) syncCSEAndShapeState() {
 			nVert = 16
 		}
 		st.mu.Lock()
-		if st.selectedVert < 0 {
+		if st.selectedVert < 0 && len(st.selectedVerts) == 0 {
 			st.selectedVert = 0
 		} else if st.selectedVert >= nVert {
-			st.selectedVert = nVert - 1
+			st.setSingleSelectedVertLocked(nVert - 1)
 		}
 		vIdx := st.selectedVert
+		selCount := st.selectedVertCountLocked()
 		st.minX = minX
 		st.maxX = maxX
 		st.maxDim = maxDim
@@ -737,7 +765,13 @@ func (s *Shell) syncCSEAndShapeState() {
 		st.stationWidth = sec.Width
 		st.stationHeight = sec.Height
 		st.mu.Unlock()
-		vertLabel = fmt.Sprintf("Vertex %d / %d", vIdx+1, nVert)
+		if selCount > 1 {
+			vertLabel = fmt.Sprintf("%d / %d Verts", selCount, nVert)
+		} else if vIdx >= 0 {
+			vertLabel = fmt.Sprintf("Vertex %d / %d", vIdx+1, nVert)
+		} else {
+			vertLabel = fmt.Sprintf("0 / %d Verts", nVert)
+		}
 	}
 	_ = fIdx
 
@@ -769,9 +803,6 @@ func (s *Shell) syncCSEAndShapeState() {
 			dst["cseShowSharpness"] = isSuperPreset
 		}
 	}
-	if s.app != nil {
-		s.app.Invalidate()
-	}
 }
 
 func (s *Shell) setCSEStatusHint(msg string) {
@@ -799,9 +830,11 @@ func (s *Shell) handleCSEDeleteVertex() bool {
 	st.mu.Unlock()
 	if s.ctrl.DeleteFuselageContourVertex(fIdx, sIdx, vIdx) {
 		st.mu.Lock()
-		if st.selectedVert > 0 {
-			st.selectedVert--
+		next := st.selectedVert
+		if next > 0 {
+			next--
 		}
+		st.setSingleSelectedVertLocked(next)
 		st.mu.Unlock()
 		s.setCSEStatusHint("Deleted contour vertex")
 		s.syncCSEAndShapeState()

@@ -120,6 +120,7 @@ func (c *Controller) SetPreviewModel(m *model.AircraftModel) {
 	c.mu.Lock()
 	c.previewModel = m
 	c.previewBaseScene = nil
+	c.previewDrag = nil
 	c.mu.Unlock()
 	if m != nil {
 		c.updateFastMassDeltas(m, nil)
@@ -136,6 +137,7 @@ func (c *Controller) SetPreviewHardware(hw *hardware.HardwareLayout) {
 	c.mu.Lock()
 	c.previewHardware = hw
 	c.previewBaseScene = nil
+	c.previewDrag = nil
 	c.mu.Unlock()
 	if cur := c.ActiveModelSnapshot(); cur != nil {
 		c.updateFastMassDeltas(cur, hw)
@@ -157,12 +159,18 @@ func (c *Controller) ClearPreview() {
 	c.mu.Lock()
 	had := c.previewModel != nil || c.previewHardware != nil || c.previewBaseScene != nil
 	base := c.previewBaseScene
+	drag := c.previewDrag
 	c.previewModel = nil
 	c.previewHardware = nil
 	c.previewBaseScene = nil
+	c.previewDrag = nil
+	if drag != nil && drag.hasMassBaseline {
+		c.LiveHWMass = drag.baseHWMass
+		c.LiveMass = drag.baseMass
+	}
 	c.mu.Unlock()
 	if had {
-		if c.Store != nil {
+		if (drag == nil || !drag.hasMassBaseline) && c.Store != nil {
 			c.updateFastMassDeltas(c.Store.Snapshot(), nil)
 		}
 		if base != nil {
@@ -355,6 +363,7 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 
 	buildPrimaryAndOverlay := func() {
 		if needPrimaryBuild {
+			c.fullRebuildCount.Add(1)
 			meshBuf = scene.BuildAircraftPreviewMeshWithWorkers(cur, defl, skipComps, workers)
 		} else {
 			meshBuf = cachedEntry.mesh
@@ -573,14 +582,8 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 				}
 				if len(w.Sections) >= 2 {
 					const maxSweepRad = 88.0 * math.Pi / 180.0
-					dih0 := w.Sections[0].Dihedral
-					if math.Abs(dih0) < 1e-9 && math.Abs(w.Sections[1].Dihedral) >= 1e-9 {
-						dih0 = w.Sections[1].Dihedral
-					}
-					if math.Abs(dih0) < 1e-9 && (w.Role == "vstab" || (w.Role == "vtail" && !w.Symmetric)) {
-						dih0 = math.Pi * 0.5
-					}
-					sinD0, cosD0 := math.Sincos(dih0)
+					dihedrals := EffectiveWingDihedrals(w)
+					sinD0, cosD0 := math.Sincos(dihedrals[0])
 					xLE := w.OriginCAD.X
 					yLE := w.OriginCAD.Y + w.Sections[0].SpanY*cosD0
 					zLE := w.OriginCAD.Z + w.Sections[0].SpanY*sinD0
@@ -594,17 +597,9 @@ func (c *Controller) rebuildSceneWithWorkers(workers int, selectionOnly bool) {
 					for i := 0; i < len(w.Sections)-1; i++ {
 						s0, s1 := w.Sections[i], w.Sections[i+1]
 						ds := s1.SpanY - s0.SpanY
-						sweep := s1.SweepRad
-						if math.Abs(sweep) < 1e-12 && math.Abs(s0.SweepRad) >= 1e-12 {
-							sweep = s0.SweepRad
-						}
-						sweep = math.Max(-maxSweepRad, math.Min(maxSweepRad, sweep))
+						sweep := math.Max(-maxSweepRad, math.Min(maxSweepRad, EffectiveWingBaySweep(w, i+1)))
 						dx := ds*math.Tan(sweep) + s1.SweepFrac*(s0.Chord-s1.Chord)
-						dih := s1.Dihedral
-						if math.Abs(dih) < 1e-9 {
-							dih = dih0
-						}
-						sinD, cosD := math.Sincos(dih)
+						sinD, cosD := math.Sincos(dihedrals[i+1])
 						xLE += dx
 						yLE += ds * cosD
 						zLE += ds * sinD

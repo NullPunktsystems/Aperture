@@ -27,6 +27,9 @@ const (
 	shapeHandleWingSplit
 	shapeHandleWingCtrlIn
 	shapeHandleWingCtrlOut
+	shapeHandleWingAxisX
+	shapeHandleWingAxisY
+	shapeHandleWingAxisZ
 )
 
 func (k shapeHandleKind) isFuselage() bool {
@@ -34,7 +37,20 @@ func (k shapeHandleKind) isFuselage() bool {
 }
 
 func (k shapeHandleKind) isWing() bool {
-	return k >= shapeHandleWingLE && k <= shapeHandleWingCtrlOut
+	return k >= shapeHandleWingLE && k <= shapeHandleWingAxisZ
+}
+
+func (k shapeHandleKind) wingAxisIndex() int {
+	switch k {
+	case shapeHandleWingAxisX:
+		return 0
+	case shapeHandleWingAxisY:
+		return 1
+	case shapeHandleWingAxisZ:
+		return 2
+	default:
+		return -1
+	}
 }
 
 type shapeHandle3D struct {
@@ -79,6 +95,8 @@ type shapeHandleDragState struct {
 	readout     string
 
 	// Wing & control-surface drag state
+	axisLock  int
+	nodeKind  shapeHandleKind
 	origWing  model.WingSpec
 	curWing   model.WingSpec
 	wingValid bool
@@ -132,9 +150,6 @@ func (e *viewportEngine) collectShapeHandlesLocked(physW, physH int) []shapeHand
 
 func (e *viewportEngine) hitTestShapeHandleLocked(px, py float32, physW, physH int) (shapeHandle3D, bool) {
 	handles := e.collectShapeHandlesLocked(physW, physH)
-	if len(handles) == 0 {
-		return shapeHandle3D{}, false
-	}
 	// Preserve priority order for fuselage handles (perimeter > caps > stations > splits).
 	bestIdx := -1
 	bestDist := 1e9
@@ -151,6 +166,21 @@ func (e *viewportEngine) hitTestShapeHandleLocked(px, py float32, physW, physH i
 		if d <= hitR && d < bestDist {
 			bestDist = d
 			bestIdx = i
+		}
+	}
+	// Keep '+' split handles (<= 12px) and dead-center clicks on node handles (<= 4.5px)
+	// directly clickable even when an axis arrow passes near them; otherwise let the
+	// foreground active-node 3D axis gizmo win over background handles.
+	directLimit := 4.5
+	if bestIdx >= 0 && handles[bestIdx].kind == shapeHandleWingSplit {
+		directLimit = 12.0
+	}
+	if bestIdx >= 0 && bestDist <= directLimit {
+		return handles[bestIdx], true
+	}
+	if e != nil && e.ctrl != nil && !e.ctrl.ShowLoopEditor && !e.ctrl.FuselageHandlesVisible() && e.ctrl.WingHandlesVisible() {
+		if axisHandle, ok := e.hitTestWingAxisGizmoLocked(px, py, physW, physH); ok {
+			return axisHandle, true
 		}
 	}
 	if bestIdx < 0 {

@@ -36,38 +36,6 @@ func wingLocalAxesSTK(rotDeg math3d.Vec3) (localX, localY, localZ math3d.Vec3) {
 		model.RotatePointAboutEulerDeg(math3d.Vec3{Z: 1}, zero, rotDeg).Normalized()
 }
 
-func effectiveWingDihedralsSTK(w model.WingSpec) []float64 {
-	dih := make([]float64, len(w.Sections))
-	allZero := true
-	for i, sec := range w.Sections {
-		dih[i] = sec.Dihedral
-		if math.Abs(sec.Dihedral) >= 1e-9 {
-			allZero = false
-		}
-	}
-	if allZero {
-		if w.Role == "vstab" || (w.Role == "vtail" && !w.Symmetric) {
-			for i := range dih {
-				dih[i] = math.Pi * 0.5
-			}
-			return dih
-		}
-		if w.Role == "vtail" && w.Symmetric {
-			for i := range dih {
-				dih[i] = math.Pi * 0.25
-			}
-			return dih
-		}
-	}
-	if len(dih) >= 2 && math.Abs(dih[0]) < 1e-9 && math.Abs(dih[1]) >= 1e-9 {
-		dih[0] = dih[1]
-	}
-	if len(dih) == 2 && math.Abs(dih[1]) < 1e-9 && math.Abs(dih[0]) >= 1e-9 {
-		dih[1] = dih[0]
-	}
-	return dih
-}
-
 // wingAnchorsSTK computes exact 3D LE/TE coordinates for every wing section using
 // math.Sincos(dihedral), clamped SweepRad, and RotationDeg — zero tan(pi/2) blowup
 // on 90° vertical fins.
@@ -76,7 +44,7 @@ func wingAnchorsSTK(w model.WingSpec) (lePts, tePts []math3d.Vec3, sFracs, dihed
 	if nSec < 2 {
 		return nil, nil, nil, nil, 0
 	}
-	dihedrals = effectiveWingDihedralsSTK(w)
+	dihedrals = uiapp.EffectiveWingDihedrals(w)
 	lePts = make([]math3d.Vec3, nSec)
 	tePts = make([]math3d.Vec3, nSec)
 	sFracs = make([]float64, nSec)
@@ -94,11 +62,7 @@ func wingAnchorsSTK(w model.WingSpec) (lePts, tePts []math3d.Vec3, sFracs, dihed
 		if i > 0 {
 			prev := w.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
-			sweep := sec.SweepRad
-			if math.Abs(sweep) < 1e-12 && math.Abs(prev.SweepRad) >= 1e-12 {
-				sweep = prev.SweepRad
-			}
-			sweep = clampF64(sweep, -maxSweepRad, maxSweepRad)
+			sweep := clampF64(uiapp.EffectiveWingBaySweep(w, i), -maxSweepRad, maxSweepRad)
 			dx := ds*math.Tan(sweep) + sec.SweepFrac*(prev.Chord-sec.Chord)
 			sinD, cosD := math.Sincos(dihedrals[i])
 			xLE += dx
@@ -327,11 +291,24 @@ func (e *viewportEngine) beginWingShapeDragLocked(h shapeHandle3D, px, py float3
 	if len(origWing.Sections) < 2 {
 		return false
 	}
-	if h.kind == shapeHandleWingLE || h.kind == shapeHandleWingTE || h.kind == shapeHandleWingTip {
+	axisLock := h.kind.wingAxisIndex()
+	nodeKind := h.kind
+	if axisLock >= 0 {
+		lePts, tePts, _, _, _ := wingAnchorsSTK(origWing)
+		secIdx, activeKind, origin, ok := e.activeWingGizmoNodeLocked(origWing, lePts, tePts)
+		if !ok {
+			return false
+		}
+		h.sectionIdx = secIdx
+		h.worldPos = origin
+		nodeKind = activeKind
+		e.ctrl.ActiveWingStation = secIdx
+	} else if h.kind == shapeHandleWingLE || h.kind == shapeHandleWingTE || h.kind == shapeHandleWingTip {
 		if h.sectionIdx < 0 || h.sectionIdx >= len(origWing.Sections) {
 			return false
 		}
 		e.ctrl.ActiveWingStation = h.sectionIdx
+		e.activeWingNodeKind = h.kind
 	}
 	if h.kind == shapeHandleWingCtrlIn || h.kind == shapeHandleWingCtrlOut {
 		if h.ctrlID != "" {
@@ -342,6 +319,8 @@ func (e *viewportEngine) beginWingShapeDragLocked(h shapeHandle3D, px, py float3
 	e.shapeDrag = shapeHandleDragState{
 		active:     true,
 		kind:       h.kind,
+		axisLock:   axisLock,
+		nodeKind:   nodeKind,
 		compIdx:    h.compIdx,
 		sectionIdx: h.sectionIdx,
 		origin:     h.worldPos,
@@ -392,7 +371,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 			)
 		}
 	case shapeHandleWingTip:
-		dihedrals := effectiveWingDihedralsSTK(st.origWing)
+		dihedrals := uiapp.EffectiveWingDihedrals(st.origWing)
 		sinD, cosD := math.Sincos(dihedrals[sIdx])
 		spanDir := localY.Scale(cosD).Add(localZ.Scale(sinD))
 		dSpan := e.projectAxisDeltaLocked(st.origin, spanDir, dxPx, dyPx, physW, physH)
@@ -411,7 +390,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 		} else {
 			origPrev := st.origWing.Sections[sIdx-1]
 			origSec := st.origWing.Sections[sIdx]
-			origDihedrals := effectiveWingDihedralsSTK(st.origWing)
+			origDihedrals := uiapp.EffectiveWingDihedrals(st.origWing)
 			origDih := origDihedrals[sIdx]
 			origDS := math.Max(0.05, origSec.SpanY-origPrev.SpanY)
 
@@ -436,10 +415,7 @@ func (e *viewportEngine) computeWingFromDragLocked(st *shapeHandleDragState, px,
 			next.Sections[sIdx].SpanY = newSpan
 			newDS := math.Max(0.05, newSpan-origPrev.SpanY)
 
-			origSweep := origSec.SweepRad
-			if math.Abs(origSweep) < 1e-12 && math.Abs(origPrev.SweepRad) >= 1e-12 {
-				origSweep = origPrev.SweepRad
-			}
+			origSweep := uiapp.EffectiveWingBaySweep(st.origWing, sIdx)
 			baseX := origDS * math.Tan(clampF64(origSweep, -1.35, 1.45))
 			next.Sections[sIdx].SweepRad = clampF64(math.Atan2(baseX+dX, newDS), -1.35, 1.45)
 
@@ -539,7 +515,26 @@ func (e *viewportEngine) updateWingShapeDragLocked(px, py float32, physW, physH 
 		return
 	}
 
-	updated := e.computeWingFromDragLocked(st, px, py, physW, physH)
+	var updated model.WingSpec
+	if st.axisLock >= 0 {
+		var readout string
+		updated, readout = e.computeWingAxisLockedDragLocked(st, px, py, physW, physH)
+		st.readout = readout
+	} else {
+		updated = e.computeWingFromDragLocked(st, px, py, physW, physH)
+		if st.sectionIdx >= 0 && st.sectionIdx < len(updated.Sections) {
+			sec := updated.Sections[st.sectionIdx]
+			switch st.kind {
+			case shapeHandleWingTE:
+				st.readout = fmt.Sprintf("CHORD %.2FM", sec.Chord)
+			case shapeHandleWingTip:
+				st.readout = fmt.Sprintf("SPAN %.2FM", sec.SpanY)
+			case shapeHandleWingLE:
+				st.readout = fmt.Sprintf("SWEEP %.1FDEG DIH %.1FDEG", sec.SweepRad*wingRadToDeg, sec.Dihedral*wingRadToDeg)
+			default:
+			}
+		}
+	}
 	st.curWing = updated
 	st.wingValid = true
 	cp.Geometry.Wings[st.compIdx] = updated
@@ -615,29 +610,41 @@ func (e *viewportEngine) drawWingShapeOverlayLocked(img *image.RGBA, physW, phys
 		activeSec = len(w.Sections) - 1
 	}
 
-	// 1. Section chords and spanwise LE/TE guide lines.
-	for i := range lePts {
-		ax, ay, okA := e.projectWorldLocked(lePts[i], physW, physH)
-		bx, by, okB := e.projectWorldLocked(tePts[i], physW, physH)
-		if okA && okB {
-			if i == activeSec {
-				drawGizmoThickLine(img, ax, ay, bx, by, 2.8, shadow)
-				drawGizmoThickLine(img, ax, ay, bx, by, 1.6, activeOrange)
-			} else {
-				drawDashedLineRGBA(img, ax, ay, bx, by, 1.1, 5.0, 3.0, activeOrange)
+	// 1. Section chords and spanwise LE/TE guide lines (mirror symmetrically when w.Symmetric).
+	drawPlanform := func(leList, teList []math3d.Vec3) {
+		for i := range leList {
+			ax, ay, okA := e.projectWorldLocked(leList[i], physW, physH)
+			bx, by, okB := e.projectWorldLocked(teList[i], physW, physH)
+			if okA && okB {
+				if i == activeSec {
+					drawGizmoThickLine(img, ax, ay, bx, by, 2.8, shadow)
+					drawGizmoThickLine(img, ax, ay, bx, by, 1.6, activeOrange)
+				} else {
+					drawDashedLineRGBA(img, ax, ay, bx, by, 1.1, 5.0, 3.0, activeOrange)
+				}
 			}
-		}
-		if i > 0 {
-			pLX, pLY, okPL := e.projectWorldLocked(lePts[i-1], physW, physH)
-			pTX, pTY, okPT := e.projectWorldLocked(tePts[i-1], physW, physH)
-			if okPL && okA {
-				drawDashedLineRGBA(img, pLX, pLY, ax, ay, 1.0, 4.0, 4.0, guideCol)
-			}
-			if okPT && okB {
-				drawDashedLineRGBA(img, pTX, pTY, bx, by, 1.0, 4.0, 4.0, guideCol)
+			if i > 0 {
+				pLX, pLY, okPL := e.projectWorldLocked(leList[i-1], physW, physH)
+				pTX, pTY, okPT := e.projectWorldLocked(teList[i-1], physW, physH)
+				if okPL && okA {
+					drawDashedLineRGBA(img, pLX, pLY, ax, ay, 1.0, 4.0, 4.0, guideCol)
+				}
+				if okPT && okB {
+					drawDashedLineRGBA(img, pTX, pTY, bx, by, 1.0, 4.0, 4.0, guideCol)
+				}
 			}
 		}
 	}
+	if w.Symmetric {
+		mirLE := make([]math3d.Vec3, len(lePts))
+		mirTE := make([]math3d.Vec3, len(tePts))
+		for i := range lePts {
+			mirLE[i] = math3d.Vec3{X: lePts[i].X, Y: -lePts[i].Y, Z: lePts[i].Z}
+			mirTE[i] = math3d.Vec3{X: tePts[i].X, Y: -tePts[i].Y, Z: tePts[i].Z}
+		}
+		drawPlanform(mirLE, mirTE)
+	}
+	drawPlanform(lePts, tePts)
 
 	// 2. Control-surface hinge line and cutout outlines.
 	if totalSpan > 0.05 {
@@ -744,4 +751,7 @@ func (e *viewportEngine) drawWingShapeOverlayLocked(img *image.RGBA, physW, phys
 			drawGizmoFilledCircle(img, sx, sy, r, fill)
 		}
 	}
+
+	// 4. Compact 3D Axis Gizmo on active wing shape node (LE / TE / Tip).
+	e.drawWingAxisGizmoLocked(img, w, lePts, tePts, physW, physH)
 }

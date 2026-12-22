@@ -392,7 +392,7 @@ func buildWingAnchors(w model.WingSpec, dihedrals []float64, sign float64) ([]wi
 			prev := w.Sections[i-1]
 			ds := sec.SpanY - prev.SpanY
 			sweep := sec.SweepRad
-			if math.Abs(sweep) < 1e-12 && math.Abs(prev.SweepRad) >= 1e-12 {
+			if nSec == 2 && math.Abs(sweep) < 1e-12 && math.Abs(prev.SweepRad) >= 1e-12 {
 				sweep = prev.SweepRad
 			}
 			const maxSweepRad = 88.0 * math.Pi / 180.0

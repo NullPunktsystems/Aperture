@@ -63,7 +63,7 @@ func sampleClosedCatmullRom(pts [][2]float64, subdivs int) [][2]float64 {
 	if subdivsF == 0 {
 		return pts
 	}
-	out := make([][2]float64, 0, subdivs)
+	out := make([][2]float64, 0, len(pts)*subdivs)
 	for i := range pts {
 		i0 := (i - 1 + len(pts)) % len(pts)
 		i2 := (i + 1) % len(pts)
@@ -236,23 +236,65 @@ func (s *Shell) activeCSEContourSnapshot() (fIdx, sIdx int, fus model.FuselageSp
 
 // renderCSECanvas renders the interactive 2D Cross-Section Editor canvas into an
 // *image.RGBA ViewportFrame for `<viewport id="cse" />`.
+// Unchanged frames hit the cached RGBA buffer and version with 0 pixel writes
+// and 0 GPU texture re-uploads.
 func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 	if s == nil || physW < 8 || physH < 8 {
 		return stk.ViewportFrame{}
 	}
 	st := s.cseState()
-	_, sIdx, fus, pts, hasSec := s.activeCSEContourSnapshot()
+	fIdx, sIdx, sec, hasSec := s.activeCSEContourMeta()
 
 	st.mu.Lock()
 	defer st.mu.Unlock()
+
+	if st.canvasZoom <= 0 {
+		st.canvasZoom = 1.0
+	}
+	var cHash uint64
+	if hasSec && len(sec.ContourYZ) > 0 {
+		cHash = hashContourYZ(sec.ContourYZ)
+	}
+	key := cseCanvasCacheKey{
+		physW:         physW,
+		physH:         physH,
+		dark:          s.dark,
+		zoomBits:      math.Float64bits(st.canvasZoom),
+		mirrorY:       st.mirrorY,
+		mirrorZ:       st.mirrorZ,
+		hasSec:        hasSec,
+		fIdx:          fIdx,
+		sIdx:          sIdx,
+		widthBits:     math.Float64bits(sec.Width),
+		heightBits:    math.Float64bits(sec.Height),
+		shape:         sec.Shape,
+		contourLen:    len(sec.ContourYZ),
+		contourHash:   cHash,
+		selectedVert:  st.selectedVert,
+		multiSelHash:  st.multiSelHashLocked(),
+		hoverVert:     st.hoverVert,
+		marqueeActive: st.marqueeActive,
+		marqueeX0:     int(st.marqueeStartX),
+		marqueeY0:     int(st.marqueeStartY),
+		marqueeX1:     int(st.marqueeEndX),
+		marqueeY1:     int(st.marqueeEndY),
+	}
+	if st.canvasCacheValid && st.canvasCacheKey.equal(key) && st.canvasImg != nil {
+		return stk.ViewportFrame{
+			Image:   st.canvasImg,
+			Version: st.canvasVer,
+		}
+	}
+
+	var pts [][2]float64
+	if hasSec {
+		pts = fuselageSectionContour2D(sec)
+	}
 
 	if st.canvasImg == nil || st.canvasImg.Bounds().Dx() != physW || st.canvasImg.Bounds().Dy() != physH {
 		st.canvasImg = image.NewRGBA(image.Rect(0, 0, physW, physH))
 	}
 	img := st.canvasImg
-	if st.canvasZoom <= 0 {
-		st.canvasZoom = 1.0
-	}
 
 	bg := color.RGBA{R: 20, G: 24, B: 32, A: 255}
 	gridCol := color.RGBA{R: 38, G: 45, B: 58, A: 255}
@@ -264,16 +306,11 @@ func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 		axisCol = color.RGBA{R: 142, G: 150, B: 164, A: 255}
 		polyCol = color.RGBA{R: 130, G: 140, B: 156, A: 150}
 	}
-	for y := 0; y < physH; y++ {
-		for x := 0; x < physW; x++ {
-			img.SetRGBA(x, y, bg)
-		}
-	}
 
 	wM, hM := 1.0, 1.0
-	if hasSec && sIdx >= 0 && sIdx < len(fus.Sections) {
-		wM = fus.Sections[sIdx].Width
-		hM = fus.Sections[sIdx].Height
+	if hasSec {
+		wM = sec.Width
+		hM = sec.Height
 	}
 	cx, cy, scale := cseContourViewTransform(pts, wM, hM, physW, physH, st.canvasZoom)
 	st.lastViewCX = cx
@@ -282,30 +319,50 @@ func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 	st.lastPhysW = physW
 	st.lastPhysH = physH
 
-	// 1. Engineering grid lines.
-	gridStepPx := 28.0
-	for x := cx; x < float64(physW); x += gridStepPx {
-		drawGizmoThickLine(img, x, 0, x, float64(physH-1), 0.45, gridCol)
+	// 1-2. Cached background + engineering grid + Y/Z axes + symmetry indicators.
+	staticKey := cseCanvasStaticKey{
+		physW:   physW,
+		physH:   physH,
+		dark:    s.dark,
+		cxBits:  math.Float64bits(cx),
+		cyBits:  math.Float64bits(cy),
+		mirrorY: st.mirrorY,
+		mirrorZ: st.mirrorZ,
 	}
-	for x := cx - gridStepPx; x >= 0; x -= gridStepPx {
-		drawGizmoThickLine(img, x, 0, x, float64(physH-1), 0.45, gridCol)
-	}
-	for y := cy; y < float64(physH); y += gridStepPx {
-		drawGizmoThickLine(img, 0, y, float64(physW-1), y, 0.45, gridCol)
-	}
-	for y := cy - gridStepPx; y >= 0; y -= gridStepPx {
-		drawGizmoThickLine(img, 0, y, float64(physW-1), y, 0.45, gridCol)
-	}
+	if !st.canvasBgValid || !st.canvasBgKey.equal(staticKey) || st.canvasBgImg == nil ||
+		st.canvasBgImg.Bounds().Dx() != physW || st.canvasBgImg.Bounds().Dy() != physH {
+		if st.canvasBgImg == nil || st.canvasBgImg.Bounds().Dx() != physW || st.canvasBgImg.Bounds().Dy() != physH {
+			st.canvasBgImg = image.NewRGBA(image.Rect(0, 0, physW, physH))
+		}
+		bgImg := st.canvasBgImg
+		fillImageRGBA(bgImg, bg)
 
-	// 2. Y=0 and Z=0 primary axes + symmetry axis indicators.
-	drawGizmoThickLine(img, cx, 0, cx, float64(physH-1), 0.85, axisCol)
-	drawGizmoThickLine(img, 0, cy, float64(physW-1), cy, 0.85, axisCol)
-	if st.mirrorY {
-		drawDashedLineRGBA(img, cx, 6, cx, float64(physH-7), 1.1, 6, 4, color.RGBA{R: 56, G: 189, B: 248, A: 210})
+		gridStepPx := 28.0
+		for x := cx; x < float64(physW); x += gridStepPx {
+			drawGizmoThickLine(bgImg, x, 0, x, float64(physH-1), 0.45, gridCol)
+		}
+		for x := cx - gridStepPx; x >= 0; x -= gridStepPx {
+			drawGizmoThickLine(bgImg, x, 0, x, float64(physH-1), 0.45, gridCol)
+		}
+		for y := cy; y < float64(physH); y += gridStepPx {
+			drawGizmoThickLine(bgImg, 0, y, float64(physW-1), y, 0.45, gridCol)
+		}
+		for y := cy - gridStepPx; y >= 0; y -= gridStepPx {
+			drawGizmoThickLine(bgImg, 0, y, float64(physW-1), y, 0.45, gridCol)
+		}
+
+		drawGizmoThickLine(bgImg, cx, 0, cx, float64(physH-1), 0.85, axisCol)
+		drawGizmoThickLine(bgImg, 0, cy, float64(physW-1), cy, 0.85, axisCol)
+		if st.mirrorY {
+			drawDashedLineRGBA(bgImg, cx, 6, cx, float64(physH-7), 1.1, 6, 4, color.RGBA{R: 56, G: 189, B: 248, A: 210})
+		}
+		if st.mirrorZ {
+			drawDashedLineRGBA(bgImg, 6, cy, float64(physW-7), cy, 1.1, 6, 4, color.RGBA{R: 52, G: 211, B: 153, A: 210})
+		}
+		st.canvasBgKey = staticKey
+		st.canvasBgValid = true
 	}
-	if st.mirrorZ {
-		drawDashedLineRGBA(img, 6, cy, float64(physW-7), cy, 1.1, 6, 4, color.RGBA{R: 52, G: 211, B: 153, A: 210})
-	}
+	copy(img.Pix, st.canvasBgImg.Pix)
 
 	// 3. Control polygon + smooth centripetal Catmull-Rom closed contour.
 	if len(pts) >= 3 {
@@ -316,7 +373,8 @@ func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 			drawDashedLineRGBA(img, ax, ay, bx, by, 0.7, 4, 3, polyCol)
 		}
 
-		curve := sampleClosedCatmullRom(pts, cseCatmullSubdivs)
+		st.curveBuf = sampleClosedCatmullRomInto(st.curveBuf, pts, cseCatmullSubdivs)
+		curve := st.curveBuf
 		curveCol := color.RGBA{R: 232, G: 111, B: 58, A: 255}
 		if nCurve := len(curve); nCurve > 0 {
 			for i := 0; i < nCurve; i++ {
@@ -336,12 +394,15 @@ func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 
 		for i, p := range pts {
 			vx, vy := cseWorldToCanvas(p[0], p[1], cx, cy, scale)
-			isSel := i == st.selectedVert
+			isSel := st.isVertSelectedLocked(i)
+			isPrimary := i == st.selectedVert
 			isHov := i == st.hoverVert
 			if isSel {
 				drawGizmoFilledCircle(img, vx, vy, 7.2, shadow)
 				drawGizmoFilledCircle(img, vx, vy, 5.4, actCol)
-				drawGizmoFilledCircle(img, vx, vy, 2.2, white)
+				if isPrimary {
+					drawGizmoFilledCircle(img, vx, vy, 2.2, white)
+				}
 			} else if isHov {
 				drawGizmoFilledCircle(img, vx, vy, 6.4, shadow)
 				drawGizmoFilledCircle(img, vx, vy, 4.8, hovCol)
@@ -352,7 +413,15 @@ func (s *Shell) renderCSECanvas(physW, physH int) stk.ViewportFrame {
 		}
 	}
 
+	// 5. Crisp Industrial CAD Shift+Drag marquee rectangle.
+	if st.marqueeActive {
+		drawCSEMarqueeRect(img, st.marqueeStartX, st.marqueeStartY, st.marqueeEndX, st.marqueeEndY, s.dark)
+	}
+
+	st.canvasCacheKey = key
+	st.canvasCacheValid = true
 	st.canvasVer++
+	st.canvasRasterCount++
 	return stk.ViewportFrame{
 		Image:   img,
 		Version: st.canvasVer,
@@ -365,11 +434,14 @@ func (s *Shell) cancelCSECanvasDrag() bool {
 	}
 	st := s.cseState()
 	st.mu.Lock()
-	active := st.dragActive
+	active := st.dragActive || st.marqueeActive
 	st.dragActive = false
 	st.dragMoved = false
 	st.dragVert = -1
+	st.dragVerts = nil
 	st.dragHasUpdated = false
+	st.marqueeActive = false
+	st.marqueeMoved = false
 	st.mu.Unlock()
 	if active && s.ctrl != nil {
 		s.ctrl.ClearPreview()
@@ -434,10 +506,11 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 	var shouldCommit bool
 	var needSync bool
 	var needInvalidate bool
+	var statusHint string
 
 	switch ev.Kind {
 	case stk.PointerMove:
-		if !st.dragActive {
+		if !st.dragActive && !st.marqueeActive {
 			hv := hitVertex(float64(ev.X), float64(ev.Y), cseVertHitRadiusPx)
 			if hv != st.hoverVert {
 				st.hoverVert = hv
@@ -450,12 +523,37 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 		if !ev.Buttons.Contain(stk.ButtonPrimary) {
 			break
 		}
+		shiftHeld := ev.Modifiers.Contain(stk.ModShift)
 		vIdx := hitVertex(float64(ev.X), float64(ev.Y), cseVertHitRadiusPx)
+		if shiftHeld {
+			if vIdx >= 0 {
+				st.toggleSelectedVertLocked(vIdx)
+				s.ctrl.ActiveCSEVert = st.selectedVert
+				needSync = true
+				needInvalidate = true
+				break
+			}
+			st.marqueeActive = true
+			st.marqueeMoved = false
+			st.marqueeStartX = ev.X
+			st.marqueeStartY = ev.Y
+			st.marqueeEndX = ev.X
+			st.marqueeEndY = ev.Y
+			needInvalidate = true
+			break
+		}
 		if vIdx >= 0 {
-			st.selectedVert = vIdx
+			if !st.isVertSelectedLocked(vIdx) || st.selectedVertCountLocked() <= 1 {
+				st.setSingleSelectedVertLocked(vIdx)
+			} else {
+				st.selectedVert = vIdx
+			}
 			st.dragActive = true
 			st.dragMoved = false
 			st.dragVert = vIdx
+			st.dragVerts = st.selectedVertsSliceLocked(len(pts))
+			st.dragStartY = pts[vIdx][0]
+			st.dragStartZ = pts[vIdx][1]
 			st.dragFusIdx = fIdx
 			st.dragStaIdx = sIdx
 			st.dragHasUpdated = false
@@ -489,13 +587,24 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 		}
 
 	case stk.PointerDrag:
+		if st.marqueeActive {
+			st.marqueeEndX = ev.X
+			st.marqueeEndY = ev.Y
+			if math.Hypot(float64(ev.X-st.marqueeStartX), float64(ev.Y-st.marqueeStartY)) > 3.0 {
+				st.marqueeMoved = true
+			}
+			needInvalidate = true
+			break
+		}
 		if !st.dragActive || st.dragVert < 0 {
 			break
 		}
 		wy, wz := cseCanvasToWorld(float64(ev.X), float64(ev.Y), cx, cy, scale)
+		dy := wy - st.dragStartY
+		dz := wz - st.dragStartZ
 		updated := cloneFuselageSpecSTK(st.dragOrigFus)
 		if st.dragStaIdx >= 0 && st.dragStaIdx < len(updated.Sections) {
-			if applyCSEVertexDrag(&updated.Sections[st.dragStaIdx], st.dragVert, wy, wz, st.mirrorY, st.mirrorZ) {
+			if applyCSEMultiVertexDrag(&updated.Sections[st.dragStaIdx], st.dragVert, st.dragVerts, dy, dz, st.mirrorY, st.mirrorZ) {
 				st.dragMoved = true
 				st.dragUpdatedFus = updated
 				st.dragHasUpdated = true
@@ -513,6 +622,24 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 
 	case stk.PointerRelease, stk.PointerCancel:
 		cancelled := ev.Kind == stk.PointerCancel
+		if st.marqueeActive {
+			if !cancelled {
+				endX, endY := ev.X, ev.Y
+				if st.marqueeMoved || math.Hypot(float64(endX-st.marqueeStartX), float64(endY-st.marqueeStartY)) > 3.0 {
+					count := st.selectMarqueeVertsLocked(pts, cx, cy, scale, fus.Sections[sIdx].Width, fus.Sections[sIdx].Height, st.marqueeStartX, st.marqueeStartY, endX, endY)
+					s.ctrl.ActiveCSEVert = st.selectedVert
+					if count > 0 {
+						statusHint = fmt.Sprintf("Selected %d contour vertices", count)
+					} else {
+						statusHint = "Cleared contour vertex selection"
+					}
+					needSync = true
+				}
+			}
+			st.marqueeActive = false
+			st.marqueeMoved = false
+			needInvalidate = true
+		}
 		if st.dragActive {
 			if !cancelled && st.dragMoved && st.dragHasUpdated {
 				shouldCommit = true
@@ -524,6 +651,7 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 			st.dragActive = false
 			st.dragMoved = false
 			st.dragVert = -1
+			st.dragVerts = nil
 			st.dragHasUpdated = false
 			s.ctrl.ClearPreview()
 			needSync = true
@@ -531,6 +659,10 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 		}
 	}
 	st.mu.Unlock()
+
+	if statusHint != "" {
+		s.setCSEStatusHint(statusHint)
+	}
 
 	if insertAfter >= 0 {
 		newV := insertAfter + 1
@@ -548,7 +680,7 @@ func (s *Shell) handleCSECanvasPointer(a *stk.App, ev stk.PointerEvent) {
 			syncSectionBoundsFromContourSTK(sec)
 		}); ok {
 			st.mu.Lock()
-			st.selectedVert = newV
+			st.setSingleSelectedVertLocked(newV)
 			st.mu.Unlock()
 			s.ctrl.ActiveCSEVert = newV
 			s.setCSEStatusHint(fmt.Sprintf("Inserted contour vertex %d", newV+1))

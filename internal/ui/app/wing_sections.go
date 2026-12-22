@@ -8,6 +8,27 @@ import (
 	"github.com/NullPunktsystems/Gongjang-core/pkg/math3d"
 )
 
+// EffectiveWingDihedrals resolves per-section dihedral angles (rad), matching
+// pkg/geom/component and pkg/render/scene. For multi-section wings (>2 sections),
+// explicit zero dihedral on intermediate/outer sections is preserved verbatim.
+func EffectiveWingDihedrals(w model.WingSpec) []float64 {
+	return effectiveWingDihedralsApp(w)
+}
+
+// EffectiveWingBaySweep returns the sweep angle (rad) for bay [secIdx-1 -> secIdx].
+// For 2-section wings, a zero tip sweep falls back to the root section's sweep;
+// for multi-section wings (>2 sections), explicit zero sweep is preserved verbatim.
+func EffectiveWingBaySweep(w model.WingSpec, secIdx int) float64 {
+	if secIdx <= 0 || secIdx >= len(w.Sections) {
+		return 0
+	}
+	sweep := w.Sections[secIdx].SweepRad
+	if len(w.Sections) == 2 && math.Abs(sweep) < 1e-12 && math.Abs(w.Sections[0].SweepRad) >= 1e-12 {
+		sweep = w.Sections[0].SweepRad
+	}
+	return sweep
+}
+
 func effectiveWingDihedralsApp(w model.WingSpec) []float64 {
 	dih := make([]float64, len(w.Sections))
 	allZero := true
@@ -69,12 +90,9 @@ func (c *Controller) InsertWingSectionAtBayMidpoint(wIdx, bayIdx int) bool {
 		return false
 	}
 
-	dihedrals := effectiveWingDihedralsApp(orig)
+	dihedrals := EffectiveWingDihedrals(orig)
 	bayDihedral := dihedrals[bayIdx+1]
-	baySweep := b.SweepRad
-	if math.Abs(baySweep) < 1e-12 && math.Abs(a.SweepRad) >= 1e-12 {
-		baySweep = a.SweepRad
-	}
+	baySweep := EffectiveWingBaySweep(orig, bayIdx+1)
 
 	mid := model.WingSection{
 		SpanY:     0.5 * (a.SpanY + b.SpanY),

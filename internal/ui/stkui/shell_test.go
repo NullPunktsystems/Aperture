@@ -263,16 +263,16 @@ func TestCADPanRightClickAndHotkeys(t *testing.T) {
 	sh.App().DisableFontShaping()
 	sh.App().StepFrame(1440, 900, 1.0)
 
-	// Shift + Primary drag => CAD Pan moves Camera.Target.
+	// Alt + Primary drag => CAD Pan moves Camera.Target (Shift + Primary drag is Marquee multi-select).
 	origTarget := ctrl.Camera.Target
-	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerPress, X: 600, Y: 450, Buttons: stk.ButtonPrimary, Modifiers: stk.ModShift})
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerPress, X: 600, Y: 450, Buttons: stk.ButtonPrimary, Modifiers: stk.ModAlt})
 	sh.App().StepFrame(1440, 900, 1.0)
-	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerDrag, X: 680, Y: 420, Buttons: stk.ButtonPrimary, Modifiers: stk.ModShift})
+	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerDrag, X: 680, Y: 420, Buttons: stk.ButtonPrimary, Modifiers: stk.ModAlt})
 	sh.App().StepFrame(1440, 900, 1.0)
 	sh.App().InjectPointer(stk.PointerEvent{Kind: stk.PointerRelease, X: 680, Y: 420})
 	sh.App().StepFrame(1440, 900, 1.0)
 	if ctrl.Camera.Target == origTarget {
-		t.Fatal("expected Shift+Primary drag to pan Camera.Target")
+		t.Fatal("expected Alt+Primary drag to pan Camera.Target")
 	}
 
 	// Right-click without drag => opens frosted glass CAD Context Menu popover.

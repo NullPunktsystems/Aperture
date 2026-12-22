@@ -83,9 +83,17 @@ func (c *Controller) MirrorSelected(planeStr string) bool {
 			addFuses = append(addFuses, mir)
 		} else if wIdx := sel - nFus - 1; wIdx >= 0 && wIdx < nWing {
 			src := cur.Geometry.Wings[wIdx]
-			if plane == appkit.MirrorPlaneY && !src.Symmetric && src.OriginCAD.Y >= 0 {
+			if plane == appkit.MirrorPlaneY {
 				next := cloneWingSpec(src)
-				next.Symmetric = true
+				if !next.Symmetric {
+					if next.OriginCAD.Y < 0 {
+						next.OriginCAD.Y = -next.OriginCAD.Y
+						for i := range next.Sections {
+							next.Sections[i].OffsetCAD.Y = -next.Sections[i].OffsetCAD.Y
+						}
+					}
+					next.Symmetric = true
+				}
 				repWings = append(repWings, wingReplace{idx: wIdx, orig: cloneWingSpec(src), next: next})
 				continue
 			}
@@ -272,14 +280,20 @@ func mirrorWingSpec(src model.WingSpec, plane appkit.MirrorPlane, mirrorX float6
 	switch plane {
 	case appkit.MirrorPlaneY:
 		out.Symmetric = false
+		for i := range out.Sections {
+			out.Sections[i].OffsetCAD.Y = -out.Sections[i].OffsetCAD.Y
+		}
 	case appkit.MirrorPlaneX:
 		for i := range out.Sections {
 			out.Sections[i].SweepRad = -out.Sections[i].SweepRad
+			out.Sections[i].OffsetCAD.X = -out.Sections[i].OffsetCAD.X
 		}
 	case appkit.MirrorPlaneZ:
+		out.Incidence = -out.Incidence
 		for i := range out.Sections {
 			out.Sections[i].Dihedral = -out.Sections[i].Dihedral
 			out.Sections[i].TwistRad = -out.Sections[i].TwistRad
+			out.Sections[i].OffsetCAD.Z = -out.Sections[i].OffsetCAD.Z
 		}
 	}
 	return out

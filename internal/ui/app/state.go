@@ -350,6 +350,8 @@ type Controller struct {
 	previewModel     *model.AircraftModel
 	previewHardware  *hardware.HardwareLayout
 	previewBaseScene *scene.Scene
+	previewDrag      *previewDragCache
+	fullRebuildCount atomic.Uint64
 
 	// Cached procedural 3D hardware meshes (engines, seats, plumbing) keyed by layout + clashes,
 	// avoiding rebuilding multi-thousand-triangle engine assemblies on every airframe drag frame.
