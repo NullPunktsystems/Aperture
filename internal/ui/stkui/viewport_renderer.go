@@ -31,8 +31,9 @@ type vpCacheKey struct {
 	showCSE         bool
 	fusShape        bool
 	wingShape       bool
-	activeStation   int
-	activeWingSta   int
+	activeStation    int
+	activeWingSta    int
+	activeWingNode   shapeHandleKind
 	selCtrlID        string
 	hoverShape       shapeHandleHover
 	shapeDragActive  bool
@@ -78,6 +79,7 @@ type viewportEngine struct {
 	pressStartY        float32
 	shapeDrag          shapeHandleDragState
 	hoverShape         shapeHandleHover
+	activeWingNodeKind shapeHandleKind
 	shapeClickConsumed bool
 	marqueeActive      bool
 	marqueeStartX  float32
@@ -337,6 +339,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 		isMiddle := ev.Buttons.Contain(stk.ButtonTertiary)
 		ctrlHeld := ev.Modifiers.Contain(stk.ModCtrl) || ev.Modifiers.Contain(stk.ModCommand)
 		shiftHeld := ev.Modifiers.Contain(stk.ModShift) || e.shiftHeld
+		altHeld := ev.Modifiers.Contain(stk.ModAlt)
 
 		// 1. When 2D CSE or 3D Shape Mode is active, hit-test shape handles exclusively (gizmo suppressed).
 		if isPrimary && !shiftHeld && !ctrlHeld && e.IsCSEShapeExclusiveActive() {
@@ -373,20 +376,21 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 			}
 		}
 
-		// 3. Ctrl+Primary drag => Marquee box multi-select.
-		if isPrimary && ctrlHeld {
+		// 3. Shift+Primary or Ctrl+Primary drag => Marquee box multi-select (checked before CADPan).
+		if isPrimary && (shiftHeld || ctrlHeld) && !altHeld {
 			e.marqueeActive = true
 			e.marqueeStartX = ev.X
 			e.marqueeStartY = ev.Y
 			e.marqueeEndX = ev.X
 			e.marqueeEndY = ev.Y
 			e.dragging = false
+			e.orbitPending = false
 			e.panning = false
 			break
 		}
 
-		// 4. Middle-drag, Right-drag, or Shift+Primary drag (CADPan) => Pan camera.
-		if ev.Action == stk.CADPan || isMiddle || isSecondary || (isPrimary && shiftHeld) {
+		// 4. Middle-drag, Right-drag, or Alt+Primary drag (CADPan) => Pan camera.
+		if isMiddle || isSecondary || (isPrimary && altHeld) || (ev.Action == stk.CADPan && !shiftHeld) {
 			e.panning = true
 			e.dragging = false
 		} else if ev.Action == stk.CADOrbit || isPrimary {
@@ -438,7 +442,7 @@ func (e *viewportEngine) onPointer(a *stk.App, ev stk.PointerEvent) {
 				if a != nil {
 					a.Invalidate()
 				}
-			} else if ev.Action == stk.CADPan || e.panning {
+			} else if e.panning || (ev.Action == stk.CADPan && !ev.Modifiers.Contain(stk.ModShift) && !e.shiftHeld) {
 				e.ctrl.Camera.Pan(dx/float64(ev.PhysW), dy/float64(ev.PhysH))
 				e.ctrl.MarkDirty(uiapp.DirtyCamera)
 				if a != nil {
@@ -759,7 +763,8 @@ func (e *viewportEngine) render(physW, physH int, dark bool) (stk.ViewportFrame,
 		wingShape:       e.ctrl.WingHandlesVisible(),
 		activeStation:   e.ctrl.ActiveStation,
 		activeWingSta:   e.ctrl.ActiveWingStation,
-		selCtrlID:        e.ctrl.SelectedControlIDSnapshot(),
+		activeWingNode:  e.activeWingNodeKind,
+		selCtrlID:       e.ctrl.SelectedControlIDSnapshot(),
 		hoverShape:       e.hoverShape,
 		shapeDragActive:  e.shapeDrag.active,
 		shapeDragReadout: e.shapeDrag.readout,
