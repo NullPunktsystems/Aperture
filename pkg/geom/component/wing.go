@@ -39,12 +39,13 @@ type WingMetrics struct {
 
 // EvaluatedWing is the immutable evaluated geometry of a model.WingSpec.
 type EvaluatedWing struct {
-	Spec     model.WingSpec
-	Stations []WingStation3D // Right (or single) side stations
-	Metrics  WingMetrics
-	SurfaceR *nurbs.NURBSSurface
-	SurfaceL *nurbs.NURBSSurface // Non-nil if Spec.Symmetric
-	BRep     nurbs.BRepSolid
+	Spec      model.WingSpec
+	Stations  []WingStation3D // Right (or single) side stations
+	StationsL []WingStation3D // Mirrored left-side stations when Spec.Symmetric is true
+	Metrics   WingMetrics
+	SurfaceR  *nurbs.NURBSSurface
+	SurfaceL  *nurbs.NURBSSurface // Non-nil if Spec.Symmetric
+	BRep      nurbs.BRepSolid
 }
 
 // effectiveWingDihedrals resolves per-section dihedral angles (rad), handling
@@ -88,6 +89,20 @@ func isFinite(v float64) bool {
 }
 
 const maxSafeTanSweepRad = 88.0 * math.Pi / 180.0
+
+// effectiveWingBaySweep returns the sweep angle (rad) for bay [secIdx-1 -> secIdx].
+// For 2-section wings, a zero tip sweep falls back to the root section's sweep;
+// for multi-section wings (>2 sections), explicit zero sweep is preserved verbatim.
+func effectiveWingBaySweep(spec model.WingSpec, secIdx int) float64 {
+	if secIdx <= 0 || secIdx >= len(spec.Sections) {
+		return 0
+	}
+	sweep := spec.Sections[secIdx].SweepRad
+	if len(spec.Sections) == 2 && math.Abs(sweep) < 1e-12 && math.Abs(spec.Sections[0].SweepRad) >= 1e-12 {
+		sweep = spec.Sections[0].SweepRad
+	}
+	return sweep
+}
 
 // safeTanSweep evaluates tan(sweepRad) with sweep clamped to (-88 deg, +88 deg)
 // so near-90-degree sweeps never produce Inf or NaN.
@@ -160,7 +175,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 			ds := sec.SpanY - prev.SpanY
 			// Sweep referenced at sec.SweepFrac chord (0.0 = LE, 0.25 = c/4):
 			// x_ref(i) = x_ref(i-1) + ds * tan(sweep)
-			dxRef := ds * safeTanSweep(sec.SweepRad)
+			dxRef := ds * safeTanSweep(effectiveWingBaySweep(spec, i))
 			dxLE := dxRef + sec.SweepFrac*(prev.Chord-sec.Chord)
 			curLE = math3d.Vec3{
 				X: curLE.X + dxLE,
@@ -293,6 +308,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	bbox := surfR.BBox()
 
 	var surfL *nurbs.NURBSSurface
+	var stationsL []WingStation3D
 	if spec.RadialCount >= 2 {
 		angles := loft.RadialRollAnglesDeg(spec.RadialCount)
 		for k := 1; k < len(angles); k++ {
@@ -320,6 +336,7 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 		}
 	} else if spec.Symmetric {
 		ringsL := make([][]math3d.Vec3, len(stations))
+		stationsL = make([]WingStation3D, len(stations))
 		mirSlab := make([]math3d.Vec3, totalRingPts)
 		mirOff := 0
 		for i, st := range stations {
@@ -330,6 +347,15 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 				mir[j] = math3d.Vec3{X: p.X, Y: -p.Y, Z: p.Z}
 			}
 			ringsL[i] = mir
+			stationsL[i] = WingStation3D{
+				LE:      math3d.Vec3{X: st.LE.X, Y: -st.LE.Y, Z: st.LE.Z},
+				TE:      math3d.Vec3{X: st.TE.X, Y: -st.TE.Y, Z: st.TE.Z},
+				Chord:   st.Chord,
+				Twist:   st.Twist,
+				SpanY:   -st.SpanY,
+				Airfoil: st.Airfoil,
+				Ring3D:  mir,
+			}
 		}
 		surfL, err = nurbs.LoftSections(ringsL, 1, 3)
 		if err != nil {
@@ -347,8 +373,9 @@ func EvaluateWing(spec model.WingSpec, nAirfoilPts int) (*EvaluatedWing, error) 
 	}
 
 	return &EvaluatedWing{
-		Spec:     spec,
-		Stations: stations,
+		Spec:      spec,
+		Stations:  stations,
+		StationsL: stationsL,
 		Metrics: WingMetrics{
 			PlanformArea: totalArea,
 			Span:         totalSpan,

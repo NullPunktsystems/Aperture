@@ -197,7 +197,7 @@ func appendWingWithControlsCore(
 	defl ControlDeflections,
 	emitSurface controlSurfaceEmitFn,
 ) {
-	if len(w.Sections) < 2 {
+	if mb == nil || len(w.Sections) < 2 {
 		return
 	}
 	dihedrals := effectiveWingDihedrals(w)
@@ -208,7 +208,9 @@ func appendWingWithControlsCore(
 	ctrlLayout := resolveWingControlLayout(w.Role)
 	configuredSpecs := wingControlSurfaceSpecsFromModel(w, controls)
 
+	hasRot := w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0
 	for _, sign := range sides {
+		sideStartTri := mb.TriangleCount()
 		anchors, totalSpan := buildWingAnchors(w, dihedrals, sign)
 
 		// Resolve physically separated, strictly non-overlapping control surfaces for this side.
@@ -242,7 +244,10 @@ func appendWingWithControlsCore(
 				baseS = append(baseS, a0+(a1-a0)*float64(sub)/float64(wingSpanSubdivs))
 			}
 		}
-		exactS := make([]float64, 0, len(surfaces)*2)
+		exactS := make([]float64, 0, len(anchors)+len(surfaces)*2)
+		for _, a := range anchors {
+			exactS = append(exactS, a.sFrac)
+		}
 		for _, cs := range surfaces {
 			exactS = append(exactS, cs.sStart, cs.sEnd)
 		}
@@ -443,6 +448,15 @@ func appendWingWithControlsCore(
 					}
 				}
 			}
+		}
+		if hasRot {
+			pivot := w.OriginCAD
+			rot := w.RotationDeg
+			if sign < 0 {
+				pivot.Y = -pivot.Y
+				rot = math3d.Vec3{X: -rot.X, Y: rot.Y, Z: -rot.Z}
+			}
+			rotateMeshRangeAbout(mb, sideStartTri, mb.TriangleCount(), pivot, rot, false)
 		}
 	}
 }

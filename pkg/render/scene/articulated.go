@@ -169,7 +169,6 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 
 	zeroDefl := ControlDeflections{}
 	for _, w := range m.Geometry.Wings {
-		startTri := staticMB.TriangleCount()
 		startSurf := len(surfaces)
 
 		appendWingWithControlsCore(
@@ -224,17 +223,18 @@ func BuildArticulatedAircraftRig(m *model.AircraftModel) *ArticulatedAircraftRig
 		)
 
 		if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-			rotateMeshRangeAbout(staticMB, startTri, staticMB.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
 			for i := startSurf; i < len(surfaces); i++ {
+				pivot := w.OriginCAD
 				rot := w.RotationDeg
 				if w.Symmetric && surfaces[i].Side < 0 {
+					pivot.Y = -pivot.Y
 					rot.X = -rot.X
 					rot.Z = -rot.Z
 				}
-				rotateMeshRangeAbout(surfaces[i].Mesh, 0, surfaces[i].Mesh.TriangleCount(), w.OriginCAD, rot, false)
+				rotateMeshRangeAbout(surfaces[i].Mesh, 0, surfaces[i].Mesh.TriangleCount(), pivot, rot, false)
 				surfaces[i].Mesh.ComputeBBox()
 				gjscene.RecalcSmoothNormals(surfaces[i].Mesh, 0)
-				surfaces[i].HingeOrigin = model.RotatePointAboutEulerDeg(surfaces[i].HingeOrigin, w.OriginCAD, rot)
+				surfaces[i].HingeOrigin = model.RotatePointAboutEulerDeg(surfaces[i].HingeOrigin, pivot, rot)
 				surfaces[i].HingeAxis = model.RotatePointEulerDeg(surfaces[i].HingeAxis, rot).Normalized()
 			}
 		}

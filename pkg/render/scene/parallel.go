@@ -222,20 +222,13 @@ func buildPreviewComponentJob(
 			for k := 0; k < w.RadialCount; k++ {
 				startTri := mb.TriangleCount()
 				appendWingWithControls(mb, wSingle, controls, job.compID, &localPanelID, defl)
-				if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, false)
-				}
 				if k > 0 {
 					rollDeg := float64(k) * 360.0 / float64(w.RadialCount)
 					rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), radialPivot, math3d.Vec3{X: rollDeg}, false)
 				}
 			}
 		} else {
-			startTri := mb.TriangleCount()
 			appendWingWithControls(mb, w, controls, job.compID, &localPanelID, defl)
-			if w.RotationDeg.X != 0 || w.RotationDeg.Y != 0 || w.RotationDeg.Z != 0 {
-				rotateMeshRangeAbout(mb, startTri, mb.TriangleCount(), w.OriginCAD, w.RotationDeg, w.Symmetric)
-			}
 		}
 	case previewCompNacelle:
 		appendNacelleWithPoleRecs(mb, job.nacelle, job.compID, &localPanelID, &poleRecs)
