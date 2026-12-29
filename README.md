@@ -125,3 +125,9 @@ aperture-server
 | **Boeing 747** | `-ref=b747` | Four-engine widebody transonic transport reference for sweep and cruise studies. |
 | **HALE UAV** | `-ref=hale` | High-aspect-ratio long-endurance civilian UAV for range and structural studies. |
 | **Nara-X1** | `-open examples/nara-x1/nara_x1.aperture` | 17.8 m rhomboid joined-wing experimental reference with 33 ASME Y14.5 / ISO 128 sheets. |
+
+---
+
+## License
+
+Nullpunkt Aperture is licensed under the **Apache License, Version 2.0** (`Apache-2.0`, Copyright 2026 Nullpunkt Systems; see [LICENSE](LICENSE)).
